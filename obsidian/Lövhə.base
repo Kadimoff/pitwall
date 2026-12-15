@@ -1,0 +1,56 @@
+filters:
+  and:
+    - file.inFolder("Tapşırıqlar")
+properties:
+  title:
+    displayName: Başlıq
+  status:
+    displayName: Status
+  role:
+    displayName: Rol
+  owner:
+    displayName: Sahib
+  claimed_by:
+    displayName: İşləyən
+  depends_on:
+    displayName: Asılılıq
+  phase:
+    displayName: Mərhələ
+views:
+  - type: table
+    name: Statusa görə
+    groupBy:
+      property: note.status
+      direction: ASC
+    order:
+      - file.name
+      - note.title
+      - note.role
+      - note.owner
+      - note.claimed_by
+      - note.depends_on
+      - note.phase
+  - type: table
+    name: Aktiv
+    filters:
+      and:
+        - 'status != "done"'
+    order:
+      - file.name
+      - note.title
+      - note.status
+      - note.role
+      - note.owner
+      - note.claimed_by
+      - note.depends_on
+  - type: table
+    name: Mərhələyə görə
+    groupBy:
+      property: note.phase
+      direction: ASC
+    order:
+      - file.name
+      - note.title
+      - note.status
+      - note.role
+      - note.owner

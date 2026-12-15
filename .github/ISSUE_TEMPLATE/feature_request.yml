@@ -1,0 +1,28 @@
+name: Feature request
+description: An idea for the board, the task tools or agent support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do with your agents, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+      description: How it could work on the board. Sketches and screenshots of other tools are welcome.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Board and cards
+        - Command bar
+        - Task board (MCP)
+        - Lead agent and board tools
+        - Agent support (a new CLI)
+        - Docs
+        - Other

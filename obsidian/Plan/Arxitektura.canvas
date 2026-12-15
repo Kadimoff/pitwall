@@ -1,0 +1,16 @@
+{
+  "nodes": [
+    {"id":"browser","type":"text","x":0,"y":0,"width":400,"height":140,"color":"3","text":"### Brauzer\nReact Flow lövhəsi + xterm.js terminallar\nkanban · komanda paneli\n*(sonra: Tauri desktop)*"},
+    {"id":"server","type":"text","x":0,"y":240,"width":400,"height":220,"color":"5","text":"### orch serve\nRust · tək binary\n- axum: HTTP + WebSocket\n- MCP (rmcp, HTTP) + agent tokenləri\n- tapşırıqlara yeganə yazan\n- auth + rollar *(server rejimi)*"},
+    {"id":"runner","type":"text","x":0,"y":560,"width":400,"height":170,"color":"4","text":"### Runner\nportable-pty terminallar\nagent CLI-ları: claude · agy · codex\nworktree + sandbox *(Mərhələ 4, 7)*"},
+    {"id":"vault","type":"text","x":540,"y":240,"width":360,"height":220,"color":"6","text":"### Obsidian vault\n`obsidian/`\n- Tapşırıqlar/*.md\n- Plan · Proses · Jurnal\n- workflow-lar: *.canvas\n*(komanda: git sinxron)*"},
+    {"id":"repo","type":"text","x":540,"y":560,"width":360,"height":170,"text":"### Git repo\nkod\nhər tapşırıq üçün ayrıca worktree"},
+    {"id":"modes","type":"text","x":-500,"y":240,"width":400,"height":220,"text":"**Lokal rejim:** server və runner bir prosesdə, `127.0.0.1`, girişsiz.\n\n**Server rejimi:** eyni binary. Runner-lər (serverdə və ya hər üzvün kompüterində) serverə özləri qoşulur."}
+  ],
+  "edges": [
+    {"id":"e1","fromNode":"browser","fromSide":"bottom","toNode":"server","toSide":"top","label":"WebSocket"},
+    {"id":"e2","fromNode":"server","fromSide":"right","toNode":"vault","toSide":"left","label":"oxu / yaz"},
+    {"id":"e3","fromNode":"runner","fromSide":"top","toNode":"server","toSide":"bottom","label":"terminal axını + MCP (token)"},
+    {"id":"e4","fromNode":"runner","fromSide":"right","toNode":"repo","toSide":"left","label":"kod dəyişiklikləri"}
+  ]
+}

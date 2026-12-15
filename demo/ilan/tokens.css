@@ -1,0 +1,77 @@
+:root {
+  /* Rənglər — Gecə bağı */
+  --c-bg: #060d0a;
+  --c-surface: #0d1813;
+  --c-surface-2: #13221b;
+  --c-line: #1d3328;
+  --c-text: #e7f5ec;
+  --c-text-dim: #8fb5a0;
+  --c-accent: #a3e635;
+  --c-accent-ink: #07130a;
+  --c-snake-head: #bef264;
+  --c-snake-tail: #0d9488;
+  --c-food: #fbbf24;
+  --c-danger: #f43f5e;
+
+  /* Kölgə, parıltı və səth qatları */
+  --c-scrim: rgba(6, 13, 10, 0.72);
+  --c-scrim-light: rgba(6, 13, 10, 0.34);
+  --c-glow-accent: rgba(163, 230, 53, 0.16);
+  --c-glow-tail: rgba(13, 148, 136, 0.14);
+  --c-glow-food: rgba(251, 191, 36, 0.18);
+  --c-glow-danger: rgba(244, 63, 94, 0.24);
+  --c-focus-ring: rgba(163, 230, 53, 0.55);
+  --c-key-bg: rgba(19, 34, 27, 0.92);
+
+  /* Tipoqrafiya şkalası */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --text-xs: 0.72rem;
+  --text-sm: 0.84rem;
+  --text-base: 1rem;
+  --text-lg: 1.15rem;
+  --text-xl: 1.45rem;
+  --text-2xl: 1.9rem;
+
+  /* Boşluq (4px addım) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* Radius */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
+  --r-pill: 999px;
+
+  /* Kölgə */
+  --sh-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --sh-md: 0 12px 28px rgba(0, 0, 0, 0.45);
+  --sh-lg: 0 20px 48px rgba(0, 0, 0, 0.62);
+  --sh-glow: 0 0 0 1px var(--c-line), 0 0 28px var(--c-glow-accent);
+
+  /* Hərəkət */
+  --dur-fast: 120ms;
+  --dur-med: 240ms;
+  --dur-slow: 480ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: linear(
+    0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%,
+    1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%,
+    1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%,
+    0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 1ms;
+    --dur-med: 1ms;
+    --dur-slow: 1ms;
+  }
+}

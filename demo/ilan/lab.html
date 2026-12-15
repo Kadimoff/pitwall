@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="az">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>İlan — Renderer Laboratoriyası</title>
+    <style>
+      :root {
+        --c-bg: #060d0a;
+        --c-surface: #0b1611;
+        --c-line: #1d3328;
+        --c-accent: #a3e635;
+        --c-snake-head: #bef264;
+        --c-snake-tail: #0d9488;
+        --c-food: #fbbf24;
+        --c-danger: #f43f5e;
+        --c-text: #e7f5ec;
+        --c-muted: #86a395;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at 20% 10%, #0d1d15 0%, var(--c-bg) 60%);
+        color: var(--c-text);
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+
+      .lab {
+        width: 100%;
+        max-width: 820px;
+        display: grid;
+        grid-template-columns: minmax(280px, 460px) 1fr;
+        gap: 20px;
+        align-items: start;
+      }
+
+      @media (max-width: 720px) {
+        .lab {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .stage {
+        background: var(--c-surface);
+        border: 1px solid var(--c-line);
+        border-radius: 14px;
+        padding: 12px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        aspect-ratio: 1 / 1;
+        border-radius: 10px;
+        background: var(--c-bg);
+      }
+
+      .panel {
+        background: var(--c-surface);
+        border: 1px solid var(--c-line);
+        border-radius: 14px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 1.05rem;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .subtitle {
+        margin: 2px 0 0;
+        font-size: 0.82rem;
+        color: var(--c-muted);
+      }
+
+      .meta {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        padding: 10px;
+        border-radius: 10px;
+        background: var(--c-bg);
+        border: 1px solid var(--c-line);
+        font-size: 0.8rem;
+      }
+
+      .meta-label {
+        color: var(--c-muted);
+        display: block;
+        font-size: 0.72rem;
+      }
+
+      .meta-value {
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .controls {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      button {
+        appearance: none;
+        background: var(--c-bg);
+        color: var(--c-text);
+        border: 1px solid var(--c-line);
+        border-radius: 8px;
+        padding: 9px 12px;
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: border-color 120ms ease, background-color 120ms ease, transform 80ms ease;
+      }
+
+      button:hover {
+        border-color: var(--c-accent);
+      }
+
+      button:active {
+        transform: translateY(1px);
+      }
+
+      button[data-tone='food'] {
+        border-color: rgba(251, 191, 36, 0.45);
+        color: var(--c-food);
+      }
+
+      button[data-tone='danger'] {
+        border-color: rgba(244, 63, 94, 0.45);
+        color: var(--c-danger);
+      }
+
+      button[data-tone='accent'] {
+        border-color: rgba(163, 230, 53, 0.45);
+        color: var(--c-accent);
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 0.84rem;
+      }
+
+      .field-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      input[type='range'] {
+        width: 100%;
+        accent-color: var(--c-accent);
+      }
+
+      .toggle {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 12px;
+        border-radius: 8px;
+        background: var(--c-bg);
+        border: 1px solid var(--c-line);
+        font-size: 0.85rem;
+        cursor: pointer;
+      }
+
+      .toggle input {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--c-accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="lab">
+      <section class="stage">
+        <canvas id="lab-canvas" aria-label="İlan renderer sınaq lövhəsi"></canvas>
+      </section>
+
+      <aside class="panel">
+        <div>
+          <h1>Renderer Laboratoriyası</h1>
+          <p class="subtitle">«Gecə bağı» — hamar hərəkət və effektlərin sınağı</p>
+        </div>
+
+        <div class="meta">
+          <div>
+            <span class="meta-label">Xal</span>
+            <span class="meta-value" id="lab-score">0</span>
+          </div>
+          <div>
+            <span class="meta-label">Status</span>
+            <span class="meta-value" id="lab-status">playing</span>
+          </div>
+          <div>
+            <span class="meta-label">Busy</span>
+            <span class="meta-value" id="lab-busy">false</span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button type="button" id="btn-eat" data-tone="food">Ye</button>
+          <button type="button" id="btn-turn">Dön</button>
+          <button type="button" id="btn-die-wall" data-tone="danger">Öl: divar</button>
+          <button type="button" id="btn-die-self" data-tone="danger">Öl: özü</button>
+          <button type="button" id="btn-win" data-tone="accent">Qalib</button>
+          <button type="button" id="btn-pause">Fasilə</button>
+        </div>
+
+        <label class="field">
+          <span class="field-row">
+            <span>Addım sürəti</span>
+            <strong id="speed-label">130 ms</strong>
+          </span>
+          <input id="speed-slider" type="range" min="60" max="300" step="10" value="130" />
+        </label>
+
+        <label class="toggle">
+          <span>Az hərəkət</span>
+          <input id="reduced-motion" type="checkbox" />
+        </label>
+      </aside>
+    </main>
+
+    <script type="module" src="./lab.js"></script>
+  </body>
+</html>

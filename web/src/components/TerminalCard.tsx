@@ -1,0 +1,615 @@
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
+import { FitAddon } from '@xterm/addon-fit'
+import { Terminal, type IMarker } from '@xterm/xterm'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, History, Lock, Maximize2, Minimize2, RotateCcw, X } from 'lucide-react'
+import { agentOf, useCatalog } from '../agents'
+import { api, sessionSocketUrl } from '../api'
+import { MIN_H, MIN_W, type TerminalNode } from '../board'
+import { phaseLabel, sessionPhase, takeBorn, takeFresh, useBoardApi, withLive, type Phase } from '../boardApi'
+import { setWaiting, touch, useActive, useLive, watch } from '../motion'
+import { asksPerson, bottomLines } from '../status'
+import { useRenameRequest } from '../rename'
+import { cleanOutput, LONG_LINES, LONG_MS, onSent } from '../output'
+import { OutputViewer } from './OutputViewer'
+import { cancel, useHeldFor } from '../held'
+import { theme, useTheme } from '../theme'
+
+const TERMINAL_FONT = '"JetBrainsMono Nerd Font Mono", "JetBrains Mono Variable", ui-monospace, monospace'
+
+const THEMES = {
+  dark: {
+    background: '#0f0f12',
+    foreground: '#e4e4e8',
+    cursor: '#ff7a45',
+    cursorAccent: '#0f0f12',
+    selectionBackground: '#ff7a4555',
+    black: '#1b1b20',
+    brightBlack: '#5c5c66',
+  },
+  // On paper: dark text, and programs' pale colours darkened enough to read
+  // (`minimumContrastRatio` below).
+  light: {
+    background: '#ffffff',
+    foreground: '#1d1c1a',
+    cursor: '#e5602a',
+    cursorAccent: '#ffffff',
+    selectionBackground: '#e5602a33',
+    black: '#1d1c1a',
+    brightBlack: '#77736b',
+    white: '#77736b',
+    brightWhite: '#3d3b37',
+  },
+} as const
+const CONTRAST = { dark: 1, light: 4.5 } as const
+
+type Link = 'connecting' | 'open' | 'closed'
+
+const encoder = new TextEncoder()
+
+/** The agent's icon; a click lists the agents, and a pick restarts the card with that CLI. */
+function AgentMenu({ id, current }: { id: string; current: TerminalNode['data']['agent'] }) {
+  const board = useBoardApi()
+  const agent = agentOf(current)
+  const catalog = useCatalog()
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLSpanElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const close = (event: MouseEvent) => !rootRef.current?.contains(event.target as Node) && setOpen(false)
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false)
+    window.addEventListener('mousedown', close, { capture: true })
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', close, { capture: true })
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <span className="agent-menu nodrag" ref={rootRef}>
+      <button
+        type="button"
+        className={`agent-badge agent-switch${open ? ' is-on' : ''}`}
+        style={{ '--tint': agent.tint } as React.CSSProperties}
+        title={`${agent.label} · başqa agentlə yenidən başlat`}
+        aria-label="Agenti dəyiş"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        data-testid="agent-switch"
+      >
+        <agent.icon size={13} strokeWidth={2.2} />
+        <ChevronDown size={9} strokeWidth={3} className="agent-switch-caret" />
+      </button>
+      {open && (
+        <ul className="agent-list" role="menu" data-testid="agent-list">
+          <li className="agent-list-head">Bu kartı başqa CLI ilə başlat</li>
+          {catalog.filter((item) => item.found || item.id === current).map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                role="menuitem"
+                className={item.id === current ? 'is-current' : ''}
+                onClick={() => {
+                  setOpen(false)
+                  board.restartAs(id, item.id)
+                }}
+                data-testid={`agent-pick-${item.id}`}
+              >
+                <span className="agent-badge" style={{ '--tint': item.tint } as React.CSSProperties}>
+                  <item.icon size={12} strokeWidth={2.2} />
+                </span>
+                <span className="agent-list-name">{item.label}</span>
+                {item.id === current ? <Check size={13} className="agent-list-check" /> : <span className="agent-list-hint">yenidən başlat</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </span>
+  )
+}
+
+/** Type size for a terminal this wide: 13 px as usual, growing to keep about TYPE_COLS columns, at most 32 px. */
+const TYPE_COLS = 96
+function typeFor(width: number): number {
+  return Math.max(13, Math.min(32, Math.floor(width / (TYPE_COLS * 0.6))))
+}
+
+export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
+  // Re-render when the server's catalog arrives: an agent's look and abilities come from it.
+  useCatalog()
+  const board = useBoardApi()
+  // Made in this page (not loaded): it grows in once.
+  const [born] = useState(() => takeBorn(id))
+  const agent = agentOf(data.agent)
+
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const termRef = useRef<Terminal | null>(null)
+  const wsRef = useRef<WebSocket | null>(null)
+  const replayingRef = useRef(false)
+  const exitedRef = useRef(false)
+  const goneRef = useRef(false)
+
+  const [link, setLink] = useState<Link>('connecting')
+  const [exit, setExit] = useState<{ session: string; code: number | null } | null>(null)
+  const [editing, setEditing] = useState(false)
+  useRenameRequest(id, () => setEditing(true))
+  const [confirmClose, setConfirmClose] = useState(false)
+
+  // The output viewer (T-075): a mark where the last line was sent; a long
+  // answer after it offers «Çıxışı gör».
+  const markRef = useRef<IMarker | null>(null)
+  const sentAt = useRef(0)
+  const [longAnswer, setLongAnswer] = useState(false)
+  const [viewing, setViewing] = useState<string | null>(null)
+  const markNow = useRef(() => {})
+  markNow.current = () => {
+    const term = termRef.current
+    if (!term) return
+    markRef.current?.dispose()
+    markRef.current = term.registerMarker(0) ?? null
+    sentAt.current = Date.now()
+    setLongAnswer(false)
+  }
+
+  const info = data.session ? board.sessions.get(data.session) : undefined
+  const known = sessionPhase(data.session, board)
+  const gone = known === 'gone'
+  const exitCode = exit && exit.session === data.session ? exit.code : info?.status === 'exited' ? info.exit_code : undefined
+  const exited = exitCode !== undefined
+  const live = useLive(data.session)
+  // Commands held until this terminal's question is over (P-43).
+  const held = useHeldFor(data.session)
+  const phase: Phase = gone ? 'gone' : exited ? 'exited' : link !== 'open' ? 'connecting' : withLive(known, live)
+  exitedRef.current = exited
+  goneRef.current = gone
+
+  // The terminal follows the board's theme.
+  const look = useTheme()
+  useEffect(() => {
+    const term = termRef.current
+    if (!term) return
+    term.options.theme = THEMES[look]
+    term.options.minimumContrastRatio = CONTRAST[look]
+  }, [look])
+
+  // One xterm per card, kept across reconnects.
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!body) return
+    const term = new Terminal({
+      fontFamily: TERMINAL_FONT,
+      fontSize: 13,
+      lineHeight: 1.2,
+      cursorBlink: true,
+      scrollback: 5000,
+      allowProposedApi: false,
+      theme: THEMES[theme()],
+      minimumContrastRatio: CONTRAST[theme()],
+    })
+    const fit = new FitAddon()
+    term.loadAddon(fit)
+    term.open(body)
+    termRef.current = term
+
+    const send = (bytes: Uint8Array<ArrayBuffer>) => {
+      const ws = wsRef.current
+      if (ws?.readyState === WebSocket.OPEN && !replayingRef.current) ws.send(bytes)
+    }
+    const typed = term.onData((text) => {
+      // Enter typed here sends a line too: its answer starts after it.
+      if (text.includes('\r') && !replayingRef.current) markNow.current()
+      send(encoder.encode(text))
+    })
+    const binary = term.onBinary((text) => send(Uint8Array.from(text, (c) => c.charCodeAt(0))))
+    const resized = term.onResize(({ cols, rows }) => {
+      const ws = wsRef.current
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resize', cols, rows }))
+    })
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== 'keydown' || !event.ctrlKey || !event.shiftKey) return true
+      if (event.code === 'KeyC') {
+        const selection = term.getSelection()
+        if (selection) void navigator.clipboard?.writeText(selection)
+        return false
+      }
+      if (event.code === 'KeyV') {
+        void navigator.clipboard?.readText().then((text) => term.paste(text))
+        return false
+      }
+      return true
+    })
+
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (body.clientWidth <= 0 || body.clientHeight <= 0) return
+        // A wider card gets bigger type, not hundreds of tiny columns (T-078).
+        const size = typeFor(body.clientWidth)
+        if (term.options.fontSize !== size) term.options.fontSize = size
+        // The header grows with it, so a big card's name and status read at the same zoom.
+        body.closest<HTMLElement>('[data-testid="terminal-card"]')?.style.setProperty('--card-scale', String(size / 13))
+        fit.fit()
+      })
+    })
+    observer.observe(body)
+
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      typed.dispose()
+      binary.dispose()
+      resized.dispose()
+      term.dispose()
+      termRef.current = null
+    }
+  }, [])
+
+  // Watch the card's session; come back after a dropped socket. Only once the
+  // server has listed the session: a board saved before a server restart
+  // names sessions that are gone, and asking for them only fills the
+  // browser console with failed sockets.
+  // Once listed, a session stays connectable: a poll answered just before
+  // a spawn may briefly leave the new session out.
+  const session = data.session
+  const [listedFor, setListedFor] = useState<string | null>(null)
+  if (session && board.sessionsKnown && info && listedFor !== session) setListedFor(session)
+  const listed = !!session && listedFor === session
+  useEffect(() => {
+    const term = termRef.current
+    if (!term || !session || !listed) return
+    let disposed = false
+    let socket: WebSocket | null = null
+    let timer = 0
+    let attempt = 0
+
+    const connect = () => {
+      const fresh = takeFresh(session)
+      setLink('connecting')
+      const ws = new WebSocket(sessionSocketUrl(session))
+      ws.binaryType = 'arraybuffer'
+      socket = ws
+      wsRef.current = ws
+      let first = true
+
+      ws.onopen = () => {
+        attempt = 0
+        term.reset()
+        markRef.current = null
+        setLongAnswer(false)
+        setLink('open')
+        watch(session, true)
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }))
+      }
+      ws.onmessage = (event) => {
+        if (typeof event.data === 'string') {
+          try {
+            const message = JSON.parse(event.data) as { type?: string; code?: number | null }
+            if (message.type === 'exit') {
+              exitedRef.current = true
+              setExit({ session, code: message.code ?? null })
+            }
+          } catch {
+            // not a control message
+          }
+          return
+        }
+        const bytes = new Uint8Array(event.data as ArrayBuffer)
+        if (first && !fresh) {
+          replayingRef.current = true
+          term.write(bytes, () => {
+            replayingRef.current = false
+            // An agent may have been asking before this page opened.
+            setWaiting(session, asksPerson(bottomLines(term)))
+          })
+        } else {
+          term.write(bytes)
+          // Live output (not the replayed scrollback): its wires flow.
+          touch(session)
+        }
+        first = false
+      }
+      ws.onclose = (event) => {
+        if (wsRef.current === ws) wsRef.current = null
+        watch(session, false)
+        if (disposed) return
+        setLink('closed')
+        if (exitedRef.current || goneRef.current) return
+        attempt += 1
+        const delay = event.code === 4000 ? 0 : Math.min(5000, 400 * attempt)
+        timer = window.setTimeout(connect, delay)
+      }
+    }
+
+    connect()
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      replayingRef.current = false
+      watch(session, false)
+      socket?.close()
+    }
+  }, [session, listed])
+
+  // Once the agent goes quiet, read the bottom of its screen: is it asking the person?
+  const printing = useActive([session])
+  useEffect(() => {
+    const term = termRef.current
+    if (!term || !session || printing || link !== 'open') return
+    setWaiting(session, asksPerson(bottomLines(term)))
+    // Quiet again: was the answer since the last send a long one?
+    const mark = markRef.current
+    if (!mark || mark.isDisposed || mark.line < 0) return
+    const buffer = term.buffer.active
+    const lines = buffer.baseY + buffer.cursorY - mark.line
+    if (lines >= LONG_LINES || (lines > 1 && Date.now() - sentAt.current >= LONG_MS)) setLongAnswer(true)
+  }, [printing, session, link])
+
+  // Lines the board sends to this session mark too.
+  useEffect(() => {
+    if (!session) return
+    return onSent(session, () => markNow.current())
+  }, [session])
+
+  /** The text after the mark: wrapped rows joined, frames and the prompt taken off. */
+  const readAnswer = (): string => {
+    const term = termRef.current
+    if (!term) return ''
+    const buffer = term.buffer.active
+    const mark = markRef.current
+    const start = mark && !mark.isDisposed && mark.line >= 0 ? mark.line + 1 : Math.max(0, buffer.length - 200)
+    const rows: string[] = []
+    for (let i = start; i < buffer.length; i++) {
+      const line = buffer.getLine(i)
+      if (!line) continue
+      const text = line.translateToString(true)
+      if (line.isWrapped) {
+        // The rest of the sent line itself, or of a long output line.
+        if (rows.length) rows[rows.length - 1] += text
+        continue
+      }
+      rows.push(text)
+    }
+    return cleanOutput(rows)
+  }
+
+  const reply = (text: string) => {
+    setViewing(null)
+    if (!session) return
+    void api
+      .input(session, text, false)
+      .then(() => new Promise((done) => window.setTimeout(done, 60)))
+      .then(() => api.input(session, '', true))
+      .catch(() => undefined)
+  }
+
+  useEffect(() => {
+    if (!confirmClose) return
+    const timer = window.setTimeout(() => setConfirmClose(false), 3000)
+    return () => window.clearTimeout(timer)
+  }, [confirmClose])
+
+  const askClose = () => {
+    if (gone || exited || confirmClose) board.close(id)
+    else setConfirmClose(true)
+  }
+
+  const commitName = (value: string) => {
+    setEditing(false)
+    const name = value.trim()
+    if (name && name !== data.name) board.rename(id, name)
+  }
+
+  const onNameKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') commitName(event.currentTarget.value)
+    if (event.key === 'Escape') setEditing(false)
+  }
+
+  return (
+    <>
+      <NodeResizer minWidth={MIN_W} minHeight={MIN_H} handleClassName="card-handle" lineClassName="card-line" isVisible={!data.locked} />
+      <Handle type="source" position={Position.Left} id="l" className="port" />
+      <Handle type="source" position={Position.Right} id="r" className="port" />
+      <div
+        className={`card${selected ? ' is-selected' : ''}${born ? ' is-born' : ''}`}
+        data-phase={phase}
+        data-testid="terminal-card"
+        data-agent={data.agent}
+        data-session={data.session ?? ''}
+        onMouseDown={(event) => {
+          if (!(event.target as HTMLElement).closest('button, input')) termRef.current?.focus()
+        }}
+      >
+        <header className="card-head card-drag">
+          <AgentMenu id={id} current={data.agent} />
+          {editing ? (
+            <input
+              className="card-name-input nodrag"
+              defaultValue={data.name}
+              autoFocus
+              maxLength={40}
+              onBlur={(event) => commitName(event.currentTarget.value)}
+              onKeyDown={onNameKey}
+              aria-label="Kartın adı"
+            />
+          ) : (
+            <span className="card-name" title="Adını dəyişmək üçün iki dəfə klik et" onDoubleClick={() => setEditing(true)}>
+              {data.name}
+            </span>
+          )}
+          <span className="card-agent">{agent.label}</span>
+          {data.main && (
+            <span className="card-main" title="Əsas agent: əmr sətrinə yazılan tapşırıqlar ona gedir" data-testid="card-main">
+              MAIN
+            </span>
+          )}
+          {data.locked && (
+            <span className="locked-mark" title="Kilidlidir: Laylar panelindən aç" data-testid="locked-mark">
+              <Lock size={11} />
+            </span>
+          )}
+          {info?.yolo && (
+            <span className="yolo-badge" title="İcazə soruşmadan işləyir (yolo)" data-testid="yolo-badge">
+              YOLO
+            </span>
+          )}
+          <span className={`phase phase-${phase}`} data-testid="card-phase">
+            <span className="phase-dot" />
+            {phaseLabel(phase)}
+            {phase === 'exited' && exitCode !== null ? ` · ${exitCode}` : ''}
+          </span>
+          <span className="card-actions nodrag">
+            <button
+              type="button"
+              className={`icon-button${board.maximized === id ? ' is-on' : ''}`}
+              title={board.maximized === id ? 'Kiçilt: əvvəlki görünüşə qayıt' : 'Böyüt: kartı ekrana yay'}
+              aria-label={board.maximized === id ? 'Kiçilt' : 'Böyüt'}
+              onClick={() => board.maximize(id)}
+              data-testid="card-maximize"
+            >
+              {board.maximized === id ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              title="Dublikat: eyni agentlə yeni kart"
+              aria-label="Dublikat"
+              onClick={() => board.duplicate(id)}
+              data-testid="card-duplicate"
+            >
+              <Copy size={13} />
+            </button>
+            <button type="button" className="icon-button" title="Yenidən başlat" aria-label="Yenidən başlat" onClick={() => board.restart(id)}>
+              <RotateCcw size={14} />
+            </button>
+            <button
+              type="button"
+              className={`icon-button${confirmClose ? ' is-danger' : ''}`}
+              title={data.locked ? 'Kilidlidir: bağlamaq üçün əvvəl kilidi aç' : confirmClose ? 'Bir də bas: proses dayanacaq' : 'Bağla'}
+              aria-label="Bağla"
+              onClick={askClose}
+              disabled={data.locked}
+            >
+              {confirmClose ? <span className="confirm-text">Bağla?</span> : <X size={15} />}
+            </button>
+          </span>
+        </header>
+        <div className="card-body nodrag nowheel nopan" ref={bodyRef} />
+        {/* Until the card is picked, its screen moves the card (drag) and the
+            board (wheel); a click picks it and puts the cursor in it. */}
+        {!selected && phase !== 'exited' && phase !== 'gone' && (
+          <div
+            className="card-shield card-drag"
+            onClick={() => termRef.current?.focus()}
+            title="Sürüklə: pəncərəni apar · təkər: lövhəni sürüşdür · klik: yaz"
+            data-testid="card-shield"
+          />
+        )}
+        {held.length > 0 && data.session && (
+          <div className="card-held nodrag" data-testid="card-held" title={held.join('\n')}>
+            <Clock size={13} aria-hidden />
+            <span className="card-held-what">
+              {held.length > 1 ? `${held.length} əmr gözləyir` : 'Əmr gözləyir'}: <code>{held[held.length - 1]}</code>
+            </span>
+            <span className="card-held-when">sual bitəndə gedəcək</span>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                cancel(data.session as string)
+              }}
+            >
+              Ləğv et
+            </button>
+          </div>
+        )}
+        {longAnswer && !printing && held.length === 0 && phase !== 'exited' && phase !== 'gone' && (
+          <button
+            type="button"
+            className="output-chip nodrag"
+            onClick={(event) => {
+              event.stopPropagation()
+              setViewing(readAnswer())
+            }}
+            title="Son cavabı tam oxu, kopyala, saxla və ya cavab ver"
+            data-testid="output-open"
+          >
+            Çıxışı gör
+          </button>
+        )}
+        {viewing !== null && <OutputViewer name={data.name} text={viewing} onReply={reply} onClose={() => setViewing(null)} />}
+        {board.linking && <LinkCover hub={board.linking} card={id} tab={data.tab} />}
+        {(phase === 'exited' || phase === 'gone') && (
+          <div className="card-overlay nodrag">
+            <span>
+              {phase === 'gone'
+                ? data.session
+                  ? 'Sessiya artıq yoxdur (server yenidən başladılıb).'
+                  : 'Proses dayandırıldı.'
+                : `Proses bitdi${exitCode !== null ? ` (kod ${exitCode})` : ''}.`}
+            </span>
+            {!agent.resume ? (
+              <button type="button" className="button button-accent" onClick={() => board.restart(id)}>
+                <RotateCcw size={13} /> Yenidən başlat
+              </button>
+            ) : (
+              <>
+                <span className="card-overlay-actions">
+                  <button
+                    type="button"
+                    className="button button-accent"
+                    onClick={() => board.resume(id)}
+                    title={`${agent.label} bu qovluqdakı ən son söhbətini açır`}
+                    data-testid="card-resume"
+                  >
+                    <History size={13} /> Söhbəti davam et
+                  </button>
+                  <button type="button" className="button" onClick={() => board.restart(id)} data-testid="card-fresh">
+                    <RotateCcw size={13} /> Yeni söhbət
+                  </button>
+                </span>
+                {board.shape.terminals.filter((t) => t.data.agent === data.agent).length > 1 && (
+                  <small className="card-overlay-note" data-testid="card-resume-note">
+                    Bu qovluqdakı ən son {agent.label} söhbəti açılır: bir neçə {agent.label} kartı eyni söhbətə qayıda bilər.
+                  </small>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  )
+}
+
+/**
+ * In «Bağla» mode a card is one big button: a click wires it to the
+ * orchestrator or unwires it, and never reaches the terminal underneath.
+ */
+export function LinkCover({ hub, card, tab }: { hub: string; card: string; tab: string }) {
+  const board = useBoardApi()
+  const wiring = board.shape.wired.get(hub)
+  if (board.linkingTab !== tab) return null
+  const wired = !!wiring?.direct.some((c) => c.id === card)
+  const via = wiring?.groups.find((g) => g.members.some((m) => m.id === card))
+  return (
+    <button
+      type="button"
+      className={`link-cover nodrag nopan${wired ? ' is-wired' : ''}`}
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        board.toggleLink(hub, card)
+      }}
+      data-testid="link-cover"
+    >
+      <span className="link-chip">
+        {wired ? <Check size={13} strokeWidth={2.6} /> : <CirclePlus size={13} />}
+        {wired ? 'Bağlıdır · ayırmaq üçün klik et' : via ? `«${via.group.data.name}» ilə bağlı · ayrıca bağla` : 'Bağlamaq üçün klik et'}
+      </span>
+    </button>
+  )
+}

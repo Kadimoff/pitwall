@@ -1,0 +1,129 @@
+// Browser check of the task board (T-014, T-015): agents move tasks through
+// `/mcp`, the kanban shows each move within 2 s, a task is handed to a
+// terminal, and the person approves or rejects work in review.
+//
+//   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/tasks.mjs
+
+import { fail, hasLine, scenario, screenText, sleep, until, quickAdd } from './harness.mjs'
+
+const LIMIT_MS = 2000
+
+await scenario(
+  'tasks',
+  Number(process.env.ORCH_E2E_PORT ?? 7792),
+  async ({ page, shot, step, mcp }) => {
+    const card = (id) => page.locator(`[data-testid="task-card"][data-id="${id}"]`)
+    const column = (status) => page.getByTestId(`col-${status}`)
+    const task = (title, role, extra = {}) => ({
+      title,
+      role,
+      files: [role === 'frontend' ? 'web/**' : 'crates/**'],
+      task: `${title}.`,
+      criteria: ['işləyir', 'test keçir'],
+      context: 'Sınaq tapşırığı.',
+      ...extra,
+    })
+
+    await mcp('create_task', task('API yaz', 'backend', { owner: 'claude' }))
+    await mcp('create_task', task('Paneli qur', 'frontend', { depends_on: ['T-001'] }))
+
+    await page.getByTestId('empty').waitFor()
+    await page.getByTestId('tasks-toggle').click()
+    await page.getByTestId('tasks-panel').waitFor()
+    await until('two tasks to do', async () => (await column('todo').getByTestId('task-card').count()) === 2)
+    if (!(await card('T-002').innerText()).includes('T-001')) fail('T-002 does not say it waits on T-001')
+    step('the panel lists the tasks made through /mcp; T-002 shows it waits on T-001')
+
+    /** Runs an MCP call and times how long the card takes to reach `status`. */
+    const move = async (id, status, call) => {
+      await call()
+      const start = Date.now()
+      await until(`${id} in ${status}`, async () => (await card(id).getAttribute('data-status')) === status, LIMIT_MS + 1000)
+      const took = Date.now() - start
+      if (took > LIMIT_MS) fail(`${id} reached ${status} after ${took} ms`)
+      return took
+    }
+
+    const claimed = await move('T-001', 'in_progress', () => mcp('claim_task', { id: 'T-001' }))
+    if (!(await column('in_progress').locator('[data-id="T-001"]').count())) fail('T-001 is not in the «İşdə» column')
+    if (!(await card('T-001').innerText()).includes('claude')) fail('the card does not say who works on it')
+    await shot('1-claimed.png')
+    step(`claim_task → «İşdə» column in ${claimed} ms`)
+
+    const finished = await move('T-001', 'review', () => mcp('finish_task', { id: 'T-001', result: 'Hazırdır.', met: [1, 2] }))
+    await until('review badge', async () => (await page.locator('.toolbar-badge').innerText().catch(() => '')) === '1')
+    step(`finish_task → «Review» column in ${finished} ms; the toolbar badge says 1`)
+
+    await page.getByTestId('tasks-toggle').click()
+    await until('panel closed', async () => (await page.getByTestId('tasks-panel').count()) === 0)
+    await quickAdd(page, 'shell')
+    const shell = page.locator('[data-testid="terminal-card"]').first()
+    await shell.waitFor()
+    await until('shell prompt', async () => (await screenText(shell)).trim().length > 0)
+    await page.getByTestId('tasks-toggle').click()
+    await card('T-002').click()
+    const detail = page.getByTestId('task-detail')
+    await detail.waitFor()
+    await until('task text', async () => (await detail.locator('.markdown').innerText().catch(() => '')).includes('test keçir'))
+    if ((await detail.locator('.check').count()) !== 2) fail('the criteria are not shown as check items')
+    await shot('2-detail.png')
+    step('a click opens the task: its facts and its text, criteria as check items')
+
+    const options = await page.getByTestId('give-select').locator('option').allInnerTexts()
+    if (!options.some((o) => o.startsWith('shell 1'))) fail(`no shell to choose: ${options}`)
+    await page.getByTestId('give-button').click()
+    await until('command in the shell', async () => (await screenText(shell)).includes('T-002-ni götür'))
+    await until('shell ran it', async () => hasLine(await screenText(shell), '.*T-002-ni.*(not found|tapılmadı).*'))
+    step('«Agentə ver» typed «T-002-ni götür» into the chosen terminal and pressed Enter')
+
+    await page.keyboard.press('Escape')
+    await page.getByTestId('col-todo').waitFor()
+    await page.reload()
+    await page.getByTestId('tasks-panel').waitFor()
+    await until('state after reload', async () => (await card('T-001').getAttribute('data-status')) === 'review')
+    step('Esc goes back to the columns; after reload the panel is open again')
+
+    // The person decides from the board: reject needs a reason, then approve.
+    const badge = () => page.locator('.toolbar-badge').innerText().catch(() => '')
+    const decideOn = async (id) => {
+      await card(id).click()
+      await page.getByTestId('task-decide').waitFor()
+    }
+    await decideOn('T-001')
+    await page.getByTestId('review-reject').click()
+    if (await page.getByTestId('review-reject-confirm').isEnabled()) fail('a rejection without a reason can be sent')
+    await page.getByTestId('review-text').fill('Testlər yoxdur')
+    await shot('3-reject.png')
+    let start = Date.now()
+    await page.getByTestId('review-reject-confirm').click()
+    await page.keyboard.press('Escape')
+    await until('T-001 back to do', async () => (await card('T-001').getAttribute('data-status')) === 'todo', LIMIT_MS + 1000)
+    let took = Date.now() - start
+    if (took > LIMIT_MS) fail(`the rejected task moved after ${took} ms`)
+    await until('badge gone', async () => (await badge()) === '')
+    const rejected = await mcp('get_task', { id: 'T-001' })
+    if (!JSON.stringify(rejected).includes('insan: rədd edildi — Testlər yoxdur')) fail('the rejection is not in the task')
+    step(`«Rədd et» needs a reason; the task went back to «Görüləcək» in ${took} ms, the badge cleared`)
+
+    await mcp('claim_task', { id: 'T-001' })
+    await move('T-001', 'review', () => mcp('finish_task', { id: 'T-001', result: 'Testlər əlavə olundu.', met: [1, 2] }))
+    await until('badge back', async () => (await badge()) === '1')
+    await decideOn('T-001')
+    await page.getByTestId('review-text').fill('yoxladım')
+    start = Date.now()
+    await page.getByTestId('review-approve').click()
+    await until('decision shown', async () => (await page.getByTestId('task-decide').count()) === 0)
+    await page.keyboard.press('Escape')
+    await until('T-001 done', async () => (await card('T-001').getAttribute('data-status')) === 'done', LIMIT_MS + 1000)
+    took = Date.now() - start
+    if (took > LIMIT_MS) fail(`the approved task moved after ${took} ms`)
+    await until('badge gone again', async () => (await badge()) === '')
+    const approved = await mcp('get_task', { id: 'T-001' })
+    if (!JSON.stringify(approved).includes('insan: qəbul edildi — yoxladım')) fail('the approval is not in the task')
+    await shot('4-approved.png')
+    step(`«Qəbul et» moved the task to «Bitib» in ${took} ms, with the note`)
+
+    await sleep(200)
+  },
+  { tasks: true },
+)

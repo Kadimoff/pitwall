@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+authors = ["Gadim Gadimov"]
+repository = "https://github.com/Kadimoff/pitwall"
+homepage = "https://github.com/Kadimoff/pitwall"
+keywords = ["ai-agents", "claude-code", "codex", "mcp", "terminal"]
+categories = ["command-line-utilities", "development-tools"]
+
+[workspace.lints.rust]
+unsafe_code = "deny"

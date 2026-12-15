@@ -1,0 +1,223 @@
+//! Board tools: an agent asks the board to start, stop or message agents,
+//! show a web page, read a terminal, or ask the person. The board is the
+//! page open in the browser; `pitwall-server` carries the call to it
+//! ([`Board`]). Without a board these tools answer that they are off.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use rmcp::handler::server::common::{AsRequestContext, FromContextPart};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::Extensions;
+use rmcp::{ErrorData, tool, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::tools::{Caller, TaskTools};
+
+/// Header an agent's MCP client may send with the terminal session it runs
+/// in (`PITWALL_SESSION`, set in every terminal Pitwall starts).
+pub const SESSION_HEADER: &str = "x-pitwall-session";
+/// The same header under the old name, as agent configs from before the
+/// rename send it (D-012).
+pub const OLD_SESSION_HEADER: &str = "x-orch-session";
+
+/// Who makes a board call.
+#[derive(Debug, Clone)]
+pub struct BoardCaller {
+    /// The agent's name, from its token.
+    pub agent: String,
+    /// Its terminal session, if its client sent [`SESSION_HEADER`].
+    pub session: Option<String>,
+}
+
+pub type BoardFuture<'a> = Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
+
+/// Carries out board tools; `pitwall-server` implements it.
+pub trait Board: Send + Sync + 'static {
+    /// `tool` is the tool's name and `args` its arguments; the answer is the
+    /// tool's text, or why it could not be done.
+    fn call(&self, caller: BoardCaller, tool: &'static str, args: serde_json::Value) -> BoardFuture<'_>;
+}
+
+/// The caller's session from [`SESSION_HEADER`], checked by the auth middleware.
+#[derive(Debug, Clone)]
+pub(crate) struct CallerSession(pub String);
+
+/// A session id as Pitwall makes them: hex, a dash, digits.
+pub(crate) fn session_id(value: &str) -> Option<String> {
+    let ok = !value.is_empty() && value.len() <= 64 && value.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    ok.then(|| value.to_owned())
+}
+
+fn caller_session(extensions: &Extensions) -> Option<String> {
+    let parts = extensions.get::<axum::http::request::Parts>()?;
+    parts.extensions.get::<CallerSession>().map(|s| s.0.clone())
+}
+
+pub(crate) struct Session(pub(crate) Option<String>);
+
+impl<C: AsRequestContext> FromContextPart<C> for Session {
+    fn from_context_part(context: &mut C) -> Result<Self, ErrorData> {
+        Ok(Session(caller_session(&context.as_request_context().extensions)))
+    }
+}
+
+/// Whether `id` looks like a board tab id.
+pub(crate) fn is_workspace_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+impl TaskTools {
+    /// The workspace (board tab id) the caller's card is on, when the board's
+    /// page can tell; none without a board, a page or a card.
+    pub(crate) async fn workspace_of(&self, agent: &crate::Agent, session: Option<String>) -> Option<String> {
+        let board = self.board.as_ref()?;
+        let caller = BoardCaller {
+            agent: agent.name.clone(),
+            session,
+        };
+        let answer = board.call(caller, "workspace", serde_json::json!({})).await.ok()?;
+        let id = answer.trim();
+        is_workspace_id(id).then(|| id.to_string())
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct BoardStatusArgs {}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct SpawnAgentArgs {
+    /// Agent to start, from board_status's list: claude, agy, codex, gemini, … or shell.
+    agent: String,
+    /// The card's name: the role it plays, e.g. «Backend», «Rəyçi». At most 40 characters.
+    name: String,
+    /// Typed into the agent once it is ready, then Enter, e.g. «T-012-ni götür».
+    prompt: Option<String>,
+    /// true: without permission prompts (its yolo flag), false: with them. Omit to follow the
+    /// board's YOLO switch. Without prompts only while the person has YOLO on at the board,
+    /// or when you run without prompts yourself (the main agent does).
+    yolo: Option<bool>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct NameArgs {
+    /// The card's name, as board_status shows it.
+    name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct SendMessageArgs {
+    /// The card's name of an agent wired to you.
+    to: String,
+    /// The message; it arrives as `[your card's name]: text`, then Enter.
+    text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct OpenWebArgs {
+    /// http(s) address, e.g. http://localhost:5173.
+    url: String,
+    /// The tile's name. Optional.
+    name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct AskHumanArgs {
+    /// One question, short and self-contained.
+    question: String,
+    /// Answers to offer as buttons (the person may also write their own).
+    #[serde(default)]
+    options: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ReadTerminalArgs {
+    /// The card's name, as board_status shows it.
+    name: String,
+    /// How many lines from the bottom, at most 200 (default 60).
+    lines: Option<usize>,
+}
+
+type ToolResult = Result<String, String>;
+
+#[tool_router(router = board_router, vis = "pub(crate)")]
+impl TaskTools {
+    async fn board(&self, agent: crate::Agent, session: Option<String>, tool: &'static str, args: impl Serialize) -> ToolResult {
+        let Some(board) = self.board.as_ref() else {
+            return Err("the board tools are off on this server".into());
+        };
+        let args = serde_json::to_value(args).map_err(|err| format!("internal error: {err}"))?;
+        tracing::info!(agent = %agent.name, tool, "board call");
+        board.call(BoardCaller { agent: agent.name, session }, tool, args).await
+    }
+
+    #[tool(
+        description = "The board you are on: your card, the cards in your workspace (name, agent, state: working / waiting for input / ready / ended), who is wired to whom, and the agents that can be started. Call it before the other board tools.",
+        annotations(read_only_hint = true)
+    )]
+    async fn board_status(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<BoardStatusArgs>) -> ToolResult {
+        self.board(agent, session, "board_status", args).await
+    }
+
+    #[tool(
+        description = "Start an agent in a new terminal card beside yours, wired to you, named for its role. To staff a plan: create the tasks first (create_task), show the person the team and its tasks and get a yes, then start each agent with prompt «T-0XX-i götür». Workers report to you over the wire; you decide their questions and permission requests and ask the person (ask_human) only what needs them.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn spawn_agent(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<SpawnAgentArgs>) -> ToolResult {
+        self.board(agent, session, "spawn_agent", args).await
+    }
+
+    #[tool(
+        description = "End an agent's process and take its card off the board. Only agents in your workspace, never your own card.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    async fn stop_agent(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<NameArgs>) -> ToolResult {
+        self.board(agent, session, "stop_agent", args).await
+    }
+
+    #[tool(
+        description = "Type a message into the terminal of an agent wired to you on the board, then Enter. Only along wires, so the work flows through one line: workers report to their lead, the lead directs.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn send_message(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<SendMessageArgs>) -> ToolResult {
+        self.board(agent, session, "send_message", args).await
+    }
+
+    #[tool(
+        description = "Show a web page in a tile beside your card, e.g. your dev server at http://localhost:5173, so the person sees it live on the board.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn open_web(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<OpenWebArgs>) -> ToolResult {
+        self.board(agent, session, "open_web", args).await
+    }
+
+    #[tool(
+        description = "Ask the person a question at the board: it shows under the bell, and their answer is typed into your terminal as `[insan]: …`. Only for what the person must decide (direction, scope, money, anything irreversible); decide routine questions yourself.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn ask_human(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<AskHumanArgs>) -> ToolResult {
+        self.board(agent, session, "ask_human", args).await
+    }
+
+    #[tool(
+        description = "The screen of an agent's terminal in your workspace, as text: what it is doing, what it is asking.",
+        annotations(read_only_hint = true)
+    )]
+    async fn read_terminal(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<ReadTerminalArgs>) -> ToolResult {
+        self.board(agent, session, "read_terminal", args).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_id;
+
+    #[test]
+    fn takes_only_orch_session_ids() {
+        assert_eq!(session_id("1a277c15e7d-1").as_deref(), Some("1a277c15e7d-1"));
+        assert_eq!(session_id(""), None);
+        assert_eq!(session_id("../etc"), None);
+        assert_eq!(session_id(&"a".repeat(65)), None);
+    }
+}

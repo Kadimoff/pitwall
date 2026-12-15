@@ -1,0 +1,13 @@
+# Rust
+target/
+
+# Pitwall: board layout and other local state (.orch/: the same, from before the rename)
+.pitwall/
+.orch/
+
+# Web
+web/node_modules/
+web/dist/
+
+# Obsidian: per-device layout, not project state
+obsidian/.obsidian/workspace*.json

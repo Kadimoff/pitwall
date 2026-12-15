@@ -1,0 +1,3387 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import {
+  Background,
+  BackgroundVariant,
+  ConnectionMode,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  ViewportPortal,
+  useInternalNode,
+  useReactFlow,
+  type Connection,
+  type FinalConnectionState,
+  type EdgeChangeset,
+  type FitViewOptions,
+  type NodeChangeset,
+  type Viewport,
+} from '@xyflow/react'
+import { RefreshCw } from 'lucide-react'
+import { agentIds, agentOf, knownAgent, type AgentId } from './agents'
+import { ApiError, api, describe, setBoardProject, type DeskAsk, type ProjectInfo, type ProjectListing, type SessionInfo } from './api'
+import { dropUnsaved, keepUnsaved, takeUnsaved } from './unsaved'
+import {
+  CARD_H,
+  CARD_W,
+  ORCH_H,
+  ORCH_W,
+  absolute,
+  blocks,
+  emptyBoard,
+  estimateGrid,
+  fitGroups,
+  freeSlot,
+  fromCanvas,
+  isGroup,
+  isImage,
+  isInk,
+  isWeb,
+  isCode,
+  CODE_DEFAULT,
+  type CodeNode,
+  WEB_DEFAULT,
+  type WebNode,
+  isNote,
+  isOrchestrator,
+  isWire,
+  inkFrom,
+  isTerminal,
+  makeGroup,
+  newId,
+  nextName,
+  overlapsAny,
+  rectOf,
+  pruneWires,
+  reparent,
+  settle,
+  snap,
+  webUrlProblem,
+  toCanvas,
+  withVisibility,
+  type Board,
+  type BoardNode,
+  type ImageNode,
+  type InkNode,
+  type NoteNode,
+  type NoteSize,
+  NOTE_DEFAULTS,
+  NOTE_SIZES,
+  noteName,
+  type Rect,
+  type OrchestratorNode,
+  type TerminalNode,
+  type Wire,
+} from './board'
+import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
+import { assign, glide, liveOf, pulse, useLives } from './motion'
+import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, START_MS, take, useHeld } from './held'
+import { asksPerson } from './status'
+import { addToThread, openThread } from './thread'
+import { ThreadWatcher } from './components/ThreadWatcher'
+import { handle, parseCommand } from './commands'
+import type { Guess } from './components/CommandBar'
+import { CommandBar } from './components/CommandBar'
+import { NodeMenu, RadialMenu, type NodeAction, type RingAction } from './components/ContextMenu'
+import { AlignGuides, boxOf, guidesFor, setGuides } from './components/Guides'
+import { EmptyState, RightToolbar, Toasts, ZoomControls, type Toast } from './components/Controls'
+import { GroupFrame } from './components/GroupFrame'
+import { OrchestratorCard } from './components/OrchestratorCard'
+import { RAIL_SPACE, SpawnPanel, TOOL_KEYS, isDrawTool, isNoteKind, labelOf, type NoteKind, type Placeable } from './components/SpawnPanel'
+import { InkCard } from './components/InkCard'
+import { ImageCard } from './components/ImageCard'
+import { requestRename } from './rename'
+import { useTheme } from './theme'
+import { Refused, useDesk } from './desk'
+import { cardNamed, describeBoard, hubsOf, mainBrief, mayTalk, stateOf, TEAM_GAP, teamLayout, tidyTeams, type Layout } from './team'
+import { CodeCard } from './components/CodeCard'
+import { FilesPanel } from './components/FilesPanel'
+import { describeSet } from './components/Composer'
+import { WebCard, focusAddressOnMount } from './components/WebCard'
+import { InkLayer, storedPen, type Pen } from './components/InkLayer'
+import { NoteCard, editOnMount } from './components/NoteCard'
+import { ArrowEdge } from './components/ArrowEdge'
+import { TasksPanel, type TasksState } from './components/TasksPanel'
+import { MissionMap } from './components/MissionMap'
+import { DocsPanel } from './components/DocsPanel'
+import { LoopLayer } from './components/LoopPanel'
+import { HomeScreen } from './components/HomeScreen'
+import { Layers } from './components/Layers'
+import { TerminalCard } from './components/TerminalCard'
+import { OrchMark, TopBar } from './components/TopBar'
+import { WireEdge } from './components/WireEdge'
+import { signature as taskSignature } from './tasks'
+import { setBoardZoom } from './zoomFix'
+
+const nodeTypes = { terminal: TerminalCard, orchestrator: OrchestratorCard, group: GroupFrame, note: NoteCard, ink: InkCard, image: ImageCard, web: WebCard, code: CodeCard }
+const edgeTypes = { wire: WireEdge, arrow: ArrowEdge }
+
+const POLL_MS = 1500
+/** The kanban must show a change within 2 s (T-014); closed, it only feeds the badge. */
+const TASKS_OPEN_MS = 1500
+const TASKS_CLOSED_MS = 8000
+const SAVE_DELAY_MS = 400
+/** Gap between typed text and Enter, so TUIs do not take the Enter as part of a paste. */
+const ENTER_DELAY_MS = 120
+/** Where a handoff summary is written, how often it is looked for, and for how long. */
+/** The board's snapping step, in board units. */
+const GRID = 8
+const HANDOFF_DIR = '.pitwall/handoff'
+const HANDOFF_POLL_MS = 2000
+const HANDOFF_WAIT_MS = 10 * 60_000
+
+/**
+ * A project file's size, or -1 while it is not there. Looked up through the
+ * folder listings, so a missing file is no failed request in the console.
+ */
+async function fileSize(path: string): Promise<number> {
+  const parts = path.split('/')
+  let dir = ''
+  for (let i = 0; i < parts.length; i++) {
+    const listing = await api.fsList(dir).catch(() => null)
+    const entry = listing?.entries.find((e) => e.name === parts[i])
+    if (!entry) return -1
+    if (i === parts.length - 1) return entry.dir ? -1 : (entry.size ?? 0)
+    if (!entry.dir) return -1
+    dir = dir ? `${dir}/${parts[i]}` : parts[i]
+  }
+  return -1
+}
+/** A second press within this confirms Delete on live terminals and «Lövhəni təmizlə». */
+const ARMED_MS = 4000
+/** Moves and resizes closer than this to the change before are one undo step (a drag). */
+const UNDO_BURST_MS = 600
+const UNDO_MAX = 100
+
+/**
+ * What undo counts as a change: nodes, wires and tab names, not viewports.
+ * `shape` leaves out where nodes are and how big: a change of only those
+ * (a drag, a resize) joins the step before it if it comes soon after.
+ */
+function undoSignature(board: Board): { all: string; shape: string } {
+  const canvas = toCanvas(board) as { nodes?: Record<string, unknown>[]; edges?: unknown; orch?: { tabs?: { id: string; name: string }[] } }
+  const tabs = (canvas.orch?.tabs ?? []).map((t) => [t.id, t.name])
+  const nodes = canvas.nodes ?? []
+  const placeless = nodes.map(({ x: _x, y: _y, width: _w, height: _h, ...rest }) => rest)
+  return { all: JSON.stringify([nodes, canvas.edges, tabs]), shape: JSON.stringify([placeless, canvas.edges, tabs]) }
+}
+
+/**
+ * Room the right side takes: the toolbar, or an open side panel (tasks,
+ * mission map, layers, files) and the toolbar, as they are on screen now.
+ */
+function rightSpace(): number {
+  const panel = document.querySelector('.tasks-panel, .mission, .layers, .files')?.getBoundingClientRect()
+  return panel ? Math.max(68, Math.round(window.innerWidth - panel.left + 12)) : 68
+}
+
+/** Fit the cards between the floating panels, not under them. */
+function fitOptions(): FitViewOptions<BoardNode> {
+  return {
+    padding: { top: '20px', bottom: '150px', right: `${rightSpace()}px`, left: `${RAIL_SPACE + 8}px` } as const,
+    maxZoom: 1,
+    duration: glide(220),
+  }
+}
+
+type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | null
+
+/** The arrow being drawn: from the start node's centre to the pointer. */
+function ArrowDraft({ from, to }: { from: string; to: { x: number; y: number } }) {
+  const node = useInternalNode<BoardNode>(from)
+  if (!node) return null
+  const { x, y } = node.internals.positionAbsolute
+  const cx = x + (node.measured.width ?? 0) / 2
+  const cy = y + (node.measured.height ?? 0) / 2
+  const left = Math.min(cx, to.x)
+  const top = Math.min(cy, to.y)
+  return (
+    <ViewportPortal>
+      <svg
+        className="arrow-draft"
+        style={{ transform: `translate(${left}px, ${top}px)`, width: Math.abs(to.x - cx) + 2, height: Math.abs(to.y - cy) + 2 }}
+        data-testid="arrow-draft"
+      >
+        <line x1={cx - left} y1={cy - top} x2={to.x - left} y2={to.y - top} />
+        <circle cx={cx - left} cy={cy - top} r="4" />
+      </svg>
+    </ViewportPortal>
+  )
+}
+
+/** A question an agent asked the person (ask_human), waiting under the bell. */
+export type Question = { id: string; card: string; name: string; text: string; options: string[]; at: number }
+
+function storedQuestions(): Question[] {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem('orch.questions') ?? '[]')
+    return Array.isArray(value) ? value.filter((q): q is Question => typeof q?.id === 'string' && typeof q?.text === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function stored(key: string, fallback: boolean): boolean {
+  const value = window.localStorage.getItem(key)
+  return value === null ? fallback : value === '1'
+}
+
+const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms))
+
+/** How long a first «kill ad» waits for the Enter that confirms it. */
+const KILL_CONFIRM_MS = 6000
+
+/** Class of a card, wire or toast on its way out, and how long it takes to fade. */
+const LEAVING = 'is-leaving'
+/** Put on the system clipboard by Ctrl+C on the board (T-069). */
+const CLIP_MARK = 'orch:nodes'
+/** The CLI the main agent runs (T-072). */
+const MAIN_AGENT: AgentId = 'claude'
+const LEAVE_MS = 180
+
+export function App() {
+  return (
+    <ReactFlowProvider>
+      <BoardScreen />
+    </ReactFlowProvider>
+  )
+}
+
+function BoardScreen() {
+  const flow = useReactFlow<BoardNode, Wire>()
+  const [agentsOpen, setAgentsOpen] = useState(() => stored('orch.agentsOpen', false))
+  // «Yolo»: agents start with their flag for running without asking. Off unless the person turns it on.
+  const [yolo, setYolo] = useState(() => stored('orch.yolo', false))
+  const yoloRef = useRef(yolo)
+  yoloRef.current = yolo
+  const fit = useMemo(() => fitOptions(), [])
+  // Both are read by xyflow on every change: a fresh object, or `fitView` turning
+  // false once the view is saved, would overwrite or cancel a fit still queued
+  // (a «Böyüt» followed by a re-render fitted everything instead).
+  const initialFit = useMemo(() => ({ padding: fit.padding, maxZoom: fit.maxZoom }), [fit])
+  const fitOnMount = useRef<boolean | null>(null)
+
+  // ── board state ──────────────────────────────────────────────
+  const [board, setBoard] = useState<Board>(emptyBoard)
+  const boardRef = useRef(board)
+  /** Every change goes through here; wires whose ends are gone are dropped. */
+  const update = useCallback((change: (b: Board) => Board) => {
+    const changed = change(boardRef.current)
+    if (changed === boardRef.current) return
+    if (changed.nodes !== boardRef.current.nodes) {
+      const before = new Set(boardRef.current.nodes.map((n) => n.id))
+      for (const node of changed.nodes) if (!before.has(node.id)) markBorn(node.id)
+    }
+    const edges = pruneWires(changed.edges, changed.nodes)
+    const next = edges === changed.edges ? changed : { ...changed, edges }
+    boardRef.current = next
+    setBoard(next)
+  }, [])
+  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [loadError, setLoadError] = useState('')
+
+  // ── toasts ───────────────────────────────────────────────────
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const toastSeq = useRef(0)
+  const killArmed = useRef<{ id: string; until: number } | null>(null)
+  const toast = useCallback((text: string, kind: Toast['kind'] = 'error', ms?: number) => {
+    const id = ++toastSeq.current
+    setToasts((list) => [...list.slice(-3), { id, text, kind }])
+    const shown = ms ?? (kind === 'error' ? 6000 : 2800)
+    window.setTimeout(() => setToasts((list) => list.map((t) => (t.id === id ? { ...t, leaving: true } : t))), shown)
+    window.setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), shown + LEAVE_MS)
+  }, [])
+
+  // ── sessions on the server ───────────────────────────────────
+  const [sessions, setSessions] = useState<ReadonlyMap<string, SessionInfo>>(new Map())
+  const sessionsRef = useRef(sessions)
+  sessionsRef.current = sessions
+  const [sessionsKnown, setSessionsKnown] = useState(false)
+  const [serverOk, setServerOk] = useState(true)
+  const signature = useRef('')
+  const poll = useRef<() => void>(() => {})
+
+  useEffect(() => {
+    let stopped = false
+    let timer = 0
+    const tick = async () => {
+      try {
+        const list = await api.sessions()
+        if (stopped) return
+        setServerOk(true)
+        const sig = list.map((s) => `${s.id}:${s.status}:${s.exit_code}`).join('|')
+        if (sig !== signature.current) {
+          signature.current = sig
+          setSessions(new Map(list.map((s) => [s.id, s])))
+        }
+        setSessionsKnown(true)
+      } catch {
+        if (!stopped) setServerOk(false)
+      }
+      if (stopped) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(tick, POLL_MS)
+    }
+    poll.current = () => void tick()
+    void tick()
+    const wake = () => document.visibilityState === 'visible' && void tick()
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [])
+
+  // When this page started each session: a command for one still starting waits for it (P-43).
+  const bornRef = useRef(new Map<string, number>())
+  const remember = useCallback((info: SessionInfo) => {
+    bornRef.current.set(info.id, Date.now())
+    setSessions((map) => new Map(map).set(info.id, info))
+  }, [])
+
+  const isLive = useCallback(
+    (session: string | null): session is string =>
+      !!session && sessionsRef.current.has(session) && sessionsRef.current.get(session)?.status !== 'exited',
+    [],
+  )
+
+  // ── load and save the board ──────────────────────────────────
+  const lastSaved = useRef('')
+  const pending = useRef<string | null>(null)
+  // The board on its way to the server: a reload can cut that save (T-080).
+  const inFlight = useRef<string | null>(null)
+  const projectRef = useRef('')
+  // The version of the board this page last read or saved (T-083): saves go over it only.
+  const versionRef = useRef<string | null>(null)
+  // Another tab saved since: nothing is sent until the person picks (T-083).
+  const [conflict, setConflict] = useState(false)
+  const conflictRef = useRef(false)
+  const channelRef = useRef<BroadcastChannel | null>(null)
+  const saving = useRef<Promise<void>>(Promise.resolve())
+  const lastSaveError = useRef(0)
+  const [repos, setRepos] = useState<ProjectListing | null>(null)
+  const [home, setHome] = useState(false)
+
+  const load = useCallback(async () => {
+    setPhase('loading')
+    try {
+      // The open repo first: the board belongs to it, and its saves say so.
+      const listing = await api.projects().catch(() => null)
+      setRepos(listing)
+      setBoardProject(listing?.current.path ?? null)
+      projectRef.current = listing?.current.path ?? ''
+      const { board: served, version } = await api.board()
+      versionRef.current = version
+      // A change this tab made right before a reload, which the server may not have yet (T-080),
+      // unless another tab saved since (T-083).
+      let raw: unknown = served
+      const kept = takeUnsaved(projectRef.current, version)
+      if (kept !== null) {
+        try {
+          const keptBoard: unknown = JSON.parse(kept)
+          if (JSON.stringify(toCanvas(fromCanvas(keptBoard))) !== JSON.stringify(toCanvas(fromCanvas(served)))) raw = keptBoard
+        } catch {
+          // Not a board: the server's stands.
+        }
+      }
+      const restored = raw !== served
+      const loaded = fromCanvas(raw)
+      // A repo's first board is named after its folder.
+      const named = typeof raw === 'object' && raw !== null && typeof (raw as { orch?: { project?: unknown } }).orch?.project === 'string'
+      if (!named && listing && !listing.current.home) loaded.meta.project = listing.current.name
+      boardRef.current = loaded
+      setBoard(loaded)
+      // A restored board is not on the server yet: an empty «saved» makes the save effect send it.
+      lastSaved.current = restored ? '' : JSON.stringify(toCanvas(loaded))
+      if (restored) toast('Son dəyişiklik bərpa olundu: yeniləmədən əvvəl saxlanmamışdı', 'info')
+      setPhase('ready')
+    } catch (error) {
+      setLoadError(describe(error))
+      setPhase('error')
+    }
+  }, [toast])
+  useEffect(() => void load(), [load])
+
+  const saveNow = useCallback(
+    async (keepalive = false) => {
+      // Leaving the page: a save still on its way may be cut, so it is sent again with the page's last breath.
+      const text = pending.current ?? (keepalive ? inFlight.current : null)
+      if (!text || conflictRef.current) return
+      pending.current = null
+      // Leaving while this page's own save is on its way: the server's version is about to be that one's, so this goes without one.
+      const racing = keepalive && inFlight.current !== null
+      inFlight.current = text
+      const base = racing ? null : versionRef.current
+      // Until the server confirms it, the next load of this tab can take it back (T-080).
+      if (keepalive) keepUnsaved(projectRef.current, text, base)
+      try {
+        const version = await api.saveBoard(JSON.parse(text), keepalive, base)
+        versionRef.current = version
+        lastSaved.current = text
+        if (inFlight.current === text) inFlight.current = null
+        dropUnsaved(text)
+        // The other tabs of this browser take the new board (T-083).
+        channelRef.current?.postMessage({ project: projectRef.current, version })
+      } catch (error) {
+        if (inFlight.current === text) inFlight.current = null
+        if (error instanceof ApiError && error.status === 412) {
+          // Another tab saved since this page read the board: ask, never write over it (T-083).
+          if (pending.current === null) pending.current = text
+          conflictRef.current = true
+          setConflict(true)
+          return
+        }
+        if (error instanceof ApiError && error.status === 409) {
+          // Another repo was opened (another tab): this page's board is not the open one any more.
+          toast('Başqa layihə açılıb: səhifə yenilənir')
+          window.setTimeout(() => window.location.reload(), 800)
+          return
+        }
+        if (pending.current === null) pending.current = text
+        if (Date.now() - lastSaveError.current > 10_000) {
+          lastSaveError.current = Date.now()
+          toast(`Lövhə saxlanmadı: ${describe(error)}`)
+        }
+      }
+    },
+    [toast],
+  )
+  // One save at a time: a second one sent before the first is answered would go over a version the server has left (T-083).
+  const flush = useCallback(
+    (keepalive = false): Promise<void> => {
+      if (keepalive) return saveNow(true)
+      const next = saving.current.then(() => saveNow(false))
+      saving.current = next.catch(() => undefined)
+      return next
+    },
+    [saveNow],
+  )
+
+  /**
+   * Takes the board as the server has it (another tab saved it), keeping this
+   * page's own place: its workspace and each workspace's camera (T-083).
+   */
+  const adopt = useCallback(async () => {
+    const { board: raw, version } = await api.board()
+    // A change made meanwhile is this page's: it goes to the server instead (and asks if it must).
+    if (pending.current !== null && !conflictRef.current) return
+    const loaded = fromCanvas(raw)
+    const mine = boardRef.current
+    const named = typeof raw === 'object' && raw !== null && typeof (raw as { orch?: { project?: unknown } }).orch?.project === 'string'
+    if (!named) loaded.meta.project = mine.meta.project
+    const cameras = new Map(mine.meta.tabs.map((tab) => [tab.id, tab.viewport]))
+    loaded.meta.tabs = loaded.meta.tabs.map((tab) => (cameras.get(tab.id) ? { ...tab, viewport: cameras.get(tab.id) } : tab))
+    if (loaded.meta.tabs.some((tab) => tab.id === mine.meta.active)) loaded.meta.active = mine.meta.active
+    boardRef.current = loaded
+    setBoard(loaded)
+    // What this page shows now counts as saved, so it does not send it back (two tabs would echo forever).
+    lastSaved.current = JSON.stringify(toCanvas(loaded))
+    pending.current = null
+    versionRef.current = version
+    conflictRef.current = false
+    setConflict(false)
+  }, [])
+
+  /** «Mənimkini saxla»: this page's board over the other tab's (T-083). */
+  const keepMine = useCallback(async () => {
+    const text = pending.current ?? JSON.stringify(toCanvas(boardRef.current))
+    try {
+      const version = await api.saveBoard(JSON.parse(text), false, null)
+      versionRef.current = version
+      lastSaved.current = text
+      pending.current = null
+      conflictRef.current = false
+      setConflict(false)
+      channelRef.current?.postMessage({ project: projectRef.current, version })
+    } catch (error) {
+      toast(`Lövhə saxlanmadı: ${describe(error)}`)
+    }
+  }, [toast])
+
+  // Tabs of this browser on the same board hear each other's saves; one with nothing unsent takes the new board.
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const channel = new BroadcastChannel('pitwall.board')
+    channelRef.current = channel
+    channel.onmessage = (event: MessageEvent<{ project?: string; version?: string | null }>) => {
+      const { project, version } = event.data ?? {}
+      if (project !== projectRef.current || !version || version === versionRef.current) return
+      if (pending.current !== null || inFlight.current !== null || conflictRef.current) return
+      void adopt().catch(() => undefined)
+    }
+    return () => {
+      channel.close()
+      channelRef.current = null
+    }
+  }, [adopt])
+
+  // Repos (T-066): opening another one saves this board first, then the page
+  // reloads on that repo's board, so nothing of this one (undo included) leaks in.
+  const openRepo = useCallback(
+    async (path: string) => {
+      await flush()
+      await api.openProject(path)
+      window.location.reload()
+    },
+    [flush],
+  )
+  const closeRepo = useCallback(
+    async (project: ProjectInfo) => {
+      const { ended } = await api.closeProject(project.path)
+      if (ended > 0) toast(`${project.name} bağlandı: ${ended} terminal bitdi`)
+      if (project.path === repos?.current.path) {
+        window.location.reload()
+        return
+      }
+      setRepos(await api.projects())
+    },
+    [repos, toast],
+  )
+  const showHome = useCallback(() => {
+    setHome(true)
+    api.projects().then(setRepos, () => {})
+  }, [])
+
+  const canvasText = useMemo(() => (phase === 'ready' ? JSON.stringify(toCanvas(board)) : null), [board, phase])
+  useEffect(() => {
+    if (!canvasText) return
+    if (canvasText === lastSaved.current) {
+      // Back to what is saved: a change undone before it was sent must not be sent later (on `pagehide`).
+      pending.current = null
+      return
+    }
+    pending.current = canvasText
+    const timer = window.setTimeout(() => void flush(), SAVE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [canvasText, flush])
+  useEffect(() => {
+    const hide = () => void flush(true)
+    window.addEventListener('pagehide', hide)
+    return () => window.removeEventListener('pagehide', hide)
+  }, [flush])
+
+  useEffect(() => {
+    document.title = `${board.meta.project} · Pitwall`
+  }, [board.meta.project])
+
+  // ── viewport ─────────────────────────────────────────────────
+  const fitAll = useCallback(() => {
+    // Measured at the moment, so an open side panel is not fitted under.
+    window.requestAnimationFrame(() => void flow.fitView({ ...fit, padding: fitOptions().padding }))
+  }, [flow, fit])
+
+  const keepViewport = useCallback(
+    (viewport: Viewport) =>
+      update((b) => ({
+        ...b,
+        meta: { ...b.meta, tabs: b.meta.tabs.map((t) => (t.id === b.meta.active ? { ...t, viewport } : t)) },
+      })),
+    [update],
+  )
+
+  /**
+   * Brings `primary` into view if it is off screen, with `also` beside it when
+   * they all fit at a readable zoom (an orchestrator and the cards it just
+   * spawned); otherwise `primary` alone. Waits until React Flow has measured
+   * the cards, so a slow agent's card is placed and sized before the camera moves.
+   */
+  const reveal = useCallback(
+    (primary: string, also: readonly string[] = []) => {
+      const started = performance.now()
+      const attempt = () => {
+        const nodes = boardRef.current.nodes
+        const ids = [primary, ...also.filter((id) => id !== primary)]
+        const pane = document.querySelector('.react-flow')?.getBoundingClientRect()
+        if (!pane || !nodes.some((n) => n.id === primary)) return
+        if (ids.some((id) => !flow.getInternalNode(id)?.measured.width) && performance.now() - started < 2000) {
+          window.requestAnimationFrame(attempt)
+          return
+        }
+        const rects = ids.flatMap((id) => {
+          const node = nodes.find((n) => n.id === id)
+          return node ? [rectOf(node, nodes)] : []
+        })
+        // The free area is narrowed by the rail (left), toolbar (right) and command bar (bottom).
+        const free = { left: RAIL_SPACE, top: 12, right: rightSpace() - 12, bottom: 124 }
+        const topLeft = flow.screenToFlowPosition({ x: pane.left + free.left, y: pane.top + free.top })
+        const bottomRight = flow.screenToFlowPosition({ x: pane.right - free.right, y: pane.bottom - free.bottom })
+        const inside = (r: Rect) => r.x >= topLeft.x && r.y >= topLeft.y && r.x + r.w <= bottomRight.x && r.y + r.h <= bottomRight.y
+        if (rects.every(inside)) return
+        // Below 60% the cards' text is too small to read: then go to `primary` alone.
+        const box = (list: Rect[]) => {
+          const x = Math.min(...list.map((r) => r.x))
+          const y = Math.min(...list.map((r) => r.y))
+          return { x, y, w: Math.max(...list.map((r) => r.x + r.w)) - x, h: Math.max(...list.map((r) => r.y + r.h)) - y }
+        }
+        const room = { w: pane.width - free.left - free.right - 48, h: pane.height - free.top - free.bottom - 48 }
+        const all = box(rects)
+        const fits = Math.min(room.w / all.w, room.h / all.h)
+        const current = flow.getZoom()
+        const [target, zoom] =
+          rects.length > 1 && fits >= 0.6
+            ? [all, Math.min(1, Math.max(Math.min(current, fits), 0.6))]
+            : [rects[0], Math.min(1, Math.max(current, 0.6))]
+        const dx = (free.left - free.right) / 2
+        const dy = (free.top - free.bottom) / 2
+        void flow.setCenter(target.x + target.w / 2 - dx / zoom, target.y + target.h / 2 - dy / zoom, { zoom, duration: glide(320) })
+      }
+      window.requestAnimationFrame(attempt)
+    },
+    [flow],
+  )
+
+  const focus = useCallback(
+    (nodeId: string) => {
+      const node = boardRef.current.nodes.find((n) => n.id === nodeId)
+      if (!node) return
+      const at = absolute(node, boardRef.current.nodes)
+      void flow.setCenter(at.x + (node.width ?? CARD_W) / 2, at.y + (node.height ?? CARD_H) / 2, {
+        zoom: flow.getZoom(),
+        duration: glide(250),
+      })
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => (!!n.selected === (n.id === nodeId) ? n : { ...n, selected: n.id === nodeId })),
+      }))
+    },
+    [flow, update],
+  )
+
+  // ── who belongs where ────────────────────────────────────────
+  const shapeKey =
+    board.nodes
+      .map(
+        (n) =>
+          `${n.id}|${n.type}|${n.data.tab}|${n.parentId ?? ''}|${n.data.name}|${isTerminal(n) ? n.data.session : ''}|` +
+          `${n.data.off ? 'off' : ''}|${n.data.locked ? 'lock' : ''}|${isGroup(n) ? `${n.data.tint ?? ''}|${n.data.role ?? ''}` : ''}`,
+      )
+      .join(';') +
+    '#' +
+    board.edges.map((e) => `${e.type}:${e.source}>${e.target}`).join(';')
+  const shape = useMemo<Shape>(() => {
+    const { nodes, edges } = boardRef.current
+    const terminals = nodes.filter(isTerminal)
+    const members = new Map<string, TerminalNode[]>()
+    for (const card of terminals) {
+      if (card.parentId) members.set(card.parentId, [...(members.get(card.parentId) ?? []), card])
+    }
+    const wired = new Map<string, Wiring>()
+    for (const edge of edges.filter(isWire)) {
+      const target = nodes.find((n) => n.id === edge.target)
+      if (!target) continue
+      const wiring = wired.get(edge.source) ?? { direct: [], groups: [] }
+      if (isTerminal(target)) wiring.direct.push(target)
+      else if (isGroup(target)) wiring.groups.push({ group: target, members: members.get(target.id) ?? [] })
+      wired.set(edge.source, wiring)
+    }
+    return {
+      members,
+      wired,
+      handles: [...new Set(terminals.map((card) => handle(card.data.name)))],
+      terminals,
+      groups: nodes.filter(isGroup),
+      orchestrators: nodes.filter(isOrchestrator),
+      notes: nodes.filter(isNote),
+      inks: nodes.filter(isInk),
+      images: nodes.filter(isImage),
+      webs: nodes.filter(isWeb),
+      codes: nodes.filter(isCode),
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key says when the shape changes
+  }, [shapeKey])
+
+  /** What the bar offers to try: one step further than where this workspace is. */
+  const hint = useMemo(() => {
+    const tab = board.meta.active
+    const cards = shape.terminals.filter((card) => card.data.tab === tab)
+    if (cards.length === 0) return 'spawn 2 claude'
+    const wired = board.nodes
+      .filter(isOrchestrator)
+      .filter((o) => o.data.tab === tab)
+      .flatMap((o) => {
+        const wiring = shape.wired.get(o.id)
+        return wiring ? [...wiring.direct, ...wiring.groups.flatMap((g) => g.members)] : []
+      })
+    const task = (list: TerminalNode[]) => (list.some((card) => card.data.agent !== 'shell') ? 'növbəti tapşırığını götür' : 'git status')
+    if (wired.length) return task(wired)
+    const agent = cards.find((card) => card.data.agent !== 'shell') ?? cards[0]
+    return `@${handle(agent.data.name)} ${task([agent])}`
+  }, [board.nodes, board.meta.active, shape])
+
+  const wiredTo = useCallback((orchestratorId: string): TerminalNode[] => {
+    const { nodes, edges } = boardRef.current
+    const found = new Map<string, TerminalNode>()
+    for (const edge of edges.filter((e) => e.source === orchestratorId)) {
+      const target = nodes.find((n) => n.id === edge.target)
+      if (target && isTerminal(target)) found.set(target.id, target)
+      if (target && isGroup(target)) {
+        for (const card of nodes.filter(isTerminal)) if (card.parentId === target.id) found.set(card.id, card)
+      }
+    }
+    return [...found.values()]
+  }, [])
+
+  // ── cards ────────────────────────────────────────────────────
+  // A dragged card stays under the point it was pressed at (S-40). xyflow
+  // starts a drag once the pointer has gone `nodeDragThreshold` pixels and
+  // measures from there, so the card trailed the pointer by that much, more
+  // after a quick flick. Here the drag is measured from the press itself.
+  const pressAt = useRef<{ x: number; y: number } | null>(null)
+  const pointerAt = useRef({ x: 0, y: 0 })
+  const dragFrom = useRef<{
+    press: { x: number; y: number }
+    lead: { x: number; y: number }
+    starts: Map<string, { x: number; y: number }>
+  } | null>(null)
+  /**
+   * The dragged cards where the pointer has taken them from the press: each
+   * one's start plus the pointer's way, the lead card snapped to the grid and
+   * the others kept at their distance from it. `only`: just these cards.
+   */
+  const placeDragged = useCallback(
+    (nodes: BoardNode[], only?: Set<string>): BoardNode[] => {
+      const from = dragFrom.current
+      if (!from) return nodes
+      const now = flow.screenToFlowPosition(pointerAt.current, { snapToGrid: false })
+      const step = (v: number) => Math.round(v / GRID) * GRID
+      const shift = {
+        x: step(from.lead.x + now.x - from.press.x) - from.lead.x,
+        y: step(from.lead.y + now.y - from.press.y) - from.lead.y,
+      }
+      let changed = false
+      const next = nodes.map((n) => {
+        const start = !only || only.has(n.id) ? from.starts.get(n.id) : undefined
+        if (!start) return n
+        const position = { x: start.x + shift.x, y: start.y + shift.y }
+        if (n.position.x === position.x && n.position.y === position.y) return n
+        changed = true
+        return { ...n, position } as BoardNode
+      })
+      return changed ? next : nodes
+    },
+    [flow],
+  )
+  const followPointer = useCallback(
+    () =>
+      update((b) => {
+        const nodes = placeDragged(b.nodes)
+        return nodes === b.nodes ? b : { ...b, nodes }
+      }),
+    [update, placeDragged],
+  )
+  useEffect(() => {
+    const down = (event: PointerEvent) => {
+      pressAt.current = { x: event.clientX, y: event.clientY }
+      pointerAt.current = pressAt.current
+    }
+    // Moved here too, not only when xyflow says so: it says so only when its own (late) place changes.
+    const move = (event: PointerEvent) => {
+      pointerAt.current = { x: event.clientX, y: event.clientY }
+      if (dragFrom.current) followPointer()
+    }
+    // After xyflow's own `mouseup` (on window, capturing): a drag it cancels says no «stop».
+    const up = () => window.setTimeout(() => (dragFrom.current = null), 0)
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('mouseup', up)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('mouseup', up)
+    }
+  }, [followPointer])
+  const onNodeDragStart = useCallback(
+    (_event: unknown, node: BoardNode, dragged: BoardNode[]) => {
+      const press = pressAt.current
+      if (!press) return
+      const current = new Map(boardRef.current.nodes.map((n) => [n.id, n.position]))
+      const starts = new Map(dragged.map((n) => [n.id, { ...(current.get(n.id) ?? n.position) }]))
+      // Snapping is to the board's grid, so the lead card's place on the board (not in its group) is what snaps.
+      const lead = flow.getInternalNode(node.id)?.internals.positionAbsolute ?? node.position
+      dragFrom.current = { press: flow.screenToFlowPosition(press, { snapToGrid: false }), lead: { ...lead }, starts }
+      // The pointer is already past the threshold: the cards catch up at once.
+      followPointer()
+    },
+    [flow, followPointer],
+  )
+
+  const onNodesChange = useCallback(
+    (changes: NodeChangeset<BoardNode>) =>
+      update((b) => {
+        let nodes = changes.applyTo(b.nodes)
+        // xyflow's place for a dragged card is late (S-40): the card goes where the pointer took it from the press.
+        if (dragFrom.current) {
+          const moved = new Set(changes.toArray().flatMap((c) => (c.type === 'position' ? [c.id] : [])))
+          if (moved.size > 0) nodes = placeDragged(nodes, moved)
+        }
+        if (changes.toArray().some((c) => c.type === 'dimensions' && c.resizing === false)) nodes = fitGroups(nodes)
+        return { ...b, nodes }
+      }),
+    [update, placeDragged],
+  )
+
+  // Alignment guides (T-070): the dragged box against what else shows in the tab.
+  const onNodeDrag = useCallback(
+    (_event: unknown, _node: BoardNode, dragged: BoardNode[]) => {
+      const b = boardRef.current
+      // Where the cards are on the board (S-40), not where xyflow would have put them.
+      const placed = new Map(b.nodes.map((n) => [n.id, n]))
+      const moving = new Map(dragged.map((n) => [n.id, placed.get(n.id) ?? n]))
+      const nodes = b.nodes.map((n) => moving.get(n.id) ?? n)
+      // A card dragged with its group is inside the group's box.
+      const tops = [...moving.values()].filter((n) => !(n.parentId && moving.has(n.parentId)))
+      const box = boxOf(tops.map((n) => rectOf(n, nodes)))
+      if (!box) return setGuides([])
+      const parents = new Set(dragged.map((n) => n.parentId).filter(Boolean))
+      const others = nodes
+        .filter(
+          (n) =>
+            n.data.tab === b.meta.active &&
+            !n.hidden &&
+            n.className !== LEAVING &&
+            !moving.has(n.id) &&
+            !(n.parentId && moving.has(n.parentId)) &&
+            !parents.has(n.id),
+        )
+        .map((n) => rectOf(n, nodes))
+      // Three screen pixels, but under half a grid step, so the next step never shows.
+      const zoom = flow.getViewport().zoom
+      setGuides(guidesFor(box, others, Math.min(3 / zoom, 3.5)), zoom)
+    },
+    [flow],
+  )
+
+  const onNodeDragStop = useCallback(
+    (_event: unknown, _node: BoardNode, dragged: BoardNode[]) => {
+      dragFrom.current = null
+      setGuides([])
+      update((b) => {
+        const nodes = settle(b.nodes, dragged.map((n) => n.id))
+        return nodes === b.nodes ? b : { ...b, nodes }
+      })
+    },
+    [update],
+  )
+
+  const patchData = useCallback(
+    (nodeId: string, patch: Partial<TerminalNode['data']>) =>
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => (n.id === nodeId ? ({ ...n, data: { ...n.data, ...patch } } as BoardNode) : n)),
+      })),
+    [update],
+  )
+
+  const [lastAgent, setLastAgent] = useState<AgentId>('shell')
+
+  /**
+   * Starts an agent, with its yolo flag when that is on (a shell has none),
+   * and continuing its last conversation if asked.
+   */
+  const startAgent = useCallback(
+    async (agent: AgentId, grid: { cols: number; rows: number }, resume = false, yolo = yoloRef.current) => {
+      const known = agentOf(agent)
+      const wantYolo = yolo && known.yolo
+      if (yolo && !known.yolo && agent !== 'shell') toast(`${known.label} üçün yolo bayrağı yoxdur: adi rejimdə başlayır.`, 'info')
+      const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume })
+      if (wantYolo && !info.yolo) toast('Server yolo-nu tanımır: agent adi rejimdə başladı. `orch serve`-i yenidən başlat.')
+      if (resume && !info.resumed) toast('Server «davam et»-i tanımır: agent yeni söhbətlə başladı. `orch serve`-i yenidən başlat.')
+      return info
+    },
+    [toast],
+  )
+
+  const spawn = useCallback(
+    async (
+      agent: AgentId,
+      at?: { x: number; y: number },
+      opts: { tab?: string; name?: string; lead?: string; yolo?: boolean; quiet?: boolean } = {},
+    ): Promise<TerminalNode | null> => {
+      if (!opts.lead) setLastAgent(agent)
+      const tab = opts.tab ?? boardRef.current.meta.active
+      const grid = estimateGrid()
+      let info: SessionInfo
+      try {
+        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current)
+      } catch (error) {
+        // The board tools want the reason, not a toast.
+        if (opts.quiet) throw error
+        toast(`${agentOf(agent).label} başlamadı: ${describe(error)}`)
+        return null
+      }
+      markFresh(info.id)
+      remember(info)
+      const current = boardRef.current
+      const node: TerminalNode = {
+        id: newId('t'),
+        type: 'terminal',
+        position: at ?? freeSlot(blocks(current.nodes, tab)),
+        width: CARD_W,
+        height: CARD_H,
+        dragHandle: '.card-drag',
+        hidden: tab !== current.meta.active,
+        data: {
+          kind: 'terminal',
+          tab,
+          agent,
+          name: opts.name && !current.nodes.some((n) => n.data.name === opts.name) ? opts.name : nextName(current.nodes, opts.name ?? agent),
+          session: info.id,
+          ...(opts.lead ? { lead: opts.lead } : {}),
+        },
+      }
+      update((b) => ({ ...b, nodes: [...b.nodes, node] }))
+      poll.current()
+      return node
+    },
+    [remember, startAgent, toast, update],
+  )
+
+  const addOrchestrator = useCallback(
+    (at?: { x: number; y: number }, onTab?: string, name?: string): OrchestratorNode => {
+      const b = boardRef.current
+      const tab = onTab ?? b.meta.active
+      const node: OrchestratorNode = {
+        id: newId('o'),
+        type: 'orchestrator',
+        position: at ?? freeSlot(blocks(b.nodes, tab), ORCH_W, ORCH_H),
+        width: ORCH_W,
+        height: ORCH_H,
+        dragHandle: '.card-drag',
+        data: {
+          kind: 'orchestrator',
+          tab,
+          name: name ?? (b.nodes.some((n) => n.data.name === 'Orkestrator') ? nextName(b.nodes, 'Orkestrator') : 'Orkestrator'),
+        },
+        hidden: tab !== b.meta.active,
+      }
+      update((x) => ({ ...x, nodes: [...x.nodes, node] }))
+      return node
+    },
+    [update],
+  )
+
+  const addNote = useCallback(
+    (variant: NoteKind, at?: { x: number; y: number }): NoteNode => {
+      const b = boardRef.current
+      const tab = b.meta.active
+      const { w, h, name } = NOTE_DEFAULTS[variant]
+      const node: NoteNode = {
+        id: newId('n'),
+        type: 'note',
+        position: at ?? freeSlot(blocks(b.nodes, tab), w, h),
+        width: w,
+        height: h,
+        data: { kind: 'note', tab, variant, text: '', name },
+      }
+      editOnMount(node.id)
+      update((x) => ({ ...x, nodes: [...x.nodes, node] }))
+      return node
+    },
+    [update],
+  )
+
+  /**
+   * Changes a note's text, colour or size; its name follows its first line.
+   * A new text size scales the box with it, so the words wrap the same way;
+   * `grow` makes it at least that tall, for text that no longer fits.
+   */
+  const setNote = useCallback(
+    (nodeId: string, patch: { text?: string; tint?: string; size?: NoteSize; grow?: number }) =>
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          if (n.id !== nodeId || !isNote(n)) return n
+          const { grow, ...change } = patch
+          const data = { ...n.data, ...change }
+          if ('tint' in change && !change.tint) delete data.tint
+          data.name = noteName(data.variant, data.text)
+          let { width, height } = n
+          if (change.size && change.size !== (n.data.size ?? 'l')) {
+            const ratio = NOTE_SIZES[change.size] / NOTE_SIZES[n.data.size ?? 'l']
+            width = Math.round((width ?? NOTE_DEFAULTS.text.w) * ratio)
+            height = Math.round((height ?? NOTE_DEFAULTS.text.h) * ratio)
+          }
+          if (grow && grow > (height ?? 0)) height = Math.ceil(grow)
+          return { ...n, data, width, height }
+        }),
+      })),
+    [update],
+  )
+
+  /** Writes a caption on a picture; it names the picture in lists too. */
+  const setCaption = useCallback(
+    (nodeId: string, caption: string) =>
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          if (n.id !== nodeId || !isImage(n)) return n
+          const data = { ...n.data, name: caption ? caption.slice(0, 40) : 'Şəkil' }
+          if (caption) data.caption = caption
+          else delete data.caption
+          return { ...n, data }
+        }),
+      })),
+    [update],
+  )
+
+  const addWeb = useCallback(
+    (at?: { x: number; y: number }, opts: { tab?: string; url?: string; name?: string } = {}): WebNode => {
+      const b = boardRef.current
+      const tab = opts.tab ?? b.meta.active
+      const node: WebNode = {
+        id: newId('w'),
+        type: 'web',
+        position: at ?? freeSlot(blocks(b.nodes, tab), WEB_DEFAULT.w, WEB_DEFAULT.h),
+        width: WEB_DEFAULT.w,
+        height: WEB_DEFAULT.h,
+        dragHandle: '.card-drag',
+        hidden: tab !== b.meta.active,
+        data: { kind: 'web', tab, name: opts.name ?? 'Veb', urls: [opts.url ?? WEB_DEFAULT.url], active: 0 },
+      }
+      if (!opts.url) focusAddressOnMount(node.id)
+      update((x) => ({ ...x, nodes: [...x.nodes, node] }))
+      return node
+    },
+    [update],
+  )
+
+  const setWeb = useCallback(
+    (nodeId: string, patch: { urls?: string[]; active?: number }) =>
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => (n.id === nodeId && isWeb(n) ? { ...n, data: { ...n.data, ...patch } } : n)),
+      })),
+    [update],
+  )
+
+  const place = useCallback(
+    async (what: Placeable, at?: { x: number; y: number }) => {
+      if (what === 'arrow' || isDrawTool(what)) return
+      const node =
+        what === 'orchestrator'
+          ? addOrchestrator(at)
+          : what === 'web'
+            ? addWeb(at)
+            : isNoteKind(what)
+              ? addNote(what, at)
+              : await spawn(what, at)
+      if (node && !at) reveal(node.id)
+    },
+    [addOrchestrator, addWeb, addNote, spawn, reveal],
+  )
+
+  const unpause = useCallback(
+    (session: string | null) => {
+      if (!session) return
+      update((b) =>
+        b.meta.paused.includes(session) ? { ...b, meta: { ...b.meta, paused: b.meta.paused.filter((s) => s !== session) } } : b,
+      )
+    },
+    [update],
+  )
+
+  const restart = useCallback(
+    async (nodeId: string, resume = false) => {
+      const node = boardRef.current.nodes.find((n) => n.id === nodeId)
+      if (!node || !isTerminal(node)) return
+      const old = node.data.session
+      if (old && sessionsRef.current.has(old)) await api.close(old).catch(() => undefined)
+      unpause(old)
+      const grid = estimateGrid(node.width, node.height)
+      try {
+        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell')
+        markFresh(info.id)
+        remember(info)
+        patchData(nodeId, { session: info.id })
+      } catch (error) {
+        toast(`${node.data.name} başlamadı: ${describe(error)}`)
+      }
+      poll.current()
+    },
+    [patchData, remember, startAgent, toast, unpause],
+  )
+
+  const close = useCallback(
+    async (nodeId: string) => {
+      const node = boardRef.current.nodes.find((n) => n.id === nodeId)
+      if (!node || node.className === LEAVING) return
+      if (node.data.locked) {
+        toast(`«${node.data.name}» kilidlidir: əvvəl Laylar panelindən kilidi aç.`)
+        return
+      }
+      // The card fades out (styles.css `.is-leaving`), then leaves the board.
+      update((b) => ({ ...b, nodes: b.nodes.map((n) => (n.id === nodeId ? { ...n, className: LEAVING, selectable: false, draggable: false } : n)) }))
+      await sleep(LEAVE_MS)
+      // Undo may have brought the card back while it faded: then it stays.
+      update((b) => ({ ...b, nodes: fitGroups(b.nodes.filter((n) => !(n.id === nodeId && n.className === LEAVING))) }))
+      if (!isTerminal(node)) return
+      const session = node.data.session
+      unpause(session)
+      if (session && sessionsRef.current.has(session)) {
+        await api.close(session).catch((error) => toast(`${node.data.name} dayanmadı: ${describe(error)}`))
+      }
+      poll.current()
+    },
+    [toast, unpause, update],
+  )
+
+  const rename = useCallback((nodeId: string, name: string) => patchData(nodeId, { name }), [patchData])
+
+  /** Hides or shows, locks or unlocks a node (Laylar). */
+  const setLayer = useCallback(
+    (nodeId: string, patch: { off?: boolean; locked?: boolean }) =>
+      update((b) => {
+        const nodes = b.nodes.map((n) => {
+          if (n.id !== nodeId) return n
+          const data = { ...n.data, ...patch }
+          for (const key of ['off', 'locked'] as const) if (!data[key]) delete data[key]
+          return { ...n, data, ...(patch.off ? { selected: false } : {}) } as BoardNode
+        })
+        return { ...b, nodes: withVisibility(nodes, b.meta.active) }
+      }),
+    [update],
+  )
+
+  const styleGroup = useCallback(
+    (groupId: string, patch: { tint?: string; role?: string }) =>
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          if (n.id !== groupId || n.type !== 'group') return n
+          const data = { ...n.data, ...patch }
+          for (const key of ['tint', 'role'] as const) if (key in patch && patch[key] === undefined) delete data[key]
+          return { ...n, data }
+        }),
+      })),
+    [update],
+  )
+
+  /** Runs the card with another CLI; a default name («shell 1») follows the new agent. */
+  const restartAs = useCallback(
+    (nodeId: string, agent: AgentId) => {
+      const node = boardRef.current.nodes.find((n) => n.id === nodeId)
+      if (!node || !isTerminal(node)) return
+      setLastAgent(agent)
+      if (agent !== node.data.agent) {
+        const plain = new RegExp(`^${node.data.agent} \\d+$`).test(node.data.name)
+        patchData(nodeId, { agent, name: plain ? nextName(boardRef.current.nodes, agent) : node.data.name })
+      }
+      void restart(nodeId)
+    },
+    [patchData, restart],
+  )
+
+  /** Another card with the same agent, right beside this one if there is room. */
+  const duplicate = useCallback(
+    async (nodeId: string) => {
+      const b = boardRef.current
+      const node = b.nodes.find((n) => n.id === nodeId)
+      if (!node || !isTerminal(node)) return
+      const at = absolute(node, b.nodes)
+      const w = node.width ?? CARD_W
+      const h = node.height ?? CARD_H
+      const beside = { x: at.x + w + 24, y: at.y }
+      const room = !overlapsAny({ ...beside, w, h }, blocks(b.nodes, node.data.tab))
+      const made = await spawn(node.data.agent, room ? beside : undefined)
+      if (made) reveal(made.id)
+    },
+    [reveal, spawn],
+  )
+
+  // «Böyüt»: the camera fills the screen with one card; again, it goes back.
+  const [maximized, setMaximized] = useState<string | null>(null)
+  const beforeMaximize = useRef<{ x: number; y: number; zoom: number } | null>(null)
+  const maximize = useCallback(
+    (nodeId: string) => {
+      if (maximized === nodeId && beforeMaximize.current) {
+        void flow.setViewport(beforeMaximize.current, { duration: glide(260) })
+        beforeMaximize.current = null
+        setMaximized(null)
+        return
+      }
+      if (!maximized) beforeMaximize.current = flow.getViewport()
+      setMaximized(nodeId)
+      void flow.fitView({
+        nodes: [{ id: nodeId }],
+        padding: { top: '56px', bottom: '150px', right: '68px', left: `${RAIL_SPACE + 8}px` },
+        maxZoom: 2.5,
+        duration: glide(260),
+      })
+    },
+    [flow, maximized],
+  )
+
+  const ungroup = useCallback(
+    (groupId: string) =>
+      update((b) => {
+        let nodes = b.nodes
+        for (const member of nodes.filter((n) => n.parentId === groupId)) nodes = reparent(nodes, member.id, null)
+        return { ...b, nodes: nodes.filter((n) => n.id !== groupId) }
+      }),
+    [update],
+  )
+
+  const groupSelected = useCallback(() => {
+    const b = boardRef.current
+    const ids = b.nodes.filter((n) => isTerminal(n) && n.selected && n.data.tab === b.meta.active).map((n) => n.id)
+    if (ids.length === 0) {
+      toast('Əvvəlcə kartları seç: Shift + sürüklə və ya Ctrl + klik', 'info')
+      return
+    }
+    const made = makeGroup(b.nodes, ids, b.meta.active, nextName(b.nodes, 'Qrup'))
+    update((x) => ({ ...x, nodes: made.nodes }))
+  }, [toast, update])
+
+  const isStopped = useCallback(
+    (node: BoardNode) => {
+      if (!isTerminal(node)) return false
+      const session = node.data.session
+      if (!session) return true
+      const info = sessions.get(session)
+      return sessionsKnown ? !info || info.status === 'exited' : false
+    },
+    [sessions, sessionsKnown],
+  )
+
+  const startStopped = useCallback(async () => {
+    for (const node of boardRef.current.nodes.filter(isStopped)) await restart(node.id)
+  }, [isStopped, restart])
+
+  // ── wires ────────────────────────────────────────────────────
+  const onEdgesChange = useCallback(
+    (changes: EdgeChangeset<Wire>) => update((b) => ({ ...b, edges: changes.applyTo(b.edges) })),
+    [update],
+  )
+
+  const ends = useCallback((connection: Connection | Wire) => {
+    const nodes = boardRef.current.nodes
+    return [nodes.find((n) => n.id === connection.source), nodes.find((n) => n.id === connection.target)] as const
+  }, [])
+
+  const isValidConnection = useCallback(
+    (connection: Connection | Wire) => {
+      const [a, z] = ends(connection)
+      return !!a && !!z && a.id !== z.id && isOrchestrator(a) !== isOrchestrator(z) && a.data.tab === z.data.tab
+    },
+    [ends],
+  )
+
+  const onConnect = useCallback(
+    (connection: Connection) => {
+      const [a, z] = ends(connection)
+      if (!a || !z) return
+      const flipped = !isOrchestrator(a)
+      const [hub, card] = flipped ? [z, a] : [a, z]
+      if (!isOrchestrator(hub) || isOrchestrator(card)) {
+        toast('Xətt agentdən və ya qrupdan orkestratora çəkilir', 'info')
+        return
+      }
+      const wire: Wire = {
+        id: newId('e'),
+        type: 'wire',
+        source: hub.id,
+        target: card.id,
+        sourceHandle: (flipped ? connection.targetHandle : connection.sourceHandle) ?? 'l',
+        targetHandle: (flipped ? connection.sourceHandle : connection.targetHandle) ?? 'r',
+      }
+      update((b) => (b.edges.some((e) => isWire(e) && e.source === hub.id && e.target === card.id) ? b : { ...b, edges: [...b.edges, wire] }))
+    },
+    [ends, toast, update],
+  )
+
+  /** The wire fades out first (styles.css `.is-leaving`), then leaves the board. */
+  const removeWire = useCallback(
+    (edgeId: string) => {
+      update((b) => ({ ...b, edges: b.edges.map((e) => (e.id === edgeId ? { ...e, className: LEAVING, selectable: false } : e)) }))
+      window.setTimeout(() => update((b) => ({ ...b, edges: b.edges.filter((e) => e.id !== edgeId || e.className !== LEAVING) })), LEAVE_MS)
+    },
+    [update],
+  )
+
+  /** A wire from an orchestrator to a card or a group, unless there is one already. */
+  const addWire = useCallback(
+    (hubId: string, nodeId: string, hubSide = 'l', cardSide = 'r') =>
+      update((b) => {
+        const old = b.edges.find((e) => isWire(e) && e.source === hubId && e.target === nodeId)
+        // Wired again while it was fading out: it stays.
+        if (old?.className === LEAVING) return { ...b, edges: b.edges.map((e) => (e === old ? { ...e, className: undefined, selectable: true } : e)) }
+        if (old) return b
+        return { ...b, edges: [...b.edges, { id: newId('e'), type: 'wire', source: hubId, target: nodeId, sourceHandle: hubSide, targetHandle: cardSide }] }
+      }),
+    [update],
+  )
+
+  /**
+   * Starts a set from the composer: each agent in turn, in free spots. A
+   * group set is framed in one group, with an orchestrator wired to it if
+   * asked. The thread notes what was started.
+   */
+  const launchSet = useCallback(
+    async (agents: AgentId[], mode: 'spawn' | 'group', withHub: boolean) => {
+      const made: string[] = []
+      for (const agent of agents) {
+        const card = await spawn(agent)
+        if (!card) break
+        made.push(card.id)
+      }
+      if (made.length === 0) return
+      addToThread({ kind: 'command', who: 'Sən', text: `${mode === 'group' ? 'qrup' : 'spawn'}: ${describeSet(agents.slice(0, made.length))}` })
+      if (mode === 'spawn') {
+        reveal(made.at(-1)!, made)
+        return
+      }
+      const b = boardRef.current
+      const group = makeGroup(b.nodes, made, b.meta.active, nextName(b.nodes, 'Qrup'))
+      update((x) => ({ ...x, nodes: group.nodes }))
+      if (!withHub) {
+        reveal(group.id)
+        return
+      }
+      const hub = addOrchestrator()
+      addWire(hub.id, group.id)
+      reveal(group.id, [hub.id])
+    },
+    [spawn, update, reveal, addOrchestrator, addWire],
+  )
+
+  // «Bağla» mode: clicks on cards and groups wire them to one orchestrator.
+  const [linking, setLinking] = useState<string | null>(null)
+  useEffect(() => {
+    if (!linking) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLinking(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [linking])
+  useEffect(() => {
+    const hub = linking ? board.nodes.find((n) => n.id === linking) : null
+    if (linking && (!hub || hub.hidden)) setLinking(null)
+  }, [linking, board.nodes])
+
+  const linkingTab = useMemo(
+    () => (linking ? (boardRef.current.nodes.find((n) => n.id === linking)?.data.tab ?? null) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a node's tab changes only with the shape
+    [linking, shapeKey],
+  )
+
+  const toggleLink = useCallback(
+    (hubId: string, nodeId: string) => {
+      const b = boardRef.current
+      const hub = b.nodes.find((n) => n.id === hubId)
+      const target = b.nodes.find((n) => n.id === nodeId)
+      if (!hub || !target || !isOrchestrator(hub) || isOrchestrator(target) || hub.data.tab !== target.data.tab) return
+      const wire = b.edges.find((e) => isWire(e) && e.source === hubId && e.target === nodeId)
+      if (wire && wire.className !== LEAVING) removeWire(wire.id)
+      else addWire(hubId, nodeId)
+    },
+    [addWire, removeWire],
+  )
+
+  const spawnFor = useCallback(
+    async (hubId: string) => {
+      const node = await spawn(lastAgent)
+      if (!node) return
+      addWire(hubId, node.id)
+      reveal(node.id, [hubId])
+    },
+    [addWire, lastAgent, reveal, spawn],
+  )
+
+  // The connection radius is in board units: keep it about 40 screen pixels at any zoom.
+  const [radiusZoom, setRadiusZoom] = useState(1)
+
+  /** A wire dropped on a card rather than on its dot still connects, if the pair is valid. */
+  const onConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+      if (state.isValid || !state.fromNode) return
+      const point = 'changedTouches' in event ? event.changedTouches[0] : event
+      if (!point) return
+      const under = document
+        .elementsFromPoint(point.clientX, point.clientY)
+        .map((el) => el.closest<HTMLElement>('.react-flow__node'))
+        .find((el) => el && el.dataset.id && el.dataset.id !== state.fromNode?.id)
+      const toId = under?.dataset.id
+      if (!toId) return
+      const connection: Connection = {
+        source: state.fromNode.id,
+        sourceHandle: state.fromHandle?.id ?? 'r',
+        target: toId,
+        targetHandle: 'l',
+      }
+      if (isValidConnection(connection)) onConnect(connection)
+    },
+    [isValidConnection, onConnect],
+  )
+
+  // Ctrl+G (⌘G) groups the selected cards, as the «Qrup» button does; not while typing.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'g' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+      if ((event.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable], .xterm')) return
+      event.preventDefault()
+      groupSelected()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [groupSelected])
+
+  // ── undo ─────────────────────────────────────────────────────
+  // Snapshots of the board before each change (a burst of changes, like a
+  // drag, is one step). Viewports, selection and paused processes are not
+  // steps. Undo never ends or restarts a process: a live terminal stays as it
+  // is, and a card whose process has ended comes back with «davam et».
+  const undoStack = useRef<Board[]>([])
+  const redoStack = useRef<Board[]>([])
+  const undoBase = useRef<{ sig: string; shape: string; board: Board } | null>(null)
+  const undoAt = useRef(0)
+  // Set by a restore: the board it makes is the new base, not a new step.
+  const restoring = useRef(false)
+  // One command that changes the board in several updates (clearing, Delete
+  // on many, a merge) is one step: its changes until `until` join it.
+  const undoGroup = useRef({ until: 0, pushed: false })
+  const oneUndoStep = useCallback((ms = 1500) => {
+    undoGroup.current = { until: Date.now() + ms, pushed: false }
+  }, [])
+  const undoSig = useMemo(() => (phase === 'ready' ? undoSignature(board) : null), [board, phase])
+  useEffect(() => {
+    if (!undoSig) return
+    const base = undoBase.current
+    const here = { sig: undoSig.all, shape: undoSig.shape, board }
+    if (!base || restoring.current || base.sig === undoSig.all) {
+      restoring.current = false
+      undoBase.current = here
+      return
+    }
+    // Every change of what is on the board is its own step; moving and
+    // resizing join the step before when they come close after it.
+    const now = Date.now()
+    const onlyMoved = base.shape === undoSig.shape
+    const group = undoGroup.current
+    const grouped = now < group.until
+    const push = grouped ? !group.pushed : !onlyMoved || now - undoAt.current > UNDO_BURST_MS
+    if (grouped) group.pushed = true
+    if (push) {
+      undoStack.current = [...undoStack.current.slice(1 - UNDO_MAX), base.board]
+      redoStack.current = []
+    }
+    undoAt.current = now
+    undoBase.current = here
+  }, [undoSig, board])
+
+  const restore = useCallback(
+    (target: Board) => {
+      const current = boardRef.current
+      const now = new Map(current.nodes.map((n) => [n.id, n]))
+      // A card keeps the process it has now; one that was closed comes back
+      // without one (its process ended when it was closed): «davam et».
+      let nodes: BoardNode[] = target.nodes.map((n) => {
+        const was = now.get(n.id)
+        let node = n
+        if (isTerminal(n)) {
+          const keeps = was && isTerminal(was) && was.className !== LEAVING
+          node = { ...n, data: { ...n.data, session: keeps ? was.data.session : null, agent: keeps ? was.data.agent : n.data.agent } } as BoardNode
+        }
+        return { ...node, selected: false, className: undefined, selectable: undefined, draggable: undefined }
+      })
+      // A live terminal the step would take away stays on the board.
+      const kept = current.nodes.filter((n) => isTerminal(n) && isLive(n.data.session) && !nodes.some((m) => m.id === n.id))
+      for (const card of kept) {
+        const free = card.parentId && !nodes.some((m) => m.id === card.parentId)
+        const at = free ? rectOf(card, current.nodes) : null
+        nodes = [...nodes, { ...card, selected: false, ...(at ? { parentId: undefined, position: { x: at.x, y: at.y } } : {}) }]
+      }
+      const next: Board = {
+        ...target,
+        nodes: withVisibility(fitGroups(nodes), target.meta.active),
+        meta: {
+          ...target.meta,
+          paused: current.meta.paused,
+          tabs: target.meta.tabs.map((t) => ({ ...t, viewport: current.meta.tabs.find((c) => c.id === t.id)?.viewport ?? t.viewport })),
+        },
+      }
+      restoring.current = true
+      undoGroup.current = { until: 0, pushed: false }
+      update(() => next)
+      if (kept.length) toast(`${kept.map((n) => n.data.name).join(', ')} işləyir: canlı terminal geri alınmır, bağlamaq üçün ×.`, 'info', 4500)
+    },
+    [isLive, toast, update],
+  )
+  const undo = useCallback(() => {
+    const previous = undoStack.current.pop()
+    if (!previous) return toast('Geri alınacaq addım yoxdur.', 'info')
+    redoStack.current.push(boardRef.current)
+    restore(previous)
+  }, [restore, toast])
+  const redo = useCallback(() => {
+    const next = redoStack.current.pop()
+    if (!next) return toast('Təkrarlanacaq addım yoxdur.', 'info')
+    undoStack.current.push(boardRef.current)
+    restore(next)
+  }, [restore, toast])
+
+  // ── keys: Delete, Ctrl+A, Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, F2 ──────
+  // Closing live terminals with Delete takes a second Delete within a few seconds.
+  const deleteArmed = useRef(0)
+  const deleteSelected = useCallback((key = 'Delete'): boolean => {
+    const b = boardRef.current
+    const nodes = b.nodes.filter((n) => n.selected && n.data.tab === b.meta.active && n.className !== LEAVING)
+    const edges = b.edges.filter((e) => e.selected && e.className !== LEAVING)
+    if (nodes.length === 0 && edges.length === 0) return false
+    const locked = nodes.filter((n) => n.data.locked)
+    const free = nodes.filter((n) => !n.data.locked)
+    const live = free.filter((n) => isTerminal(n) && isLive(n.data.session))
+    if (live.length > 0 && Date.now() - deleteArmed.current > ARMED_MS) {
+      deleteArmed.current = Date.now()
+      toast(`Bir də ${key} bas: ${live.map((n) => n.data.name).join(', ')} bağlanacaq (proses bitəcək).`, 'info', ARMED_MS)
+      return true
+    }
+    deleteArmed.current = 0
+    oneUndoStep()
+    for (const edge of edges) removeWire(edge.id)
+    for (const node of free) {
+      // A group frame lets its cards go; selected cards go on their own.
+      if (isGroup(node)) ungroup(node.id)
+      else void close(node.id)
+    }
+    if (locked.length) toast(`${locked.length} kilidli element silinmədi: əvvəl Laylar panelindən kilidi aç.`, 'info')
+    return true
+  }, [close, isLive, oneUndoStep, removeWire, toast, ungroup])
+
+  const selectAll = useCallback(
+    () =>
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          const on = n.data.tab === b.meta.active && !n.hidden && n.className !== LEAVING
+          return !!n.selected === on ? n : { ...n, selected: on }
+        }),
+      })),
+    [update],
+  )
+
+  // ── copy, paste, duplicate, nudge (T-069) ──────────────────────
+  /** What Ctrl+C took: the nodes as they were (cards of a copied group too) and the wires between them. */
+  type Clip = { nodes: BoardNode[]; edges: Wire[]; pastes: number }
+  const clip = useRef<Clip | null>(null)
+  const clipOf = useCallback((): Clip | null => {
+    const b = boardRef.current
+    const picked = b.nodes.filter((n) => n.selected && n.data.tab === b.meta.active && !n.hidden && n.className !== LEAVING)
+    if (picked.length === 0) return null
+    const ids = new Set(picked.map((n) => n.id))
+    // A group takes its cards along.
+    for (const group of picked.filter(isGroup)) for (const n of b.nodes) if (n.parentId === group.id) ids.add(n.id)
+    const nodes = b.nodes
+      .filter((n) => ids.has(n.id))
+      .map((n) => {
+        const { selected: _selected, dragging: _dragging, measured: _measured, ...rest } = n
+        // A card whose group stays behind keeps its place on the board.
+        if (rest.parentId && !ids.has(rest.parentId)) return { ...rest, parentId: undefined, extent: undefined, position: absolute(n, b.nodes) }
+        return rest
+      }) as BoardNode[]
+    const edges = b.edges.filter((e) => ids.has(e.source) && ids.has(e.target)).map(({ selected: _selected, ...e }) => e as Wire)
+    return { nodes: structuredClone(nodes), edges: structuredClone(edges), pastes: 0 }
+  }, [])
+
+  /**
+   * Puts `from` on the board again: with its top-left corner at `at`, or else a
+   * step further each time; terminals start new sessions.
+   */
+  const pasteClip = useCallback(
+    async (from: Clip | null, at?: { x: number; y: number }): Promise<boolean> => {
+      if (!from || from.nodes.length === 0) return false
+      from.pastes += 1
+      const tops = from.nodes.filter((n) => !n.parentId)
+      const offset = at
+        ? { x: at.x - Math.min(...tops.map((n) => n.position.x)), y: at.y - Math.min(...tops.map((n) => n.position.y)) }
+        : { x: 32 * from.pastes, y: 32 * from.pastes }
+      const tab = boardRef.current.meta.active
+      const fresh = new Map(from.nodes.map((n) => [n.id, newId(n.id.includes('-') ? n.id.slice(0, n.id.indexOf('-')) : 'n')]))
+      // Terminals start their own sessions, all at once; one that does not start is left out.
+      const grid = estimateGrid()
+      const started = new Map<string, SessionInfo>()
+      await Promise.all(
+        from.nodes.filter(isTerminal).map(async (card) => {
+          try {
+            const info = await startAgent(card.data.agent, grid, false)
+            markFresh(info.id)
+            remember(info)
+            started.set(card.id, info)
+          } catch (error) {
+            toast(`${card.data.name} başlamadı: ${describe(error)}`)
+          }
+        }),
+      )
+      const taken = [...boardRef.current.nodes]
+      const named = (name: string) => {
+        const made = nextName(taken, name.replace(/ \d+$/, ''))
+        taken.push({ data: { name: made } } as BoardNode)
+        return made
+      }
+      const made: BoardNode[] = []
+      for (const n of from.nodes) {
+        if (isTerminal(n) && !started.has(n.id)) continue
+        if (n.parentId && !made.some((m) => m.id === fresh.get(n.parentId as string))) continue
+        const id = fresh.get(n.id) as string
+        const parentId = n.parentId ? fresh.get(n.parentId) : undefined
+        const position = parentId ? n.position : { x: snap(n.position.x + offset.x), y: snap(n.position.y + offset.y) }
+        let data = { ...n.data, tab }
+        if (isTerminal(n)) {
+          const lead = n.data.lead && fresh.has(n.data.lead) ? fresh.get(n.data.lead) : undefined
+          data = { ...data, session: started.get(n.id)?.id ?? null, name: named(n.data.name), lead } as typeof data
+          if (!lead) delete (data as { lead?: string }).lead
+        } else if (n.type === 'orchestrator') {
+          data = { ...data, name: named(n.data.name) }
+        }
+        made.push({ ...n, id, parentId, position, data, selected: true, hidden: false } as BoardNode)
+      }
+      if (made.length === 0) return false
+      const ids = new Set(made.map((n) => n.id))
+      const edges = from.edges
+        .map((e) => ({ ...e, id: newId('e'), source: fresh.get(e.source) as string, target: fresh.get(e.target) as string }))
+        .filter((e) => ids.has(e.source) && ids.has(e.target))
+      oneUndoStep()
+      update((b) => ({
+        ...b,
+        nodes: [...b.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...made],
+        edges: [...b.edges, ...edges],
+      }))
+      if (started.size) poll.current()
+      return true
+    },
+    [oneUndoStep, remember, startAgent, toast, update],
+  )
+
+  const copySelected = useCallback((): boolean => {
+    const taken = clipOf()
+    if (!taken) return false
+    clip.current = taken
+    // A mark on the system clipboard, so a picture copied later is pasted as one.
+    void navigator.clipboard?.writeText(CLIP_MARK).catch(() => {})
+    toast(`${taken.nodes.length} element kopyalandı · Ctrl+V`, 'info', 1600)
+    return true
+  }, [clipOf, toast])
+
+  /** Moves the picked nodes by a pixel or ten; a run of presses is one undo step. */
+  const lastNudge = useRef(0)
+  const nudge = useCallback(
+    (dx: number, dy: number): boolean => {
+      const b = boardRef.current
+      const picked = b.nodes.filter((n) => n.selected && n.data.tab === b.meta.active && !n.data.locked && !n.hidden)
+      if (picked.length === 0) return false
+      const ids = new Set(picked.map((n) => n.id))
+      // A card in a picked group moves with it.
+      const moving = new Set(picked.filter((n) => !(n.parentId && ids.has(n.parentId))).map((n) => n.id))
+      if (Date.now() - lastNudge.current > 800) oneUndoStep(800)
+      lastNudge.current = Date.now()
+      update((x) => ({ ...x, nodes: x.nodes.map((n) => (moving.has(n.id) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n)) }))
+      return true
+    },
+    [oneUndoStep, update],
+  )
+  /** A Ctrl+V the paste event did not take (no event, or nothing in it) pastes the nodes. */
+  const pasteTimer = useRef(0)
+
+  /** Opens the main agent with the person's first task (T-072); set further down. */
+  const startMainRef = useRef<(task: string) => Promise<boolean>>(async () => false)
+
+  /** Goes to the next console that waits for the person (T-068); set further down. */
+  const goWaitingRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable], .xterm')) return
+      const mod = event.ctrlKey || event.metaKey
+      const key = event.key.toLowerCase()
+      if (key === 'n' && !mod && !event.altKey && !event.shiftKey) {
+        event.preventDefault()
+        goWaitingRef.current()
+      } else if (mod && !event.altKey && !event.shiftKey && key === 'c') {
+        // Text picked on the page is copied as text.
+        if (!window.getSelection()?.toString() && copySelected()) event.preventDefault()
+      } else if (mod && !event.altKey && !event.shiftKey && key === 'x') {
+        if (!window.getSelection()?.toString() && copySelected()) {
+          event.preventDefault()
+          // A cut group takes its cards along (Delete only lets them go).
+          const groups = new Set(boardRef.current.nodes.filter((n) => isGroup(n) && n.selected).map((n) => n.id))
+          if (groups.size) update((b) => ({ ...b, nodes: b.nodes.map((n) => (n.parentId && groups.has(n.parentId) && !n.selected ? { ...n, selected: true } : n)) }))
+          deleteSelected('Ctrl+X')
+        }
+      } else if (mod && !event.altKey && !event.shiftKey && key === 'd') {
+        const taken = clipOf()
+        if (taken) {
+          event.preventDefault()
+          void pasteClip(taken)
+        }
+      } else if (mod && !event.altKey && !event.shiftKey && key === 'v') {
+        // The paste event decides (a picture, or these nodes); if none comes, the nodes.
+        if (clip.current) {
+          window.clearTimeout(pasteTimer.current)
+          pasteTimer.current = window.setTimeout(() => void pasteClip(clip.current), 120)
+        }
+      } else if ((event.key === 'Delete' || event.key === 'Backspace') && !mod) {
+        if (deleteSelected()) event.preventDefault()
+      } else if (mod && !event.altKey && key === 'a') {
+        event.preventDefault()
+        selectAll()
+      } else if (mod && !event.altKey && key === 'z') {
+        event.preventDefault()
+        if (event.shiftKey) redo()
+        else undo()
+      } else if (mod && !event.altKey && key === 'y') {
+        event.preventDefault()
+        redo()
+      } else if (event.key === 'F2') {
+        const b = boardRef.current
+        const picked = b.nodes.filter((n) => n.selected && n.data.tab === b.meta.active)
+        if (picked.length === 1 && requestRename(picked[0].id)) event.preventDefault()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [deleteSelected, selectAll, undo, redo, copySelected, clipOf, pasteClip, update])
+
+  // Arrows move the picked nodes 1 px (Shift: 10 px). Taken before React Flow,
+  // whose own arrow step is the 8 px grid.
+  useEffect(() => {
+    const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+    const onArrow = (event: KeyboardEvent) => {
+      const way = arrows[event.key]
+      if (!way || event.ctrlKey || event.metaKey || event.altKey) return
+      if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable], .xterm')) return
+      const step = event.shiftKey ? 10 : 1
+      if (nudge(way[0] * step, way[1] * step)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    window.addEventListener('keydown', onArrow, { capture: true })
+    return () => window.removeEventListener('keydown', onArrow, { capture: true })
+  }, [nudge])
+
+  /** How much «Lövhəni təmizlə» would take; says so, false if the workspace is empty. */
+  const askClear = useCallback((): boolean => {
+    const b = boardRef.current
+    const all = b.nodes.filter((n) => n.data.tab === b.meta.active && !n.data.locked)
+    if (all.length === 0) {
+      toast('Bu workspace onsuz da boşdur.', 'info')
+      return false
+    }
+    const live = all.filter((n) => isTerminal(n) && isLive(n.data.session)).length
+    toast(
+      `Bir də bas: ${all.length} element silinəcək${live ? `, ${live} canlı terminal bağlanacaq` : ''}. Ctrl+Z qalanını qaytarır.`,
+      'info',
+      ARMED_MS,
+    )
+    return true
+  }, [isLive, toast])
+
+  /** Empties the workspace: groups let their cards go, everything not locked is closed. */
+  const clearTab = useCallback(() => {
+    const b = boardRef.current
+    const all = b.nodes.filter((n) => n.data.tab === b.meta.active)
+    oneUndoStep()
+    for (const group of all.filter((n) => isGroup(n) && !n.data.locked)) ungroup(group.id)
+    for (const node of all.filter((n) => !isGroup(n) && !n.data.locked)) void close(node.id)
+    const locked = all.filter((n) => n.data.locked).length
+    if (locked) toast(`${locked} kilidli element qaldı.`, 'info')
+  }, [close, oneUndoStep, toast, ungroup])
+
+  // ── commands ─────────────────────────────────────────────────
+  /** Started from this page moments ago and not ready for a command yet: not listed, not attached, or still drawing. */
+  const isStarting = useCallback((session: string | null): boolean => {
+    if (!session) return false
+    const born = bornRef.current.get(session)
+    if (born === undefined || Date.now() - born > START_MS) return false
+    const info = sessionsRef.current.get(session)
+    if (info?.status === 'exited') return false
+    return !info || liveOf(session) === null || Date.now() - born < 1200 || liveOf(session) === 'working'
+  }, [])
+
+  const send = useCallback(
+    async (targets: TerminalNode[], text: string, hubId?: string): Promise<boolean> => {
+      // A terminal still starting is waited for, up to START_MS (P-43).
+      const starting = targets.filter((card) => isStarting(card.data.session))
+      if (starting.length) {
+        toast(`${starting.map((card) => card.data.name).join(', ')} başlayır: əmr hazır olanda gedəcək`, 'info')
+        const until = Date.now() + START_MS
+        while (Date.now() < until && starting.some((card) => isStarting(card.data.session))) {
+          await sleep(250)
+          poll.current()
+        }
+      }
+      const reached = targets.filter((card) => isLive(card.data.session))
+      if (reached.length === 0) {
+        toast('Göndərmək üçün işləyən agent yoxdur')
+        return false
+      }
+      // One asking the person a question gets it once the question is over (P-43).
+      // A reply like «1» or «y» answers the question and goes straight in.
+      const asking = isAnswer(text) ? [] : reached.filter((card) => liveOf(card.data.session) === 'waiting')
+      for (const card of asking) hold(card.data.session as string, card.data.name, text)
+      if (asking.length) {
+        const minutes = Math.max(1, Math.round(holdMs() / 60_000))
+        toast(
+          `${asking.map((card) => card.data.name).join(', ')} sual verir: əmr cavabdan sonra gedəcək (${minutes} dəqiqəyə qədər gözləyir)`,
+          'info',
+          5000,
+        )
+      }
+      const live = reached.filter((card) => !asking.includes(card))
+      if (live.length === 0) return true
+      // A light runs from the orchestrator along each wire the command takes.
+      const b = boardRef.current
+      const ends = new Set(live.flatMap((card) => (card.parentId ? [card.id, card.parentId] : [card.id])))
+      const hubs = new Set(b.nodes.filter(isOrchestrator).map((o) => o.id))
+      pulse(
+        b.edges
+          .filter((e) => isWire(e) && !e.className)
+          .filter((e) => (hubs.has(e.source) && ends.has(e.target)) || (hubs.has(e.target) && ends.has(e.source)))
+          .filter((e) => !hubId || e.source === hubId || e.target === hubId)
+          .map((e) => e.id),
+      )
+      const results = await Promise.allSettled(
+        live.map(async (card) => {
+          const session = card.data.session as string
+          assign(session)
+          await api.input(session, text, false)
+          await sleep(ENTER_DELAY_MS)
+          await api.input(session, '', true)
+        }),
+      )
+      const failed = results.filter((r) => r.status === 'rejected').length
+      const skipped = targets.length - reached.length
+      const who = live.length === 1 ? `${live[0].data.name}-ə` : `${live.length - failed} agentə`
+      toast(`${who} göndərildi${skipped ? ` · ${skipped} işləmir` : ''}${failed ? ` · ${failed} xəta` : ''}`, failed ? 'error' : 'info')
+      return failed < live.length
+    },
+    [isLive, isStarting, toast],
+  )
+
+  /** P-25: a note's facts go only to the consoles picked on the board, never by themselves. */
+  const pushFacts = useCallback(async (text: string): Promise<string> => {
+    const b = boardRef.current
+    const picked = b.nodes.filter(isTerminal).filter((n) => n.selected && n.data.tab === b.meta.active)
+    if (picked.length === 0) return 'Əvvəl lövhədə göndəriləcək konsolları seç (bir neçəsi üçün Shift ilə).'
+    return (await send(picked, text)) ? '' : 'Seçilmiş konsollardan heç biri işləmir.'
+  }, [send])
+
+  const signalAll = useCallback(
+    async (signal: 'STOP' | 'CONT') => {
+      const b = boardRef.current
+      const here = b.nodes
+        .filter(isTerminal)
+        .filter((n) => n.data.tab === b.meta.active)
+        .map((n) => n.data.session)
+        .filter(isLive)
+      if (here.length === 0) {
+        toast('Bu workspace-də işləyən proses yoxdur', 'info')
+        return
+      }
+      const results = await Promise.allSettled(here.map((session) => api.signal(session, signal)))
+      const done = here.filter((_, i) => results[i].status === 'fulfilled')
+      update((x) => ({
+        ...x,
+        meta: {
+          ...x.meta,
+          paused: signal === 'STOP' ? [...new Set([...x.meta.paused, ...done])] : x.meta.paused.filter((s) => !done.includes(s)),
+        },
+      }))
+      toast(signal === 'STOP' ? `${done.length} proses dayandırıldı` : `${done.length} proses davam edir`, 'info')
+    },
+    [isLive, toast, update],
+  )
+
+  /** Ends every live process in the workspace; the cards stay, ready to restart. */
+  const killAll = useCallback(async () => {
+    const b = boardRef.current
+    const here = b.nodes.filter(isTerminal).filter((n) => n.data.tab === b.meta.active && isLive(n.data.session))
+    if (here.length === 0) {
+      toast('Bu workspace-də işləyən proses yoxdur', 'info')
+      return
+    }
+    await Promise.allSettled(here.map((card) => api.close(card.data.session as string)))
+    const ended = new Set(here.map((card) => card.data.session))
+    update((x) => ({
+      ...x,
+      meta: { ...x.meta, paused: x.meta.paused.filter((p) => !ended.has(p)) },
+      nodes: x.nodes.map((n) => (isTerminal(n) && ended.has(n.data.session) ? { ...n, data: { ...n.data, session: null } } : n)),
+    }))
+    poll.current()
+    toast(`${here.length} proses bitirildi`, 'info')
+  }, [isLive, toast, update])
+
+  // `@ad handoff …` is carried out further down, where its helpers are.
+  const handoffRef = useRef<(from: TerminalNode, agent: AgentId) => Promise<boolean>>(async () => false)
+
+  // «Bunu nəzərdə tuturdun?» above the bar for a mistyped name (P-44).
+  const [guess, setGuess] = useState<Guess | null>(null)
+
+  const execute = useCallback(
+    async (text: string, orchestratorId?: string, asWritten = false): Promise<boolean> => {
+      const b = boardRef.current
+      const command = parseCommand(text, b.nodes.filter(isTerminal), { noGuess: asWritten })
+      switch (command.kind) {
+        case 'error':
+          toast(command.message)
+          return false
+        case 'guess':
+          // The orchestrator card has no place for the question: it says it.
+          if (orchestratorId) toast(command.message)
+          else setGuess({ said: command.said, name: handle(command.target.data.name), fixed: command.fixed, text: text.trim(), bare: command.bare })
+          return false
+        case 'spawn': {
+          const made: string[] = []
+          for (let i = 0; i < command.count; i++) {
+            const card = await spawn(command.agent)
+            if (!card) break
+            made.push(card.id)
+            // Typed into an orchestrator: the new card answers to it.
+            if (orchestratorId) addWire(orchestratorId, card.id)
+          }
+          const last = made.at(-1)
+          // The orchestrator stays in view with what it spawned.
+          if (last) reveal(last, orchestratorId ? [orchestratorId, ...made] : made)
+          return made.length === command.count
+        }
+        case 'mention':
+          return send([command.target], command.text)
+        case 'handoff':
+          return handoffRef.current(command.from, command.agent)
+        case 'all':
+          return send(
+            b.nodes.filter(isTerminal).filter((n) => n.data.tab === b.meta.active),
+            command.text,
+          )
+        case 'pause':
+        case 'resume': {
+          const { session, name } = command.target.data
+          if (!isLive(session)) {
+            toast(`${name} işləmir`)
+            return false
+          }
+          const stop = command.kind === 'pause'
+          try {
+            await api.signal(session, stop ? 'STOP' : 'CONT')
+          } catch (error) {
+            toast(`${name}: ${describe(error)}`)
+            return false
+          }
+          update((x) => ({
+            ...x,
+            meta: { ...x.meta, paused: stop ? [...new Set([...x.meta.paused, session])] : x.meta.paused.filter((p) => p !== session) },
+          }))
+          toast(stop ? `${name} dayandırıldı` : `${name} davam edir`, 'info')
+          return true
+        }
+        case 'kill': {
+          const card = command.target
+          const armed = killArmed.current
+          // The first Enter only asks; the text stays in the field for the second.
+          if (!armed || armed.id !== card.id || performance.now() > armed.until) {
+            killArmed.current = { id: card.id, until: performance.now() + KILL_CONFIRM_MS }
+            toast(`«${card.data.name}» prosesi bitəcək. Təsdiq üçün yenidən Enter bas`, 'info', KILL_CONFIRM_MS)
+            return false
+          }
+          killArmed.current = null
+          const session = card.data.session
+          if (session && sessionsRef.current.has(session)) await api.close(session).catch(() => undefined)
+          unpause(session)
+          patchData(card.id, { session: null })
+          poll.current()
+          toast(`${card.data.name} dayandırıldı`, 'info')
+          return true
+        }
+        case 'pauseAll':
+        case 'resumeAll':
+          await signalAll(command.kind === 'pauseAll' ? 'STOP' : 'CONT')
+          return true
+        case 'killAll': {
+          const armed = killArmed.current
+          if (!armed || armed.id !== '*' || performance.now() > armed.until) {
+            killArmed.current = { id: '*', until: performance.now() + KILL_CONFIRM_MS }
+            toast('Bu workspace-dəki bütün proseslər bitəcək. Təsdiq üçün yenidən Enter bas', 'info', KILL_CONFIRM_MS)
+            return false
+          }
+          killArmed.current = null
+          await killAll()
+          return true
+        }
+        case 'status':
+        case 'finished': {
+          const known = { sessions: sessionsRef.current, sessionsKnown: true, paused: new Set(b.meta.paused) }
+          const cards = b.nodes
+            .filter(isTerminal)
+            .filter((n) => n.data.tab === b.meta.active)
+            .map((card) => {
+              const { session } = card.data
+              return { card, phase: withLive(sessionPhase(session, known), session ? liveOf(session) : null) }
+            })
+          if (cards.length === 0) {
+            toast('Bu workspace-də kart yoxdur', 'info')
+            return true
+          }
+          const named = (phase: Phase) => cards.filter((c) => c.phase === phase).map((c) => c.card.data.name)
+          if (command.kind === 'status') {
+            const parts = (['waiting', 'running', 'ready', 'paused', 'exited', 'gone'] as const).flatMap((phase) => {
+              const names = named(phase)
+              return names.length ? [`${phaseLabel(phase).toLocaleLowerCase('az')}: ${names.join(', ')}`] : []
+            })
+            toast(`${cards.length} kart · ${parts.join(' · ')}`, 'info', 8000)
+            return true
+          }
+          const ready = named('ready')
+          const ended = cards
+            .filter((c) => c.phase === 'exited')
+            .map((c) => {
+              const code = c.card.data.session ? sessionsRef.current.get(c.card.data.session)?.exit_code : null
+              return code === null || code === undefined ? c.card.data.name : `${c.card.data.name} (kod ${code})`
+            })
+          const busy = named('running').length + named('waiting').length
+          const said = [ready.length ? `Hazır: ${ready.join(', ')}` : '', ended.length ? `Bitib: ${ended.join(', ')}` : '']
+            .filter(Boolean)
+            .join(' · ')
+          toast(said || `Hələ heç kim bitirməyib${busy ? ` · ${busy} işləyir` : ''}`, 'info', 8000)
+          return true
+        }
+        case 'broadcast': {
+          const tab = b.meta.active
+          let targets: TerminalNode[]
+          if (orchestratorId) {
+            targets = wiredTo(orchestratorId)
+          } else {
+            // Picked cards first; then the workspace's main agent; then what is wired
+            // to an orchestrator; and with none of them, a main agent is opened (T-072).
+            const selected = b.nodes.filter(isTerminal).filter((n) => n.selected && n.data.tab === tab)
+            const main = b.nodes.find((n): n is TerminalNode => isTerminal(n) && !!n.data.main && n.data.tab === tab)
+            const wired = b.nodes
+              .filter(isOrchestrator)
+              .filter((o) => o.data.tab === tab)
+              .flatMap((o) => wiredTo(o.id))
+            if (selected.length) targets = selected
+            else if (main) {
+              if (!isLive(main.data.session)) {
+                toast(`«${main.data.name}» işləmir: kartında «Yenidən başlat» bas, sonra yenə yaz`, 'info')
+                reveal(main.id)
+                return false
+              }
+              targets = [main]
+            } else if (wired.length) targets = [...new Map(wired.map((card) => [card.id, card])).values()]
+            else return startMainRef.current(command.text)
+          }
+          if (targets.length === 0) {
+            toast(orchestratorId ? 'Bu orkestratora heç bir agent bağlı deyil' : 'Kimə? Kart seç, orkestratora bağla və ya @ad yaz', 'info')
+            return false
+          }
+          return send(targets, command.text, orchestratorId)
+        }
+      }
+    },
+    [addWire, isLive, killAll, patchData, reveal, send, signalAll, spawn, toast, unpause, update, wiredTo],
+  )
+
+  /** Runs a command from the bar or an orchestrator; what went out is kept in the thread. */
+  const run = useCallback(
+    async (text: string, orchestratorId?: string, asWritten = false): Promise<boolean> => {
+      if (!orchestratorId) setGuess(null)
+      const ok = await execute(text, orchestratorId, asWritten)
+      if (ok) {
+        const hub = orchestratorId ? boardRef.current.nodes.find((n) => n.id === orchestratorId) : undefined
+        addToThread({ kind: 'command', who: hub ? hub.data.name : 'Sən', text: text.trim() })
+      }
+      return ok
+    },
+    [execute],
+  )
+
+  // The right side holds one panel at a time: the task board, the mission map or the layers.
+  const [side, setSide] = useState<Side>(() => {
+    const saved = window.localStorage.getItem('orch.side')
+    if (saved === 'tasks' || saved === 'mission' || saved === 'layers' || saved === 'files' || saved === 'docs') return saved
+    // Before the side panels shared one key, only the task board was remembered.
+    return saved === null && stored('orch.tasksOpen', false) ? 'tasks' : null
+  })
+  useEffect(() => window.localStorage.setItem('orch.side', side ?? ''), [side])
+  const toggleSide = useCallback((which: Exclude<Side, null>) => setSide((now) => (now === which ? null : which)), [])
+  const tasksOpen = side === 'tasks'
+
+  const closeSide = useCallback(() => setSide(null), [])
+  // The file «Fayllar» shows when a card asks; a fresh object each time, so asking twice works.
+  const [filesFocus, setFilesFocus] = useState<{ path: string } | null>(null)
+  const openFile = useCallback((path: string) => {
+    setSide('files')
+    setFilesFocus({ path })
+  }, [])
+
+  /** Pins a project file to the board as a code card, in a free spot, and shows it. */
+  const pinFile = useCallback(
+    (path: string) => {
+      const b = boardRef.current
+      const tab = b.meta.active
+      const node: CodeNode = {
+        id: newId('c'),
+        type: 'code',
+        position: freeSlot(blocks(b.nodes, tab), CODE_DEFAULT.w, CODE_DEFAULT.h),
+        width: CODE_DEFAULT.w,
+        height: CODE_DEFAULT.h,
+        dragHandle: '.card-drag',
+        data: { kind: 'code', tab, name: path.split('/').pop() ?? path, file: path },
+      }
+      update((x) => ({ ...x, nodes: [...x.nodes, node] }))
+      reveal(node.id)
+    },
+    [update, reveal],
+  )
+
+  const paused = useMemo(() => new Set(board.meta.paused), [board.meta.paused])
+
+  const boardApi = useMemo<BoardApi>(
+    () => ({
+      sessions,
+      sessionsKnown,
+      paused,
+      shape,
+      rename,
+      setLayer,
+      setNote,
+      setCaption,
+      setWeb,
+      openFile,
+      restart: (id) => void restart(id),
+      resume: (id) => void restart(id, true),
+      styleGroup,
+      restartAs,
+      duplicate: (id) => void duplicate(id),
+      maximize,
+      maximized,
+      close: (id) => void close(id),
+      ungroup,
+      focus,
+      removeWire,
+      linking,
+      linkingTab,
+      setLinking,
+      toggleLink,
+      spawnFor: (id) => void spawnFor(id),
+      nextAgentLabel: agentOf(lastAgent).label,
+      orchestrate: (id, text) => run(text, id),
+      refreshSessions: () => poll.current(),
+    }),
+    [sessions, sessionsKnown, paused, shape, rename, setLayer, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run],
+  )
+
+  // ── workspaces ───────────────────────────────────────────────
+  const switchTab = useCallback(
+    (id: string) => {
+      const current = boardRef.current
+      if (id === current.meta.active) return
+      const viewport = flow.getViewport()
+      update((b) => ({
+        ...b,
+        meta: {
+          ...b.meta,
+          active: id,
+          tabs: b.meta.tabs.map((t) => (t.id === b.meta.active ? { ...t, viewport } : t)),
+        },
+        nodes: withVisibility(
+          b.nodes.map((n) => ({ ...n, selected: false })),
+          id,
+        ),
+      }))
+      const target = boardRef.current.meta.tabs.find((t) => t.id === id)
+      if (target?.viewport) void flow.setViewport(target.viewport)
+      else fitAll()
+    },
+    [fitAll, flow, update],
+  )
+
+  const addTab = useCallback(() => {
+    const numbers = boardRef.current.meta.tabs.map((t) => Number(/(\d+)$/.exec(t.name)?.[1] ?? 0))
+    const tab = { id: newId('w'), name: `Workspace ${Math.max(0, ...numbers) + 1}` }
+    update((b) => ({ ...b, meta: { ...b.meta, tabs: [...b.meta.tabs, tab] } }))
+    switchTab(tab.id)
+  }, [switchTab, update])
+
+  const renameTab = useCallback(
+    (id: string, name: string) =>
+      update((b) => ({ ...b, meta: { ...b.meta, tabs: b.meta.tabs.map((t) => (t.id === id ? { ...t, name } : t)) } })),
+    [update],
+  )
+
+  const closeTab = useCallback(
+    async (id: string) => {
+      const current = boardRef.current
+      if (current.meta.tabs.length < 2) return
+      const index = current.meta.tabs.findIndex((t) => t.id === id)
+      const neighbour = current.meta.tabs[index === 0 ? 1 : index - 1]
+      if (current.meta.active === id) switchTab(neighbour.id)
+      const doomed = current.nodes.filter(isTerminal).filter((n) => n.data.tab === id)
+      update((b) => ({
+        ...b,
+        meta: { ...b.meta, tabs: b.meta.tabs.filter((t) => t.id !== id) },
+        nodes: b.nodes.filter((n) => n.data.tab !== id),
+      }))
+      for (const node of doomed) {
+        const session = node.data.session
+        if (session && sessionsRef.current.has(session)) await api.close(session).catch(() => undefined)
+      }
+      poll.current()
+    },
+    [switchTab, update],
+  )
+
+  /**
+   * Merges workspace `from` into `into`: its nodes move beside what is in
+   * `into` (to the right, tops aligned), keeping their wires and groups;
+   * `from` closes and `into` is shown. Ctrl+Z undoes it.
+   */
+  const mergeTab = useCallback(
+    (from: string, into: string) => {
+      const b = boardRef.current
+      const source = b.meta.tabs.find((t) => t.id === from)
+      const target = b.meta.tabs.find((t) => t.id === into)
+      if (!source || !target || from === into) return
+      oneUndoStep()
+      const top = (tab: string) => b.nodes.filter((n) => n.data.tab === tab && !n.parentId).map((n) => rectOf(n, b.nodes))
+      const moving = top(from)
+      const staying = top(into)
+      let dx = 0
+      let dy = 0
+      if (moving.length && staying.length) {
+        const left = Math.min(...moving.map((r) => r.x))
+        const right = Math.max(...staying.map((r) => r.x + r.w))
+        dx = snap(right + 160 - left)
+        dy = snap(Math.min(...staying.map((r) => r.y)) - Math.min(...moving.map((r) => r.y)))
+      }
+      update((x) => ({
+        ...x,
+        nodes: withVisibility(
+          x.nodes.map((n) => {
+            if (n.data.tab !== from) return n
+            const moved = { ...n, data: { ...n.data, tab: into } } as BoardNode
+            return n.parentId ? moved : { ...moved, position: { x: n.position.x + dx, y: n.position.y + dy } }
+          }),
+          x.meta.active === from ? into : x.meta.active,
+        ),
+        meta: { ...x.meta, tabs: x.meta.tabs.filter((t) => t.id !== from) },
+      }))
+      switchTab(into)
+      toast(`«${source.name}» «${target.name}» ilə birləşdi${moving.length ? `: ${moving.length} element köçdü` : ''}. Ctrl+Z geri qaytarır.`, 'info', 4000)
+      // After the switch has glided to the saved view of `into`.
+      if (moving.length) window.setTimeout(fitAll, 360)
+    },
+    [fitAll, oneUndoStep, switchTab, toast, update],
+  )
+
+  // ── placing a new card ───────────────────────────────────────
+  const [placing, setPlacing] = useState<Placeable | null>(null)
+  const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null)
+
+  const pick = useCallback((what: Placeable) => {
+    setPlacing((current) => (current === what ? null : what))
+    setGhost(null)
+  }, [])
+
+  /**
+   * Keeps pictures beside the board and puts them on it: at `at` (where they
+   * were dropped), one below the other, or else in free spots. A picture is
+   * at most 480 wide and keeps its proportions.
+   */
+  const addImages = useCallback(
+    async (files: File[], at?: { x: number; y: number }) => {
+      const pictures = files.filter((file) => file.type.startsWith('image/'))
+      if (pictures.length === 0) {
+        if (files.length) toast('Yalnız şəkil faylları (PNG, JPEG, GIF, WebP) lövhəyə qoyulur.')
+        return
+      }
+      let y = at?.y ?? 0
+      const placed: string[] = []
+      for (const picture of pictures) {
+        try {
+          const [{ file }, size] = await Promise.all([
+            api.uploadImage(picture),
+            createImageBitmap(picture).then((bitmap) => {
+              const size = { w: bitmap.width, h: bitmap.height }
+              bitmap.close()
+              return size
+            }),
+          ])
+          const w = Math.min(480, Math.max(60, size.w))
+          const h = Math.max(40, Math.round((size.h / Math.max(1, size.w)) * w))
+          const b = boardRef.current
+          const tab = b.meta.active
+          const node: ImageNode = {
+            id: newId('p'),
+            type: 'image',
+            position: at ? { x: at.x, y } : freeSlot(blocks(b.nodes, tab), w, h),
+            width: w,
+            height: h,
+            data: { kind: 'image', tab, name: 'Şəkil', file },
+          }
+          y += h + 24
+          update((x) => ({ ...x, nodes: [...x.nodes, node] }))
+          placed.push(node.id)
+        } catch (error) {
+          toast(`${picture.name} lövhəyə qoyulmadı: ${describe(error)}`)
+        }
+      }
+      const last = placed.pop()
+      if (last && !at) reveal(last, placed)
+    },
+    [update, toast, reveal],
+  )
+
+  // Pictures pasted with Ctrl+V go to the middle of the screen.
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      if ((event.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable], .xterm')) return
+      const files = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith('image/'))
+      window.clearTimeout(pasteTimer.current)
+      if (files.length === 0) {
+        // No picture: the nodes copied on the board, if any (T-069).
+        if (clip.current) {
+          event.preventDefault()
+          void pasteClip(clip.current)
+        }
+        return
+      }
+      event.preventDefault()
+      const middle = flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+      void addImages(files, { x: snap(middle.x - 160), y: snap(middle.y - 100) })
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [addImages, flow, pasteClip])
+
+  // The pen draws strokes; the eraser rubs them out.
+  const [pen, setPen] = useState<Pen>(storedPen)
+  const addInk = useCallback(
+    (points: { x: number; y: number }[], with_: Pen) => {
+      const ink = inkFrom(points, with_.stroke)
+      if (!ink) return
+      const tab = boardRef.current.meta.active
+      const node: InkNode = {
+        id: newId('i'),
+        type: 'ink',
+        position: { x: ink.x, y: ink.y },
+        width: ink.w,
+        height: ink.h,
+        data: { kind: 'ink', tab, name: 'Qələm', points: ink.points, box: [ink.w, ink.h], tint: with_.tint, stroke: with_.stroke },
+      }
+      update((b) => ({ ...b, nodes: [...b.nodes, node] }))
+    },
+    [update],
+  )
+
+  // The arrow tool: a click on one node, then on another.
+  const [arrowFrom, setArrowFrom] = useState<string | null>(null)
+  const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    if (placing !== 'arrow') setArrowFrom(null)
+  }, [placing])
+
+  const addArrow = useCallback(
+    (source: string, target: string) =>
+      update((b) =>
+        b.edges.some((e) => e.type === 'arrow' && e.source === source && e.target === target)
+          ? b
+          : { ...b, edges: [...b.edges, { id: newId('a'), type: 'arrow', source, target, sourceHandle: 'r', targetHandle: 'l' }] },
+      ),
+    [update],
+  )
+
+  const onNodeClick = (event: ReactMouseEvent, node: BoardNode) => {
+    if (placing !== 'arrow') return
+    if (!arrowFrom) {
+      setArrowFrom(node.id)
+      return
+    }
+    if (node.id === arrowFrom) return
+    addArrow(arrowFrom, node.id)
+    setArrowFrom(null)
+    if (!event.shiftKey) setPlacing(null)
+  }
+
+  // Single keys for the tools (T-081): never while typing in a terminal or a field.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.repeat) return
+      if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable], .xterm')) return
+      const key = event.key.toUpperCase()
+      const tool: Placeable | null | undefined =
+        key === TOOL_KEYS.select ? null : key === TOOL_KEYS.agent ? lastAgent : key === TOOL_KEYS.pen ? 'pen' : key === TOOL_KEYS.eraser ? 'eraser' : undefined
+      if (key === TOOL_KEYS.mission) {
+        event.preventDefault()
+        toggleSide('mission')
+        return
+      }
+      if (tool === undefined) return
+      event.preventDefault()
+      setPlacing(tool)
+      setGhost(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [lastAgent, toggleSide])
+
+  useEffect(() => {
+    if (!placing) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setPlacing(null)
+        setGhost(null)
+      }
+    }
+    window.addEventListener('keydown', onKey, { capture: true })
+    return () => window.removeEventListener('keydown', onKey, { capture: true })
+  }, [placing])
+
+  const ghostAt = (event: ReactMouseEvent) => {
+    const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+    return { x: snap(point.x - 28), y: snap(point.y - 18) }
+  }
+
+  const onPaneClick = (event: ReactMouseEvent) => {
+    if (!placing) return
+    if (placing === 'arrow') {
+      // A click on empty board lets go of the start.
+      setArrowFrom(null)
+      return
+    }
+    void place(placing, ghostAt(event))
+    if (!event.shiftKey) {
+      setPlacing(null)
+      setGhost(null)
+    }
+  }
+
+  // ── right-click menus (T-074) ────────────────────────────────
+  type Menu = { kind: 'pane'; x: number; y: number; at: { x: number; y: number } } | { kind: 'node'; x: number; y: number; ids: string[] }
+  const [menu, setMenu] = useState<Menu | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
+
+  const onPaneContextMenu = (event: ReactMouseEvent | MouseEvent) => {
+    event.preventDefault()
+    setPlacing(null)
+    setGhost(null)
+    const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+    setMenu({ kind: 'pane', x: event.clientX, y: event.clientY, at: { x: snap(point.x - 28), y: snap(point.y - 18) } })
+  }
+
+  /** On a node: it is picked (alone, unless it already was); a terminal keeps its own right click. */
+  const onNodeContextMenu = (event: ReactMouseEvent, node: BoardNode) => {
+    if ((event.target as HTMLElement | null)?.closest?.('.xterm, input, textarea, [contenteditable]')) return
+    event.preventDefault()
+    const b = boardRef.current
+    const picked = b.nodes.filter((n) => n.selected && n.data.tab === b.meta.active)
+    const ids = picked.some((n) => n.id === node.id) ? picked.map((n) => n.id) : [node.id]
+    if (!picked.some((n) => n.id === node.id)) update((x) => ({ ...x, nodes: x.nodes.map((n) => (n.selected !== (n.id === node.id) ? { ...n, selected: n.id === node.id } : n)) }))
+    setMenu({ kind: 'node', x: event.clientX, y: event.clientY, ids })
+  }
+
+  /** Brings the node (a group with its cards) over the others: last in the board's order. */
+  const bringToFront = useCallback(
+    (ids: string[]) =>
+      update((b) => {
+        const moving = new Set(ids)
+        for (const n of b.nodes) if (n.parentId && moving.has(n.parentId)) moving.add(n.id)
+        return { ...b, nodes: [...b.nodes.filter((n) => !moving.has(n.id)), ...b.nodes.filter((n) => moving.has(n.id))] }
+      }),
+    [update],
+  )
+
+  /** Makes the card the workspace's main agent; the one before stops being it (S-45). */
+  const makeMain = useCallback(
+    (id: string) => {
+      const card = boardRef.current.nodes.find((n) => n.id === id)
+      if (!card || !isTerminal(card)) return
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          if (!isTerminal(n) || n.data.tab !== card.data.tab) return n
+          if (n.id === id) return { ...n, data: { ...n.data, main: true } }
+          if (!n.data.main) return n
+          const { main: _main, ...data } = n.data
+          return { ...n, data }
+        }),
+      }))
+      toast(`«${card.data.name}» indi Main-dir: əmr sətrinə yazılan tapşırıqlar ona gedir`, 'info')
+    },
+    [toast, update],
+  )
+
+  const onRing = (action: RingAction, files?: File[]) => {
+    if (menu?.kind !== 'pane') return
+    const at = menu.at
+    setMenu(null)
+    if (action === 'agent') void place(lastAgent, at)
+    else if (action === 'note') void place('sticky', at)
+    else if (action === 'shape') void place('rect', at)
+    else if (action === 'web') void place('web', at)
+    else if (action === 'image' && files) void addImages(files, at)
+    else if (action === 'paste') void pasteClip(clip.current, at)
+    else if (action === 'group') groupSelected()
+  }
+
+  const onNodeAction = (action: NodeAction) => {
+    if (menu?.kind !== 'node') return
+    const ids = menu.ids
+    setMenu(null)
+    if (action === 'duplicate') void pasteClip(clipOf())
+    else if (action === 'copy') copySelected()
+    else if (action === 'front') bringToFront(ids)
+    else if (action === 'main') makeMain(ids[0])
+    else if (action === 'delete') deleteSelected()
+  }
+
+  // ── chrome toggles ───────────────────────────────────────────
+  const [minimap, setMinimap] = useState(() => stored('orch.minimap', false))
+  const look = useTheme()
+
+  // ── task board ───────────────────────────────────────────────
+  const [tasks, setTasks] = useState<TasksState>({ kind: 'loading' })
+  const tasksSig = useRef('')
+  /** Reads the task list now, e.g. right after a review, instead of at the next tick. */
+  const pollTasks = useRef<() => void>(() => {})
+  useEffect(() => {
+    let stopped = false
+    let timer = 0
+    const tick = async () => {
+      try {
+        const list = await api.tasks()
+        if (stopped) return
+        const sig = list.off ? 'off' : taskSignature(list.tasks) + '#' + list.problems.join('|')
+        if (sig !== tasksSig.current) {
+          tasksSig.current = sig
+          setTasks(list.off ? { kind: 'off' } : { kind: 'ready', tasks: list.tasks, problems: list.problems })
+        }
+      } catch (error) {
+        if (stopped) return
+        tasksSig.current = ''
+        setTasks(error instanceof ApiError && error.status === 404 ? { kind: 'off' } : { kind: 'error', message: describe(error) })
+      }
+      if (!stopped) timer = window.setTimeout(tick, tasksOpen ? TASKS_OPEN_MS : TASKS_CLOSED_MS)
+    }
+    void tick()
+    pollTasks.current = () => {
+      window.clearTimeout(timer)
+      void tick()
+    }
+    const wake = () => document.visibilityState === 'visible' && (window.clearTimeout(timer), void tick())
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [tasksOpen])
+  const review = tasks.kind === 'ready' ? tasks.tasks.filter((t) => t.status === 'review').length : 0
+  useEffect(() => window.localStorage.setItem('orch.agentsOpen', agentsOpen ? '1' : '0'), [agentsOpen])
+  useEffect(() => window.localStorage.setItem('orch.yolo', yolo ? '1' : '0'), [yolo])
+  useEffect(() => openThread(board.meta.project), [board.meta.project])
+  useEffect(() => window.localStorage.setItem('orch.minimap', minimap ? '1' : '0'), [minimap])
+
+
+  /** Moves nodes to `layout`'s places and sets its wire sides, as one undo step. */
+  const applyLayout = useCallback(
+    (layout: Layout) =>
+      update((x) => ({
+        ...x,
+        nodes: x.nodes.map((n) => {
+          const at = layout.positions.get(n.id)
+          return at && (at.x !== n.position.x || at.y !== n.position.y) ? { ...n, position: at } : n
+        }),
+        edges: x.edges.map((e) => {
+          const sides = layout.handles.get(e.id)
+          return sides && (sides.sourceHandle !== e.sourceHandle || sides.targetHandle !== e.targetHandle) ? { ...e, ...sides } : e
+        }),
+      })),
+    [update],
+  )
+
+  // «Səliqəyə sal»: each orchestrator in the middle of its team (team.ts).
+  const tidyUp = useCallback(() => {
+    const b = boardRef.current
+    oneUndoStep()
+    applyLayout(tidyTeams(b.nodes, b.edges, b.meta.active))
+    window.setTimeout(fitAll, 60)
+  }, [applyLayout, fitAll, oneUndoStep])
+
+  // ── questions for the person (ask_human), under the bell ─────
+  const [questions, setQuestions] = useState<Question[]>(storedQuestions)
+  useEffect(() => {
+    try {
+      localStorage.setItem('orch.questions', JSON.stringify(questions))
+    } catch {
+      // Storage refused: the questions still show until a reload.
+    }
+  }, [questions])
+
+  /** Types `text` into a session, then Enter a moment later (a TUI takes a quick Enter as part of a paste). */
+  const typeInto = useCallback(async (session: string, text: string) => {
+    assign(session)
+    await api.input(session, text, false)
+    await sleep(ENTER_DELAY_MS)
+    await api.input(session, '', true)
+  }, [])
+
+  // Held commands (P-43): once a question has stayed gone for CLEAR_MS they
+  // go, in the order they came; past their wait, or with their terminal
+  // gone, they are dropped with a word.
+  const heldNow = useHeld()
+  const anyHeld = heldNow.length > 0
+  useEffect(() => {
+    if (!anyHeld) return
+    const clearSince = new Map<string, number>()
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      const wait = holdMs()
+      const gone = take((item) => isLive(item.session))
+      for (const item of gone) toast(`${item.name} bağlandı: gözləyən əmr ləğv olundu («${item.text}»)`, 'info')
+      const late = take((item) => now - item.at <= wait)
+      for (const item of late) toast(`${item.name}: sual vaxtında bitmədi, gözləyən əmr ləğv olundu («${item.text}»)`, 'error', 6000)
+      for (const session of new Set(allHeld().map((item) => item.session))) {
+        const state = liveOf(session)
+        if (state === 'waiting' || state === null) {
+          clearSince.delete(session)
+          continue
+        }
+        const since = clearSince.get(session)
+        if (since === undefined) clearSince.set(session, now)
+        else if (now - since >= CLEAR_MS) {
+          clearSince.delete(session)
+          const due = take((item) => item.session !== session)
+          void (async () => {
+            for (const item of due) await typeInto(session, item.text).catch(() => undefined)
+            const name = due[0]?.name ?? ''
+            toast(`${name}-ə gözləyən ${due.length > 1 ? `${due.length} əmr` : 'əmr'} göndərildi`, 'info')
+          })()
+        }
+      }
+    }, 400)
+    return () => window.clearInterval(timer)
+  }, [anyHeld, isLive, toast, typeInto])
+
+  const answerQuestion = useCallback(
+    async (id: string, answer: string) => {
+      const question = questions.find((q) => q.id === id)
+      if (!question) return
+      const card = boardRef.current.nodes.find((n) => n.id === question.card)
+      if (!card || !isTerminal(card) || !isLive(card.data.session)) {
+        toast(`«${question.name}» artıq işləmir: cavab çatmadı.`)
+        return
+      }
+      try {
+        await typeInto(card.data.session as string, `[insan]: ${answer.replace(/\s*\n\s*/g, ' ⏎ ')}`)
+      } catch (error) {
+        toast(`Cavab göndərilmədi: ${describe(error)}`)
+        return
+      }
+      setQuestions((all) => all.filter((q) => q.id !== id))
+      addToThread({ kind: 'command', who: 'Sən', text: `→ ${card.data.name}: ${answer}` })
+    },
+    [isLive, questions, toast, typeInto],
+  )
+  const dismissQuestion = useCallback((id: string) => setQuestions((all) => all.filter((q) => q.id !== id)), [])
+
+  // ── board tools agents call (desk.ts) ────────────────────────
+  /** Waits until a new agent has drawn its screen and gone quiet, then types `text` in. */
+  const typeWhenReady = useCallback(
+    async (session: string, text: string) => {
+      const started = Date.now()
+      for (;;) {
+        await sleep(700)
+        poll.current()
+        const info = sessionsRef.current.get(session)
+        if (info?.status === 'exited') return
+        const waited = Date.now() - started
+        if ((waited > 2500 && info && info.quiet_ms >= 1500) || waited > 25_000) break
+      }
+      await typeInto(session, text).catch(() => undefined)
+    },
+    [typeInto],
+  )
+
+  // The main agent (T-072): Claude Code without permission prompts, so it and
+  // the agents it starts go on without asking; the person's task goes to it.
+  const startMain = useCallback(
+    async (task: string): Promise<boolean> => {
+      const entry = agentOf(MAIN_AGENT)
+      if (!entry.found) {
+        toast(`${entry.label} quraşdırılmayıb, Main açıla bilmir: kart seç və ya @ad yaz`)
+        return false
+      }
+      toast('Main açılır: Claude Code, icazə soruşmadan. Tapşırığı hissələrə bölüb alt-agentlərə paylayacaq.', 'info', 6000)
+      const card = await spawn(MAIN_AGENT, undefined, { name: 'Main', yolo: true })
+      if (!card?.data.session) return false
+      patchData(card.id, { main: true })
+      window.setTimeout(() => reveal(card.id), 80)
+      addToThread({ kind: 'command', who: 'Sən', text: `→ ${card.data.name}: ${task.trim()}` })
+      void typeWhenReady(card.data.session, mainBrief(task))
+      return true
+    },
+    [addToThread, patchData, reveal, spawn, toast, typeWhenReady],
+  )
+  startMainRef.current = startMain
+
+  /**
+   * `@ad handoff <agent>`: the card is asked to write where its work stands
+   * to a file; once the file is written and stops growing, a new agent starts
+   * beside it, on its orchestrators, and is told to read it and go on.
+   */
+  const handoff = async (from: TerminalNode, agent: AgentId): Promise<boolean> => {
+    const session = from.data.session
+    if (!session || !isLive(session)) {
+      toast(`«${from.data.name}» işləmir: işi ötürmək üçün işləyən agent lazımdır`)
+      return false
+    }
+    const entry = agentOf(agent)
+    if (!entry.found) {
+      toast(`${entry.label} bu maşında quraşdırılmayıb`)
+      return false
+    }
+    const path = `${HANDOFF_DIR}/${handle(from.data.name)}-${Date.now().toString(36)}.md`
+    await typeInto(
+      session,
+      `[Pitwall]: İşi ${entry.label}-ə ötürürük. Vəziyyəti ${path} faylına yaz: məqsəd, nə edildi, nə qalıb, toxunduğun fayllar, necə yoxlanır, açıq suallar. Yazıb bitirəndə başqa heç nə etmə.`,
+    )
+    toast(`«${from.data.name}» vəziyyəti ${path}-ə yazır; yazan kimi ${entry.label} davam edəcək`, 'info')
+    addToThread({ kind: 'command', who: 'Sən', text: `handoff: ${from.data.name} → ${entry.label} (${path})` })
+    void (async () => {
+      // The file is ready when two looks in a row find it the same size.
+      const deadline = Date.now() + (Number(window.localStorage.getItem('orch.handoffWaitMs')) || HANDOFF_WAIT_MS)
+      let seen = -1
+      let ready = false
+      while (!ready && Date.now() < deadline) {
+        await sleep(HANDOFF_POLL_MS)
+        const size = await fileSize(path)
+        ready = size > 0 && size === seen
+        seen = size
+      }
+      if (!ready) {
+        toast(`«${from.data.name}» ${path} faylını yazmadı: handoff dayandı`)
+        return
+      }
+      const b = boardRef.current
+      const now = b.nodes.find((n) => n.id === from.id)
+      const tab = now?.data.tab ?? from.data.tab
+      // A role name goes on («Backend» → «Backend 2»); a plain «claude 1» gives way to the new agent's.
+      const base = from.data.name.replace(/\s+\d+$/, '')
+      const taken = new Set(b.nodes.map((n) => n.data.name))
+      let name = knownAgent(base.toLowerCase()) ? nextName(b.nodes, agent) : ''
+      for (let n = 2; !name; n++) if (!taken.has(`${base} ${n}`)) name = `${base} ${n}`
+      const card = await spawn(agent, undefined, { tab, name, lead: from.data.lead, quiet: true }).catch(() => null)
+      if (!card) {
+        toast(`${entry.label} başlamadı: handoff faylı ${path}-dədir`)
+        return
+      }
+      const hubs = hubsOf(from.id, boardRef.current.nodes, boardRef.current.edges)
+      for (const hub of hubs) addWire(hub.id, card.id, 'r', 'l')
+      // On a team the new card takes its place beside the orchestrator.
+      const now2 = boardRef.current
+      const hubNow = hubs[0] && now2.nodes.find((n) => n.id === hubs[0].id)
+      if (hubNow && isOrchestrator(hubNow)) applyLayout(teamLayout(hubNow, now2.nodes, now2.edges))
+      if (card.data.session) void typeWhenReady(card.data.session, `«${from.data.name}» işini sənə ötürdü. ${path} faylını oxu və işi oradan davam etdir.`)
+      if (tab === boardRef.current.meta.active) window.setTimeout(() => reveal(card.id, [from.id]), 80)
+      toast(`«${card.data.name}» işi «${from.data.name}»-dan götürdü`, 'info')
+      addToThread({ kind: 'report', who: card.data.name, text: `handoff götürüldü: ${path}` })
+    })()
+    return true
+  }
+  handoffRef.current = handoff
+
+  const handleAsk = useCallback(
+    async (ask: DeskAsk): Promise<string> => {
+      const b = boardRef.current
+      const terminals = b.nodes.filter(isTerminal)
+      const running = (n: TerminalNode) => !!n.data.session && sessionsRef.current.get(n.data.session)?.status !== 'exited'
+      // Which workspace a task tool's caller is in: by its session, or when all
+      // its agent's cards are in one workspace. Never a guess between two.
+      if (ask.tool === 'workspace') {
+        const own = ask.session ? terminals.find((n) => n.data.session === ask.session) : undefined
+        if (own) return own.data.tab
+        const tabs = new Set(terminals.filter((n) => n.data.agent === ask.agent && running(n)).map((n) => n.data.tab))
+        if (tabs.size === 1) return [...tabs][0]
+        throw new Refused(tabs.size ? `${ask.agent} has cards in ${tabs.size} workspaces` : `no card of ${ask.agent} on the board`)
+      }
+      // The caller: by its session if its client said, else its agent's card (the busy one first).
+      let me = ask.session ? terminals.find((n) => n.data.session === ask.session) : undefined
+      if (!me) {
+        const mine = terminals.filter((n) => n.data.agent === ask.agent && running(n))
+        const here = mine.filter((n) => n.data.tab === b.meta.active)
+        const pool = here.length ? here : mine
+        me = pool.find((n) => liveOf(n.data.session) === 'working') ?? pool.find((n) => terminals.some((t) => t.data.lead === n.id)) ?? pool[0]
+      }
+      if (!me) throw new Refused(`no card of ${ask.agent} on the board: the board tools work for agents running in a terminal Pitwall started`)
+      const caller = me
+      const tab = caller.data.tab
+      const tabName = b.meta.tabs.find((t) => t.id === tab)?.name ?? tab
+      const args = ask.args
+      const text = (key: string, max = 4000) => (typeof args[key] === 'string' ? (args[key] as string).trim().slice(0, max) : '')
+      const target = (key: 'name' | 'to'): BoardNode => {
+        const card = cardNamed(args[key], tab, b.nodes)
+        if (!card) throw new Refused(`no card named «${String(args[key] ?? '')}» in workspace «${tabName}»; board_status lists them`)
+        return card
+      }
+      const startable = () => agentIds().map(agentOf).filter((a) => a.found)
+      const leadYolo = !!caller.data.main || !!(caller.data.session && sessionsRef.current.get(caller.data.session)?.yolo)
+
+      switch (ask.tool) {
+        case 'board_status':
+          return describeBoard({ me: caller, nodes: b.nodes, edges: b.edges, tabName, sessions: sessionsRef.current, startable: startable(), yolo: yoloRef.current, leadYolo })
+
+        case 'resolve': {
+          const card = target('name')
+          if (!isTerminal(card) || !card.data.session) throw new Refused(`«${card.data.name}» is not a terminal with a process`)
+          return card.data.session
+        }
+
+        case 'spawn_agent': {
+          const agent = text('agent', 24).toLowerCase()
+          if (!knownAgent(agent)) throw new Refused(`unknown agent «${agent}»; can start: ${startable().map((a) => a.id).join(', ')}`)
+          const entry = agentOf(agent)
+          if (!entry.found) throw new Refused(`${entry.label} is not installed here (${entry.command ?? agent} is not on PATH)`)
+          // The board's YOLO, or a lead that runs without prompts itself (the main agent).
+          const allowed = yoloRef.current || leadYolo
+          const wantYolo = typeof args.yolo === 'boolean' ? args.yolo : allowed
+          const yolo = wantYolo && allowed && entry.yolo
+          let hub = hubsOf(caller.id, b.nodes, b.edges)[0]
+          if (!hub) {
+            const at = rectOf(caller, b.nodes)
+            const name = b.nodes.some((n) => n.data.name === `${caller.data.name} komandası`) ? nextName(b.nodes, `${caller.data.name} komandası`) : `${caller.data.name} komandası`
+            hub = addOrchestrator({ x: snap(at.x + at.w + TEAM_GAP), y: snap(at.y + at.h / 2 - ORCH_H / 2) }, tab, name)
+            addWire(hub.id, caller.id, 'l', 'r')
+          }
+          const card = await spawn(agent, undefined, { tab, name: text('name', 40) || entry.label, lead: caller.id, yolo, quiet: true })
+          if (!card) throw new Refused(`${entry.label} did not start`)
+          addWire(hub.id, card.id, 'r', 'l')
+          const now = boardRef.current
+          const hubNow = now.nodes.find((n) => n.id === hub.id)
+          if (hubNow && isOrchestrator(hubNow)) applyLayout(teamLayout(hubNow, now.nodes, now.edges))
+          if (tab === boardRef.current.meta.active) window.setTimeout(() => reveal(card.id, [hub.id, caller.id]), 80)
+          toast(`«${caller.data.name}» «${card.data.name}» agentini açdı${yolo ? ' · YOLO' : ''}`, 'info')
+          addToThread({ kind: 'command', who: caller.data.name, text: `spawn: ${card.data.name} (${entry.label}${yolo ? ', yolo' : ''})` })
+          const prompt = text('prompt')
+          if (prompt && card.data.session) void typeWhenReady(card.data.session, prompt)
+          const notes = [
+            prompt ? 'Your prompt is typed in once it is ready.' : 'Give it work with send_message.',
+            wantYolo && !yolo ? (allowed ? `${entry.label} has no yolo flag, so it may ask before acting.` : 'YOLO is off at the board, so it asks before acting; its questions come to you.') : '',
+          ]
+          return `Started «${card.data.name}» (${entry.label}${yolo ? ', no permission prompts' : ''}), wired to orchestrator «${hub.data.name}». ${notes.join(' ')}`.trim()
+        }
+
+        case 'stop_agent': {
+          const card = target('name')
+          if (card.id === caller.id) throw new Refused('you cannot stop your own card')
+          if (!isTerminal(card)) throw new Refused(`«${card.data.name}» is not an agent`)
+          if (card.data.locked) throw new Refused(`the person locked «${card.data.name}»`)
+          await close(card.id)
+          addToThread({ kind: 'command', who: caller.data.name, text: `stop: ${card.data.name}` })
+          return `Stopped «${card.data.name}» and took its card off the board.`
+        }
+
+        case 'send_message': {
+          const card = target('to')
+          if (!isTerminal(card)) throw new Refused(`«${card.data.name}» is not an agent`)
+          if (!mayTalk(caller, card, b.nodes, b.edges)) throw new Refused(`«${card.data.name}» is not wired to you: messages go along the flow (board_status says whom you may message)`)
+          if (!running(card)) throw new Refused(`«${card.data.name}» has no running process`)
+          const body = text('text').replace(/\s*\n\s*/g, ' ⏎ ')
+          if (!body) throw new Refused('the message is empty')
+          // The light runs along the wires of the orchestrator they share.
+          const shared = hubsOf(caller.id, b.nodes, b.edges).filter((h) => hubsOf(card.id, b.nodes, b.edges).some((x) => x.id === h.id))
+          const ends = new Set([caller.id, caller.parentId, card.id, card.parentId].filter(Boolean) as string[])
+          pulse(b.edges.filter((e) => isWire(e) && shared.some((h) => h.id === e.source) && ends.has(e.target)).map((e) => e.id))
+          await typeInto(card.data.session as string, `[${caller.data.name}]: ${body}`)
+          addToThread({ kind: 'command', who: caller.data.name, text: `→ ${card.data.name}: ${body}` })
+          return `Sent to «${card.data.name}».`
+        }
+
+        case 'open_web': {
+          const url = text('url', 2000)
+          const problem = webUrlProblem(url, window.location.origin)
+          if (problem) throw new Refused(problem)
+          const at = rectOf(caller, b.nodes)
+          const spot = freeSlot(blocks(b.nodes, tab).filter((r) => r.y + r.h > at.y - 1), WEB_DEFAULT.w, WEB_DEFAULT.h)
+          const web = addWeb(spot, { tab, url, name: text('name', 40) || new URL(url).host })
+          if (tab === boardRef.current.meta.active) window.setTimeout(() => reveal(web.id, [caller.id]), 80)
+          addToThread({ kind: 'command', who: caller.data.name, text: `veb: ${url}` })
+          return `Showing ${url} in «${web.data.name}» on the board.`
+        }
+
+        case 'ask_human': {
+          const question = text('question', 1000)
+          if (!question) throw new Refused('the question is empty')
+          const raw: unknown[] = Array.isArray(args.options) ? args.options : []
+          const options = raw.filter((o): o is string => typeof o === 'string' && !!o.trim()).map((o) => o.trim().slice(0, 80)).slice(0, 6)
+          setQuestions((all) => [...all, { id: newId('q'), card: caller.id, name: caller.data.name, text: question, options, at: Date.now() }])
+          toast(`«${caller.data.name}» soruşur: ${question.slice(0, 120)}`, 'info', 6000)
+          return 'The person sees your question under the bell; their answer is typed into your terminal as `[insan]: …`. Carry on with what does not depend on it.'
+        }
+
+        default:
+          throw new Refused(`unknown board tool ${ask.tool}`)
+      }
+    },
+    [addOrchestrator, addWeb, addWire, applyLayout, close, reveal, spawn, toast, typeInto, typeWhenReady],
+  )
+  useDesk(handleAsk, phase === 'ready')
+
+  // A worker waiting for an answer (a question, a permission) is reported to its lead once.
+  const reported = useRef(new Set<string>())
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const b = boardRef.current
+      for (const card of b.nodes.filter(isTerminal)) {
+        if (!card.data.lead) continue
+        const waiting = stateOf(card, sessionsRef.current) === 'waiting for input'
+        if (!waiting) {
+          reported.current.delete(card.id)
+          continue
+        }
+        if (reported.current.has(card.id)) continue
+        const lead = b.nodes.find((n) => n.id === card.data.lead)
+        if (!lead || !isTerminal(lead) || !isLive(lead.data.session)) continue
+        reported.current.add(card.id)
+        const name = JSON.stringify(card.data.name)
+        void typeInto(
+          lead.data.session as string,
+          `[Pitwall]: «${card.data.name}» səni gözləyir (sual və ya icazə). Ekranına bax: read_terminal {"name": ${name}}; cavab ver: send_message {"to": ${name}, "text": "…"}. Qərarı yalnız insan verə bilərsə ask_human.`,
+        ).catch(() => reported.current.delete(card.id))
+      }
+    }, 1500)
+    return () => window.clearInterval(timer)
+  }, [isLive, typeInto])
+
+  // Consoles that wait for the person (T-068). Cards of this workspace say so
+  // themselves; those of the others are not shown, so the bottom of their
+  // screen is read from the server while they are quiet.
+  const [awayWaiting, setAwayWaiting] = useState<ReadonlySet<string>>(() => new Set())
+  const lookRef = useRef<() => Promise<void>>(async () => {})
+  useEffect(() => {
+    let stopped = false
+    const look = async () => {
+      const b = boardRef.current
+      const away = b.nodes.filter(isTerminal).filter((n) => n.data.tab !== b.meta.active && n.data.session)
+      // Only a quiet screen is read; one printing now keeps what it was (a
+      // card that just left the view redraws), an ended one is not waiting.
+      const seen = new Map<string, boolean>()
+      await Promise.all(
+        away.map(async (card) => {
+          const session = card.data.session as string
+          const status = sessionsRef.current.get(session)?.status
+          if (status !== 'idle') {
+            if (status !== 'running') seen.set(card.id, false)
+            return
+          }
+          try {
+            const { text } = await api.screen(session, 40)
+            const lines = text.split('\n').filter((line) => line.trim() !== '').slice(-8)
+            seen.set(card.id, asksPerson(lines))
+          } catch {
+            seen.set(card.id, false)
+          }
+        }),
+      )
+      if (stopped) return
+      setAwayWaiting((before) => {
+        const found = new Set(away.map((card) => card.id).filter((id) => seen.get(id) ?? before.has(id)))
+        return before.size === found.size && [...found].every((id) => before.has(id)) ? before : found
+      })
+    }
+    lookRef.current = look
+    void look()
+    const timer = window.setInterval(() => void look(), 2000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [])
+  const hereCards = board.nodes.filter(isTerminal).filter((n) => n.data.tab === board.meta.active)
+  const hereLives = useLives(hereCards.map((card) => card.data.session))
+  // A card not yet attached (just shown) is taken as the server last saw it.
+  const hereWaiting = hereCards.filter((card, i) => hereLives[i] === 'waiting' || (hereLives[i] === null && awayWaiting.has(card.id)))
+  // On a workspace switch the cards left behind stop saying they wait: keep
+  // what they said until the server's screen is read again (at once).
+  const lastHere = useRef<{ tab: string; ids: string[] }>({ tab: '', ids: [] })
+  useEffect(() => {
+    const { tab, ids } = lastHere.current
+    if (tab && tab !== board.meta.active && ids.length) setAwayWaiting((before) => new Set([...before, ...ids]))
+    void lookRef.current()
+  }, [board.meta.active])
+  useEffect(() => {
+    lastHere.current = { tab: board.meta.active, ids: hereWaiting.map((card) => card.id) }
+  })
+  const tabOrder = new Map(board.meta.tabs.map((t, i) => [t.id, i]))
+  /** Waiting consoles, workspace by workspace, then top to bottom and left to right. */
+  const waitingCards = board.nodes
+    .filter(isTerminal)
+    .filter((card) => (card.data.tab === board.meta.active ? hereWaiting.includes(card) : awayWaiting.has(card.id)))
+    .sort(
+      (a, b) =>
+        (tabOrder.get(a.data.tab) ?? 0) - (tabOrder.get(b.data.tab) ?? 0) ||
+        Math.round(a.position.y / 40) - Math.round(b.position.y / 40) ||
+        a.position.x - b.position.x,
+    )
+  const waitingIds = waitingCards.map((card) => card.id)
+  const waitingRef = useRef<string[]>([])
+  waitingRef.current = waitingIds
+  goWaitingRef.current = () => {
+    const list = waitingRef.current
+    if (list.length === 0) {
+      toast('Səni gözləyən konsol yoxdur', 'info')
+      return
+    }
+    const b = boardRef.current
+    const picked = b.nodes.find((n) => n.selected && list.includes(n.id))
+    const next = picked ? list[(list.indexOf(picked.id) + 1) % list.length] : list[0]
+    const card = b.nodes.find((n) => n.id === next)
+    if (!card) return
+    if (card.data.tab !== b.meta.active) switchTab(card.data.tab)
+    update((x) => ({ ...x, nodes: x.nodes.map((n) => (!!n.selected === (n.id === next) ? n : { ...n, selected: n.id === next })) }))
+    reveal(next)
+    // The cursor goes into its terminal, to answer at once.
+    let tries = 30
+    const focus = () => {
+      const input = document.querySelector<HTMLTextAreaElement>(`.react-flow__node[data-id="${next}"] .xterm-helper-textarea`)
+      if (input) input.focus()
+      else if (tries-- > 0) window.requestAnimationFrame(focus)
+    }
+    window.requestAnimationFrame(focus)
+  }
+
+  // ── derived ──────────────────────────────────────────────────
+  const active = board.meta.active
+  const activeNodes = board.nodes.filter((n) => n.data.tab === active)
+  const tabs = board.meta.tabs.map((t) => ({
+    id: t.id,
+    name: t.name,
+    count: board.nodes.filter((n) => isTerminal(n) && n.data.tab === t.id).length,
+    waiting: waitingCards.filter((card) => card.data.tab === t.id).length,
+  }))
+  const live = [...sessions.values()].filter((s) => s.status !== 'exited').length
+  const stopped = board.nodes.filter(isStopped).length
+  const selected = activeNodes.filter((n) => isTerminal(n) && n.selected).length
+  const ghostSize =
+    placing === 'orchestrator'
+      ? { w: ORCH_W, h: ORCH_H }
+      : placing === 'web'
+        ? WEB_DEFAULT
+        : placing && isNoteKind(placing)
+          ? NOTE_DEFAULTS[placing]
+          : { w: CARD_W, h: CARD_H }
+  const ghostOverlaps = ghost ? overlapsAny({ ...ghost, ...ghostSize }, blocks(board.nodes, active)) : false
+  const activeTab = board.meta.tabs.find((t) => t.id === active)
+  // Decided once, when the loaded board first shows.
+  if (phase === 'ready' && fitOnMount.current === null) fitOnMount.current = !activeTab?.viewport
+
+  if (phase !== 'ready') {
+    return (
+      <div className="splash">
+        <OrchMark />
+        {phase === 'loading' ? (
+          <p>Lövhə yüklənir…</p>
+        ) : (
+          <>
+            <p>Lövhəni oxumaq olmadı: {loadError}</p>
+            <p className="splash-hint">
+              <code>orch serve --local</code> işləyirmi?
+            </p>
+            <button type="button" className="button button-accent" onClick={() => void load()}>
+              <RefreshCw size={13} /> Yenidən cəhd et
+            </button>
+          </>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <BoardApiContext.Provider value={boardApi}>
+      <ThreadWatcher cards={shape.terminals} sessions={sessions} sessionsKnown={sessionsKnown} paused={paused} />
+      <div className={`app${placing ? ' is-placing' : ''}${linking ? ' is-linking' : ''}`}>
+        {home && <HomeScreen listing={repos} onOpen={openRepo} onClose={closeRepo} onBack={() => setHome(false)} />}
+        <TopBar
+          project={board.meta.project}
+          onProject={(project) => update((b) => ({ ...b, meta: { ...b.meta, project } }))}
+          repo={repos?.current}
+          repos={repos?.projects ?? []}
+          onHome={showHome}
+          onOpenRepo={(path) => void openRepo(path).catch((error) => toast(`Layihə açılmadı: ${describe(error)}`))}
+          waiting={waitingIds.length}
+          onWaiting={() => goWaitingRef.current()}
+          tabs={tabs}
+          active={active}
+          onSwitch={switchTab}
+          onAdd={addTab}
+          onRename={renameTab}
+          onClose={(id) => void closeTab(id)}
+          onMerge={mergeTab}
+          questions={questions}
+          onAnswer={(id, answer) => void answerQuestion(id, answer)}
+          onDismiss={dismissQuestion}
+          live={live}
+          serverOk={serverOk}
+          stopped={stopped}
+          onStartStopped={() => void startStopped()}
+          yolo={yolo}
+          onYolo={setYolo}
+        />
+        <main
+          className="canvas"
+          onMouseMove={(event) => {
+            if (placing === 'arrow') setPointer(flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }))
+            else if (placing) setGhost(ghostAt(event))
+          }}
+          onMouseLeave={() => setGhost(null)}
+        >
+          <ReactFlow<BoardNode, Wire>
+            nodes={board.nodes}
+            edges={board.edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            isValidConnection={isValidConnection}
+            connectionMode={ConnectionMode.Loose}
+            connectionRadius={40 / radiusZoom}
+            onConnectEnd={onConnectEnd}
+            connectionLineStyle={{ stroke: 'var(--accent)', strokeWidth: 1.6 }}
+            onNodeDrag={onNodeDrag}
+            onPaneContextMenu={onPaneContextMenu}
+            onNodeContextMenu={onNodeContextMenu}
+            onSelectionContextMenu={(event, nodes) => {
+              event.preventDefault()
+              setMenu({ kind: 'node', x: event.clientX, y: event.clientY, ids: nodes.map((n) => n.id) })
+            }}
+            onNodeDragStart={onNodeDragStart}
+            onNodeDragStop={onNodeDragStop}
+            onPaneClick={onPaneClick}
+            onNodeClick={onNodeClick}
+            onDragOver={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault()
+              event.dataTransfer.dropEffect = 'copy'
+            }}
+            onDrop={(event) => {
+              if (event.dataTransfer.files.length === 0) return
+              event.preventDefault()
+              const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+              void addImages([...event.dataTransfer.files], { x: snap(at.x), y: snap(at.y) })
+            }}
+            onInit={(instance) => {
+              setBoardZoom(instance.getZoom())
+              setRadiusZoom(instance.getZoom())
+            }}
+            onMove={(_, viewport) => setBoardZoom(viewport.zoom)}
+            onMoveStart={(event) => {
+              // The person moved the board: a maximized card is no longer the view.
+              if (event && maximized) {
+                beforeMaximize.current = null
+                setMaximized(null)
+              }
+            }}
+            onMoveEnd={(_, viewport) => {
+              keepViewport(viewport)
+              setRadiusZoom(viewport.zoom)
+            }}
+            defaultViewport={activeTab?.viewport}
+            fitView={fitOnMount.current ?? false}
+            fitViewOptions={initialFit}
+            minZoom={0.15}
+            maxZoom={2}
+            panOnScroll
+            zoomOnScroll={false}
+            zoomOnPinch
+            zoomOnDoubleClick={false}
+            panOnDrag={[0, 1]}
+            selectionKeyCode="Shift"
+            multiSelectionKeyCode="Control"
+            deleteKeyCode={null}
+            snapToGrid
+            snapGrid={[GRID, GRID]}
+            nodeDragThreshold={3}
+            attributionPosition="bottom-left"
+          >
+            <Background variant={BackgroundVariant.Dots} gap={22} size={1.3} color={look === 'light' ? '#cdc9bf' : '#2b2b31'} />
+            {minimap && (
+              <MiniMap
+                pannable
+                zoomable
+                position="bottom-right"
+                nodeColor={(node) => {
+                  const n = node as BoardNode
+                  return isTerminal(n) ? agentOf(n.data.agent).tint : isOrchestrator(n) ? '#ff7a45' : 'rgba(255, 122, 69, 0.12)'
+                }}
+                nodeBorderRadius={4}
+                maskColor="rgba(9, 9, 11, 0.72)"
+              />
+            )}
+            {placing === 'arrow' && arrowFrom && pointer && <ArrowDraft from={arrowFrom} to={pointer} />}
+            <AlignGuides />
+            {placing && placing !== 'arrow' && !isDrawTool(placing) && ghost && (
+              <ViewportPortal>
+                <div
+                  className={`ghost${ghostOverlaps ? ' is-overlap' : ''}`}
+                  style={{ transform: `translate(${ghost.x}px, ${ghost.y}px)`, width: ghostSize.w, height: ghostSize.h }}
+                  data-testid="ghost"
+                >
+                  <span className="ghost-label">
+                    {labelOf(placing)}
+                    {placing !== 'orchestrator' && placing !== 'web' && !isNoteKind(placing) && ` · ${nextName(board.nodes, placing)}`}
+                  </span>
+                </div>
+              </ViewportPortal>
+            )}
+            <LoopLayer cards={activeNodes.filter(isTerminal)} />
+          </ReactFlow>
+          {isDrawTool(placing) && (
+            <InkLayer
+              tool={placing}
+              pen={pen}
+              onPen={setPen}
+              onStroke={addInk}
+              onErase={(id) => {
+                const node = boardRef.current.nodes.find((n) => n.id === id)
+                if (node && !node.data.locked) void close(id)
+              }}
+            />
+          )}
+
+          <SpawnPanel
+            placing={placing}
+            open={agentsOpen}
+            onOpen={setAgentsOpen}
+            onPick={pick}
+            onQuick={(what) => void place(what)}
+            onImages={(files) => void addImages(files)}
+            onSelect={() => {
+              setPlacing(null)
+              setGhost(null)
+            }}
+            lastAgent={lastAgent}
+          />
+          <RightToolbar
+            onFit={fitAll}
+            onTidy={tidyUp}
+            onAskClear={askClear}
+            onClear={clearTab}
+            minimap={minimap}
+            onMinimap={() => setMinimap(!minimap)}
+            side={side}
+            onSide={toggleSide}
+            review={review}
+            tab={active}
+          />
+          {side === 'mission' && <MissionMap tab={active} onClose={closeSide} />}
+          {side === 'layers' && <Layers tab={active} onClose={closeSide} />}
+          {side === 'files' && <FilesPanel focus={filesFocus} onPin={pinFile} onClose={closeSide} />}
+          {side === 'docs' && <DocsPanel onClose={closeSide} onPush={pushFacts} />}
+          {tasksOpen && (
+            <TasksPanel
+              state={tasks}
+              terminals={board.nodes.filter(isTerminal)}
+              isLive={isLive}
+              onClose={closeSide}
+              tab={active}
+              tabs={board.meta.tabs}
+              onGive={(card, text) => send([card], text)}
+              onDecided={(id, approved) => {
+                pollTasks.current()
+                toast(approved ? `${id} qəbul edildi` : `${id} geri qaytarıldı`, 'info')
+              }}
+            />
+          )}
+          <ZoomControls onFit={fitAll} />
+
+          {placing && (
+            <div className="hint" role="status" data-testid="placing-hint">
+              <strong>{labelOf(placing)}</strong>
+              {placing === 'arrow'
+                ? arrowFrom
+                  ? ' — indi hədəf node-a klik et'
+                  : ' — başlanğıc node-a klik et'
+                : placing === 'pen'
+                  ? ' — lövhəyə çək'
+                  : placing === 'eraser'
+                    ? ' — silmək üçün xəttin üstündən keç'
+                    : ' — yerləşdirmək üçün lövhəyə klik et'}
+              <span className="hint-keys">{isDrawTool(placing) ? 'Esc: bitir' : 'Shift+klik: bir neçə · Esc: ləğv'}</span>
+            </div>
+          )}
+          {!placing && activeNodes.length === 0 && (
+            // A right click on the welcome card is a right click on the board (T-074).
+            <div style={{ display: 'contents' }} onContextMenu={onPaneContextMenu}>
+              <EmptyState onQuick={(agent) => void place(agent)} />
+            </div>
+          )}
+          <CommandBar
+            handles={shape.handles}
+            lastAgent={lastAgent}
+            selected={selected}
+            hint={hint}
+            onRun={(text) => run(text)}
+            guess={guess}
+            onGuessSend={(fixed) => run(fixed)}
+            onGuessAsWritten={(text) => run(text, undefined, true)}
+            onGuessClose={() => setGuess(null)}
+            project={board.meta.project}
+            onNewTerminal={() => void place('shell')}
+            onLaunch={(agents, mode, withHub) => void launchSet(agents, mode, withHub)}
+            onGroup={groupSelected}
+            onOrchestrator={() => void place('orchestrator')}
+            onStopAll={() => void signalAll('STOP')}
+            onContinueAll={() => void signalAll('CONT')}
+            onKillAll={() => void killAll()}
+          />
+          {conflict && (
+            <div className="board-conflict" role="alert" data-testid="board-conflict">
+              <span>
+                <strong>Lövhə başqa tabda dəyişib.</strong> Sənin son dəyişikliyin hələ saxlanmayıb.
+              </span>
+              <button type="button" className="button" onClick={() => void adopt().catch(() => undefined)} data-testid="conflict-reload">
+                Yenilə
+              </button>
+              <button type="button" className="button button-accent" onClick={() => void keepMine()} data-testid="conflict-mine">
+                Mənimkini saxla
+              </button>
+            </div>
+          )}
+          <Toasts toasts={toasts} onDismiss={(id) => setToasts((list) => list.filter((t) => t.id !== id))} />
+          {menu?.kind === 'pane' && (
+            <RadialMenu
+              x={menu.x}
+              y={menu.y}
+              agentLabel={agentOf(lastAgent).label}
+              agentIcon={agentOf(lastAgent).icon}
+              canPaste={!!clip.current}
+              canGroup={board.nodes.some((n) => isTerminal(n) && n.selected && n.data.tab === board.meta.active)}
+              onPick={onRing}
+              onClose={closeMenu}
+            />
+          )}
+          {menu?.kind === 'node' &&
+            (() => {
+              const picked = board.nodes.filter((n) => menu.ids.includes(n.id))
+              const first = picked[0]
+              if (!first) return null
+              const live = picked.some((n) => isTerminal(n) && isLive(n.data.session))
+              const one = picked.length === 1 && isTerminal(first) ? first : null
+              return (
+                <NodeMenu
+                  x={menu.x}
+                  y={menu.y}
+                  name={picked.length === 1 ? first.data.name : `${picked.length} element`}
+                  canDelete={!live && !picked.every((n) => n.data.locked)}
+                  canMain={!!one && one.data.agent !== 'shell'}
+                  isMain={!!one?.data.main}
+                  onPick={onNodeAction}
+                  onClose={closeMenu}
+                />
+              )
+            })()}
+        </main>
+      </div>
+    </BoardApiContext.Provider>
+  )
+}

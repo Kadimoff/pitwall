@@ -1,0 +1,29 @@
+{
+  "nodes": [
+    {"id":"h1","type":"text","x":0,"y":0,"width":280,"height":100,"text":"**Siz → claude**\n«… üçün tapşırıqlar yarat»"},
+    {"id":"create","type":"text","x":0,"y":220,"width":280,"height":140,"text":"**claude** · planner\n`create_task`\nserver `Tapşırıqlar/T-00X.md` yaradır"},
+    {"id":"todo","type":"text","x":380,"y":220,"width":220,"height":130,"text":"status\n**todo**"},
+    {"id":"h2","type":"text","x":700,"y":0,"width":280,"height":100,"text":"**Siz → agy**\n«növbəti tapşırığını götür»"},
+    {"id":"claim","type":"text","x":700,"y":220,"width":280,"height":140,"text":"**agy** · frontend\n`claim_task` (id-siz və ya `{id}`)\nasılılıq və `files` toqquşmasını server yoxlayır"},
+    {"id":"inprog","type":"text","x":1080,"y":220,"width":240,"height":130,"color":"3","text":"status\n**in_progress**\nyalnız `files` daxilində iş"},
+    {"id":"finish","type":"text","x":1420,"y":220,"width":260,"height":140,"text":"**agy**\n`finish_task {id, result, met}`\n«Nəticə» yazılır, «Meyar» işarələnir"},
+    {"id":"review","type":"text","x":1420,"y":470,"width":260,"height":130,"color":"2","text":"status\n**review**"},
+    {"id":"rtask","type":"text","x":1060,"y":470,"width":280,"height":140,"text":"**claude** · reviewer\n`get_task` → `review_task`\n«Meyar» bənd-bənd yoxlanır"},
+    {"id":"h3","type":"text","x":1060,"y":700,"width":280,"height":100,"text":"**Siz → claude**\n«review-ları yoxla»"},
+    {"id":"done","type":"text","x":700,"y":470,"width":260,"height":130,"color":"4","text":"status\n**done**"},
+    {"id":"note","type":"text","x":0,"y":470,"width":560,"height":260,"text":"**MCP alətləri** ([[Agent protokolu]]): hər addım `tasks` serverinin aləti ilə gedir. `pitwall serve` işləyəndə tapşırıq fayllarına yalnız server yazır (D-007).\n\n**Jurnal:** hər keçiddən sonra server `Jurnal/<gün>.md`-yə sətir yazır.\n\n**İnsan** Obsidian-da və ya lövhədə yoxlayır.\n\n**Mərhələ 4:** «Siz →» addımlarını orkestrator görür."}
+  ],
+  "edges": [
+    {"id":"e1","fromNode":"h1","fromSide":"bottom","toNode":"create","toSide":"top"},
+    {"id":"e2","fromNode":"create","fromSide":"right","toNode":"todo","toSide":"left"},
+    {"id":"e3","fromNode":"todo","fromSide":"right","toNode":"claim","toSide":"left"},
+    {"id":"e4","fromNode":"h2","fromSide":"bottom","toNode":"claim","toSide":"top"},
+    {"id":"e5","fromNode":"claim","fromSide":"right","toNode":"inprog","toSide":"left"},
+    {"id":"e6","fromNode":"inprog","fromSide":"right","toNode":"finish","toSide":"left"},
+    {"id":"e7","fromNode":"finish","fromSide":"bottom","toNode":"review","toSide":"top"},
+    {"id":"e8","fromNode":"review","fromSide":"left","toNode":"rtask","toSide":"right"},
+    {"id":"e9","fromNode":"h3","fromSide":"top","toNode":"rtask","toSide":"bottom"},
+    {"id":"e10","fromNode":"rtask","fromSide":"left","toNode":"done","toSide":"right","label":"təsdiq"},
+    {"id":"e11","fromNode":"rtask","fromSide":"top","toNode":"todo","toSide":"bottom","label":"rədd → «Review»-ya `note`"}
+  ]
+}

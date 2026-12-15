@@ -1,0 +1,34 @@
+name: Bug report
+description: Something on the board or in the task tools does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead. A screenshot of the board helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. pitwall serve --local
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `pitwall --version`, or the commit you built.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Linux distro, browser, agent CLIs and their versions (claude, codex, agy)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server log
+      description: The lines `pitwall serve` printed around the problem. Remove tokens and paths you don't want to share.
+      render: text

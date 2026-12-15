@@ -1,0 +1,361 @@
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Check, ChevronDown, FolderGit2, House, Merge, Moon, Play, Plus, Sun, X } from 'lucide-react'
+import type { ProjectInfo } from '../api'
+import { setTheme, useTheme } from '../theme'
+import { Settings } from './Settings'
+import { Bell } from './Bell'
+import { UsageLabels } from './Usage'
+import type { Question } from '../App'
+
+export type TabSummary = { id: string; name: string; count: number; /** Consoles there that wait for the person. */ waiting?: number }
+
+type Props = {
+  project: string
+  onProject: (name: string) => void
+  /** The open repo and the others (T-066). */
+  repo?: ProjectInfo
+  repos: ProjectInfo[]
+  onHome: () => void
+  onOpenRepo: (path: string) => void
+  /** Consoles waiting for the person (T-068); a click goes to the next. */
+  waiting: number
+  onWaiting: () => void
+  tabs: TabSummary[]
+  active: string
+  onSwitch: (id: string) => void
+  onAdd: () => void
+  onRename: (id: string, name: string) => void
+  onClose: (id: string) => void
+  /** Moves everything of workspace `from` into `into`, beside what is there, and closes `from`. */
+  onMerge: (from: string, into: string) => void
+  live: number
+  serverOk: boolean
+  stopped: number
+  onStartStopped: () => void
+  yolo: boolean
+  onYolo: (on: boolean) => void
+  /** Agents' questions for the person (ask_human). */
+  questions: Question[]
+  onAnswer: (id: string, answer: string) => void
+  onDismiss: (id: string) => void
+}
+
+/** Which repo the board is on, and a quick way to another (T-066). */
+function RepoSwitch({ repo, repos, onOpen, onHome }: { repo?: ProjectInfo; repos: ProjectInfo[]; onOpen: (path: string) => void; onHome: () => void }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('pointerdown', away)
+    window.addEventListener('keydown', key)
+    return () => {
+      window.removeEventListener('pointerdown', away)
+      window.removeEventListener('keydown', key)
+    }
+  }, [open])
+  if (!repo) return null
+  return (
+    <div className="repo-switch" ref={box}>
+      <button
+        type="button"
+        className={`repo-button${open ? ' is-open' : ''}`}
+        onClick={() => setOpen((o) => !o)}
+        title={repo.path}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid="repo-switch"
+      >
+        <FolderGit2 size={13} />
+        <span className="repo-name">{repo.name}</span>
+        <ChevronDown size={13} />
+      </button>
+      {open && (
+        <div className="repo-menu" role="menu" data-testid="repo-menu">
+          {repos.map((r) => (
+            <button
+              key={r.path}
+              type="button"
+              role="menuitem"
+              className={`repo-item${r.path === repo.path ? ' is-current' : ''}`}
+              onClick={() => {
+                setOpen(false)
+                if (r.path !== repo.path) onOpen(r.path)
+              }}
+              data-testid="repo-item"
+              data-path={r.path}
+            >
+              <span className="repo-check">{r.path === repo.path && <Check size={13} />}</span>
+              <span className="repo-item-text">
+                <span className="repo-item-name">{r.name}</span>
+                <span className="repo-item-path">{r.path}</span>
+              </span>
+            </button>
+          ))}
+          <div className="repo-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="repo-item"
+            onClick={() => {
+              setOpen(false)
+              onHome()
+            }}
+            data-testid="repo-home"
+          >
+            <span className="repo-check">
+              <House size={13} />
+            </span>
+            <span className="repo-item-name">Bütün layihələr…</span>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function OrchMark() {
+  return (
+    <svg className="orch-mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+      <rect x="1" y="1" width="22" height="22" rx="6" fill="var(--accent)" />
+      <circle cx="12" cy="12" r="3.2" fill="#160b06" />
+      <circle cx="6.5" cy="7" r="1.8" fill="#160b06" />
+      <circle cx="17.5" cy="7" r="1.8" fill="#160b06" />
+      <circle cx="12" cy="18.5" r="1.8" fill="#160b06" />
+      <path d="M7.8 8.2 10 10.2M16.2 8.2 14 10.2M12 15.2v1.6" stroke="#160b06" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function InlineName({ value, onCommit, className, label }: { value: string; onCommit: (v: string) => void; className: string; label: string }) {
+  const [editing, setEditing] = useState(false)
+  const commit = (text: string) => {
+    setEditing(false)
+    const name = text.trim()
+    if (name && name !== value) onCommit(name)
+  }
+  const onKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') commit(event.currentTarget.value)
+    if (event.key === 'Escape') setEditing(false)
+  }
+  if (editing) {
+    return (
+      <input
+        className={`${className} inline-input`}
+        defaultValue={value}
+        autoFocus
+        maxLength={40}
+        aria-label={label}
+        onBlur={(event) => commit(event.currentTarget.value)}
+        onKeyDown={onKey}
+        onClick={(event) => event.stopPropagation()}
+      />
+    )
+  }
+  return (
+    <span className={className} title="Adını dəyişmək üçün iki dəfə klik et" onDoubleClick={() => setEditing(true)}>
+      {value}
+    </span>
+  )
+}
+
+/** The tab being dragged onto another to merge them. */
+const TAB_DRAG = 'application/x-orch-tab'
+
+function TabButton({ tab, active, closable, others, onSwitch, onRename, onClose, onMerge }: {
+  tab: TabSummary
+  active: boolean
+  closable: boolean
+  /** The other workspaces, to merge this one into. */
+  others: TabSummary[]
+  onSwitch: () => void
+  onRename: (name: string) => void
+  onClose: () => void
+  /** Merge workspace `from` into this one (`into` omitted) or this one into `into`. */
+  onMerge: (from: string, into: string) => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const [over, setOver] = useState(false)
+  useEffect(() => {
+    if (!menu) return
+    const away = (event: MouseEvent) => !(event.target as Element).closest('.tab-menu') && setMenu(false)
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setMenu(false)
+    window.addEventListener('mousedown', away, true)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', away, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [menu])
+  useEffect(() => {
+    if (!confirm) return
+    const timer = window.setTimeout(() => setConfirm(false), 3000)
+    return () => window.clearTimeout(timer)
+  }, [confirm])
+
+  return (
+    <div
+      className={`tab${active ? ' is-active' : ''}${over ? ' is-drop' : ''}`}
+      role="tab"
+      aria-selected={active}
+      onClick={onSwitch}
+      draggable={others.length > 0}
+      title={others.length ? 'Başqa workspace-in üstünə sürüklə: birləşdir · sağ klik: menyu' : undefined}
+      onDragStart={(event) => {
+        event.dataTransfer.setData(TAB_DRAG, tab.id)
+        event.dataTransfer.effectAllowed = 'move'
+      }}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes(TAB_DRAG)) return
+        event.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(event) => {
+        setOver(false)
+        const from = event.dataTransfer.getData(TAB_DRAG)
+        if (from && from !== tab.id) {
+          event.preventDefault()
+          onMerge(from, tab.id)
+        }
+      }}
+      onContextMenu={(event) => {
+        if (others.length === 0) return
+        event.preventDefault()
+        setMenu(true)
+      }}
+      data-testid="tab"
+    >
+      {menu && (
+        <div className="tab-menu" role="menu" onClick={(event) => event.stopPropagation()} data-testid="tab-menu">
+          <span className="tab-menu-head">«{tab.name}»-i birləşdir:</span>
+          {others.map((other) => (
+            <button
+              key={other.id}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(false)
+                onMerge(tab.id, other.id)
+              }}
+              data-testid="tab-merge"
+            >
+              <Merge size={12} /> «{other.name}» ilə
+            </button>
+          ))}
+        </div>
+      )}
+      <InlineName value={tab.name} onCommit={onRename} className="tab-name" label="Workspace adı" />
+      <span className="tab-count">{tab.count}</span>
+      {!!tab.waiting && <span className="tab-waiting" title={`${tab.waiting} konsol səni gözləyir`} data-testid="tab-waiting" />}
+      {closable && (
+        <button
+          type="button"
+          className={`tab-close${confirm ? ' is-danger' : ''}`}
+          title={tab.count ? `Bağla: ${tab.count} terminal dayanacaq` : 'Bağla'}
+          aria-label="Workspace-i bağla"
+          onClick={(event) => {
+            event.stopPropagation()
+            if (tab.count === 0 || confirm) onClose()
+            else setConfirm(true)
+          }}
+        >
+          {confirm ? 'Bağla?' : <X size={12} />}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Dark ↔ light; the icon is the theme a click goes to. */
+function ThemeToggle() {
+  const look = useTheme()
+  const next = look === 'dark' ? 'light' : 'dark'
+  const label = next === 'light' ? 'Açıq tema' : 'Tünd tema'
+  return (
+    <button
+      type="button"
+      className="icon-button theme-toggle"
+      title={label}
+      aria-label={label}
+      onClick={() => setTheme(next)}
+      data-testid="theme-toggle"
+      data-theme-now={look}
+    >
+      <span key={look} className="theme-icon">
+        {next === 'light' ? <Sun size={15} /> : <Moon size={15} />}
+      </span>
+    </button>
+  )
+}
+
+export function TopBar(props: Props) {
+  return (
+    <header className="topbar">
+      <div className="topbar-left">
+        <OrchMark />
+        <button type="button" className="icon-button home-button" onClick={props.onHome} title="Evə qayıt: layihələr" aria-label="Evə qayıt" data-testid="home-button">
+          <House size={15} />
+        </button>
+        <InlineName value={props.project} onCommit={props.onProject} className="project-name" label="Layihənin adı" />
+        <RepoSwitch repo={props.repo} repos={props.repos} onOpen={props.onOpenRepo} onHome={props.onHome} />
+        <span className="topbar-sep" />
+        <nav className="tabs" role="tablist">
+          {props.tabs.map((tab) => (
+            <TabButton
+              key={tab.id}
+              tab={tab}
+              active={tab.id === props.active}
+              closable={props.tabs.length > 1}
+              others={props.tabs.filter((t) => t.id !== tab.id)}
+              onSwitch={() => props.onSwitch(tab.id)}
+              onRename={(name) => props.onRename(tab.id, name)}
+              onClose={() => props.onClose(tab.id)}
+              onMerge={props.onMerge}
+            />
+          ))}
+          <button type="button" className="icon-button tab-add" title="Yeni workspace" aria-label="Yeni workspace" onClick={props.onAdd}>
+            <Plus size={15} />
+          </button>
+        </nav>
+      </div>
+      <div className="topbar-right">
+        {props.stopped > 0 && props.serverOk && (
+          <button type="button" className="chip chip-warn" onClick={props.onStartStopped} title="Dayanmış terminalları yenidən başlat">
+            {props.stopped} dayanıb · <Play size={11} /> hamısını başlat
+          </button>
+        )}
+        {props.waiting > 0 && (
+          <button
+            type="button"
+            className="chip chip-waiting"
+            onClick={props.onWaiting}
+            title="Növbəti gözləyən konsola keç (N)"
+            data-testid="waiting-chip"
+            data-count={props.waiting}
+          >
+            <span className="waiting-dot" /> {props.waiting} səni gözləyir
+            <kbd>N</kbd>
+          </button>
+        )}
+        {props.serverOk && <UsageLabels />}
+        {props.serverOk ? (
+          <span className="chip" data-testid="live-count">
+            <span className="live-dot" /> {props.live} canlı
+          </span>
+        ) : (
+          <span className="chip chip-error">server cavab vermir</span>
+        )}
+        <Bell questions={props.questions} onAnswer={props.onAnswer} onDismiss={props.onDismiss} />
+        <ThemeToggle />
+        <Settings yolo={props.yolo} onYolo={props.onYolo} />
+      </div>
+    </header>
+  )
+}

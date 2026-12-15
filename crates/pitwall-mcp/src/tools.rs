@@ -1,0 +1,452 @@
+//! The six task tools, and the board tools (`board.rs`). Each call acts as
+//! the agent whose token came with the HTTP request; an agent sees and may
+//! call only the tools its roles grant.
+
+use std::sync::Arc;
+
+use axum::http::request::Parts;
+use pitwall_core::{Meta, NewTask, Role, Status, Task, Vault, Verdict};
+use rmcp::handler::server::common::{AsRequestContext, FromContextPart};
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Extensions, Implementation,
+    ListToolsResult, PaginatedRequestParams, ResultType, ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_router};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+use crate::agents::Agent;
+use crate::board::{Board, Session};
+
+const INSTRUCTIONS: &str = "Task board of this project, and the board of terminals you run on. You see only the tools \
+your roles allow. Work on a task: claim_task, write only to its `files`, then finish_task. \
+Lead a team (planner): when the person shares a plan, propose the tasks and the agents for them and get a yes; \
+then create_task, and spawn_agent each worker with prompt «T-0XX-i götür». Decide your workers' questions and \
+permission requests yourself (read_terminal, send_message); ask_human only what the person must decide.";
+
+#[derive(Clone)]
+pub(crate) struct TaskTools {
+    vault: Arc<Vault>,
+    pub(crate) board: Option<Arc<dyn Board>>,
+    tool_router: ToolRouter<Self>,
+}
+
+/// The agent behind the current request, put there by the auth middleware.
+pub(crate) struct Caller(pub(crate) Agent);
+
+fn caller(extensions: &Extensions) -> Option<Agent> {
+    extensions.get::<Parts>()?.extensions.get::<Agent>().cloned()
+}
+
+impl<C: AsRequestContext> FromContextPart<C> for Caller {
+    fn from_context_part(context: &mut C) -> Result<Self, ErrorData> {
+        caller(&context.as_request_context().extensions)
+            .map(Caller)
+            .ok_or_else(|| ErrorData::invalid_request("no agent identity on this request", None))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum StatusArg {
+    Todo,
+    InProgress,
+    Review,
+    Done,
+}
+
+impl From<StatusArg> for Status {
+    fn from(status: StatusArg) -> Self {
+        match status {
+            StatusArg::Todo => Self::Todo,
+            StatusArg::InProgress => Self::InProgress,
+            StatusArg::Review => Self::Review,
+            StatusArg::Done => Self::Done,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum RoleArg {
+    Planner,
+    Reviewer,
+    Frontend,
+    Backend,
+}
+
+impl From<RoleArg> for Role {
+    fn from(role: RoleArg) -> Self {
+        match role {
+            RoleArg::Planner => Self::Planner,
+            RoleArg::Reviewer => Self::Reviewer,
+            RoleArg::Frontend => Self::Frontend,
+            RoleArg::Backend => Self::Backend,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum VerdictArg {
+    Approve,
+    Reject,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+struct ListTasksArgs {
+    /// Only tasks in this status.
+    status: Option<StatusArg>,
+    /// Only tasks for this role.
+    role: Option<RoleArg>,
+    /// Only tasks reserved for this agent.
+    owner: Option<String>,
+    /// Only tasks of this board workspace (and those of none). Omit: your
+    /// workspace, when you run on the board; `all`: every workspace.
+    workspace: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct TaskIdArgs {
+    /// Task ID, e.g. T-001.
+    id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct CreateTaskArgs {
+    /// Short, one line.
+    title: String,
+    /// Role whose agents may claim it.
+    role: RoleArg,
+    /// Only this agent may claim it.
+    owner: Option<String>,
+    /// Paths or globs the worker may write, as narrow as possible (e.g. `web/src/**`).
+    files: Vec<String>,
+    /// Task IDs that must be done first.
+    #[serde(default)]
+    depends_on: Vec<String>,
+    /// Plan phase.
+    phase: Option<u32>,
+    /// What to do.
+    task: String,
+    /// Acceptance criteria, one checkable item each.
+    criteria: Vec<String>,
+    /// What the worker needs to know, and which files to read. At most 3000 characters.
+    context: String,
+    /// Board workspace (tab id) it belongs to; agents of other workspaces do
+    /// not take it as their next task. Omit: yours, when you run on the board.
+    workspace: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+struct ClaimTaskArgs {
+    /// Task to take. Omit to take your next task.
+    id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct FinishTaskArgs {
+    /// Task ID, e.g. T-001.
+    id: String,
+    /// Markdown: what changed, how to check it, what is left.
+    result: String,
+    /// Numbers of the Meyar items you met, from 1 (e.g. [1, 3]); they get ticked.
+    #[serde(default)]
+    met: Vec<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ReviewTaskArgs {
+    /// Task ID, e.g. T-001.
+    id: String,
+    /// approve: done. reject: back to todo.
+    verdict: VerdictArg,
+    /// Required to reject: what is missing. Optional when approving.
+    note: Option<String>,
+}
+
+type ToolResult = Result<String, String>;
+
+/// Runs a vault operation off the async runtime: it reads and writes files
+/// and may wait for the vault's lock.
+async fn blocking<T: Send + 'static>(op: impl FnOnce() -> pitwall_core::Result<T> + Send + 'static) -> Result<T, String> {
+    match tokio::task::spawn_blocking(op).await {
+        Ok(result) => result.map_err(|err| err.to_string()),
+        Err(err) => Err(format!("internal error: {err}")),
+    }
+}
+
+#[tool_router]
+impl TaskTools {
+    pub(crate) fn new(vault: Arc<Vault>, board: Option<Arc<dyn Board>>) -> Self {
+        // Without a board (`pitwall mcp` over stdio) its tools are not offered at all.
+        let tool_router = match board {
+            Some(_) => Self::tool_router() + Self::board_router(),
+            None => Self::tool_router(),
+        };
+        Self {
+            vault,
+            board,
+            tool_router,
+        }
+    }
+
+    #[tool(
+        description = "List tasks, one line each: `ID status role who — title` (who: the agent working on it, else the owner, else -). Filters are optional.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_tasks(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<ListTasksArgs>) -> ToolResult {
+        let workspace = match args.workspace.as_deref() {
+            Some("all") => None,
+            Some(id) => Some(id.to_string()),
+            None => self.workspace_of(&agent, session).await,
+        };
+        let vault = Arc::clone(&self.vault);
+        let listing = blocking(move || Ok(vault.list())).await?;
+        let keep = |meta: &Meta| {
+            args.status.is_none_or(|s| meta.status == Status::from(s))
+                && args.role.is_none_or(|r| meta.role == Role::from(r))
+                && args.owner.as_deref().is_none_or(|o| meta.owner.as_deref() == Some(o))
+        };
+        let (here, elsewhere): (Vec<&Meta>, Vec<&Meta>) = listing
+            .tasks
+            .iter()
+            .filter(|m| keep(m))
+            .partition(|m| in_workspace(m, workspace.as_deref()));
+        let mut lines: Vec<String> = here.into_iter().map(Meta::line).collect();
+        if lines.is_empty() {
+            lines.push("No tasks match.".into());
+        }
+        if !elsewhere.is_empty() {
+            lines.push(format!(
+                "({} of other workspaces not shown; workspace: \"all\" lists them.)",
+                elsewhere.len()
+            ));
+        }
+        for problem in &listing.problems {
+            lines.push(format!("unreadable: {problem}"));
+        }
+        Ok(lines.join("\n"))
+    }
+
+    #[tool(
+        description = "Full text of a task: frontmatter, then the sections Tapşırıq (what to do), Meyar (criteria), Kontekst, Nəticə (result), Review.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_task(&self, Parameters(args): Parameters<TaskIdArgs>) -> ToolResult {
+        let vault = Arc::clone(&self.vault);
+        let task = blocking(move || vault.get(&args.id)).await?;
+        Ok(task.text())
+    }
+
+    #[tool(
+        description = "Create a task in todo. Keep it to one session of work, `files` narrow and every criterion checkable.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn create_task(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<CreateTaskArgs>) -> ToolResult {
+        let workspace = match args.workspace {
+            Some(id) => Some(id),
+            None => self.workspace_of(&agent, session).await,
+        };
+        let new = NewTask {
+            title: args.title,
+            role: args.role.into(),
+            owner: args.owner,
+            files: args.files,
+            depends_on: args.depends_on,
+            phase: args.phase,
+            task: args.task,
+            criteria: args.criteria,
+            context: args.context,
+            workspace,
+        };
+        let vault = Arc::clone(&self.vault);
+        let actor = agent.actor();
+        let task = blocking(move || vault.create(&actor, new)).await?;
+        tracing::info!(agent = %agent.name, id = %task.meta.id, "task created");
+        Ok(format!("Created {}", task.meta.line()))
+    }
+
+    #[tool(
+        description = "Take a todo task: it becomes in_progress and yours. Without id, takes your next task (the lowest ID you may take, in your board workspace). Returns the full task.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn claim_task(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<ClaimTaskArgs>) -> ToolResult {
+        let vault = Arc::clone(&self.vault);
+        let who = agent.clone();
+        let task = match args.id {
+            Some(id) => blocking(move || vault.claim(&who.actor(), &id)).await?,
+            None => {
+                let workspace = self.workspace_of(&agent, session).await;
+                tokio::task::spawn_blocking(move || claim_next(&vault, &who, workspace.as_deref()))
+                .await
+                    .map_err(|err| format!("internal error: {err}"))??
+            }
+        };
+        tracing::info!(agent = %agent.name, id = %task.meta.id, "task claimed");
+        Ok(format!(
+            "You hold {}. Write only to its `files`; call finish_task when done.\n\n{}",
+            task.meta.id,
+            task.text()
+        ))
+    }
+
+    #[tool(
+        description = "Hand in a task you hold: writes the result to its Nəticə section, ticks the Meyar items you met, and moves it to review.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn finish_task(&self, Caller(agent): Caller, Parameters(args): Parameters<FinishTaskArgs>) -> ToolResult {
+        let vault = Arc::clone(&self.vault);
+        let actor = agent.actor();
+        let task = blocking(move || vault.finish(&actor, &args.id, &args.result, &args.met)).await?;
+        tracing::info!(agent = %agent.name, id = %task.meta.id, "task finished");
+        Ok(task.meta.line())
+    }
+
+    #[tool(
+        description = "Review a task in review: approve (done) or reject (back to todo, with a note on what is missing). Not your own work.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn review_task(&self, Caller(agent): Caller, Parameters(args): Parameters<ReviewTaskArgs>) -> ToolResult {
+        let verdict = match args.verdict {
+            VerdictArg::Approve => Verdict::Approve { note: args.note },
+            VerdictArg::Reject => Verdict::Reject {
+                reason: args.note.unwrap_or_default(),
+            },
+        };
+        let vault = Arc::clone(&self.vault);
+        let actor = agent.actor();
+        let task = blocking(move || vault.review(&actor, &args.id, verdict)).await?;
+        tracing::info!(agent = %agent.name, id = %task.meta.id, status = %task.meta.status, "task reviewed");
+        Ok(task.meta.line())
+    }
+}
+
+/// The protocol's «take your next task»: the lowest todo ID reserved for the
+/// agent, or open to one of its roles, that it can claim right now.
+/// Whether a task is for `workspace`: it has none, or that one. No
+/// workspace to go by: every task is.
+fn in_workspace(meta: &Meta, workspace: Option<&str>) -> bool {
+    match (workspace, meta.workspace.as_deref()) {
+        (Some(here), Some(theirs)) => here == theirs,
+        _ => true,
+    }
+}
+
+fn claim_next(vault: &Vault, agent: &Agent, workspace: Option<&str>) -> Result<Task, String> {
+    let actor = agent.actor();
+    let listing = vault.list();
+    let mut skipped = Vec::new();
+    let candidates = listing.tasks.iter().filter(|meta| {
+        meta.status == Status::Todo
+            && in_workspace(meta, workspace)
+            && match &meta.owner {
+                Some(owner) => *owner == agent.name,
+                None => agent.roles.contains(&meta.role),
+            }
+    });
+    for meta in candidates {
+        match vault.claim(&actor, &meta.id) {
+            Ok(task) => return Ok(task),
+            // Blocked, files in use, or taken a moment ago: try the next one.
+            Err(
+                err @ (pitwall_core::Error::Blocked { .. }
+                | pitwall_core::Error::FilesConflict { .. }
+                | pitwall_core::Error::WrongStatus { .. }),
+            ) => skipped.push(format!("- {err}")),
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+    if skipped.is_empty() {
+        Err(format!("No todo task for {} ({}).", agent.name, agent.roles_label()))
+    } else {
+        Err(format!("No task {} can take now:\n{}", agent.name, skipped.join("\n")))
+    }
+}
+
+impl ServerHandler for TaskTools {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("pitwall", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let agent = caller(&context.extensions);
+        let tools = self
+            .tool_router
+            .list_all()
+            .into_iter()
+            .filter(|tool| agent.as_ref().is_some_and(|a| a.may_use(&tool.name)))
+            .collect();
+        Ok(ListToolsResult {
+            result_type: Some(ResultType::COMPLETE),
+            tools,
+            // The list depends on the token, so it must not be shared.
+            cache_scope: Some(CacheScope::Private),
+            ..Default::default()
+        })
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        if self.tool_router.has_route(&request.name) {
+            let Some(agent) = caller(&context.extensions) else {
+                return Err(ErrorData::invalid_request("no agent identity on this request", None));
+            };
+            if !agent.may_use(&request.name) {
+                tracing::warn!(agent = %agent.name, tool = %request.name, "tool refused");
+                let message = format!(
+                    "not allowed: {} ({}) may not use {}",
+                    agent.name,
+                    agent.roles_label(),
+                    request.name
+                );
+                return Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into());
+            }
+        }
+        self.tool_router
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+
+    fn get_tool(&self, name: &str) -> Option<Tool> {
+        self.tool_router.get(name).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoBoard;
+
+    impl Board for NoBoard {
+        fn call(&self, _caller: crate::BoardCaller, _tool: &'static str, _args: serde_json::Value) -> crate::BoardFuture<'_> {
+            Box::pin(async { Err("none".to_string()) })
+        }
+    }
+
+    #[test]
+    fn board_tools_come_only_with_a_board() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Arc::new(Vault::open(dir.path()).unwrap());
+        let without = TaskTools::new(vault.clone(), None);
+        assert!(without.tool_router.has_route("claim_task"));
+        assert!(!without.tool_router.has_route("spawn_agent"));
+        let with = TaskTools::new(vault, Some(Arc::new(NoBoard)));
+        assert!(with.tool_router.has_route("spawn_agent"));
+        assert!(with.tool_router.has_route("claim_task"));
+    }
+}

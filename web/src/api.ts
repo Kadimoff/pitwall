@@ -1,0 +1,212 @@
+// Talks to `orch serve`: terminal sessions and the saved board (T-011), and
+// the task board, read-only (T-014).
+
+import { markSent, noteSent } from './output'
+
+export type SessionStatus = 'running' | 'idle' | 'exited'
+
+export type SessionInfo = {
+  id: string
+  agent: string
+  pid: number | null
+  status: SessionStatus
+  exit_code: number | null
+  started_ms: number
+  quiet_ms: number
+  /** Started with the agent's flag for running without asking. Older servers omit it. */
+  yolo?: boolean
+  /** Started to continue the agent's last conversation. Older servers omit it. */
+  resumed?: boolean
+}
+
+export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'done'
+
+/** A task's frontmatter, as `GET /api/tasks` gives it (T-014). */
+export type TaskMeta = {
+  id: string
+  title: string
+  status: TaskStatus
+  role: string
+  owner: string | null
+  claimed_by: string | null
+  files: string[]
+  depends_on: string[]
+  phase: number | null
+  created: string
+  updated: string
+  tags: string[]
+  /** The board workspace (tab id) it belongs to; none: any (T-048). */
+  workspace?: string | null
+}
+
+/** `off`: the server has no task folder (older servers answer 404 instead). */
+export type TaskList = { tasks: TaskMeta[]; problems: string[]; off?: boolean }
+
+/** One task with its whole file. */
+export type TaskText = TaskMeta & { text: string }
+
+export class ApiError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown, keepalive = false, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    keepalive,
+    signal,
+    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const text = (await response.text()).trim()
+    throw new ApiError(response.status, text || `${method} ${path}: ${response.status}`)
+  }
+  if (response.status === 204) return undefined as T
+  return (await response.json()) as T
+}
+
+/** Usage of the CLIs from their own logs (`/api/usage`, T-067): numbers only. */
+export type UsageTokens = { input: number; output: number; cache_read: number; cache_write: number; messages: number }
+export type UsageHour = UsageTokens & { h: number }
+export type UsageLimit = { used_percent: number; window_minutes?: number; resets_ms?: number }
+export type UsageAgent = {
+  agent: 'claude' | 'codex' | 'agy'
+  /** Whether the log gives tokens; agy's gives prompts only. */
+  tokens: boolean
+  found: boolean
+  hours: UsageHour[]
+  /** Claude's current five-hour block (an estimate from the log). */
+  window?: { started_ms: number; resets_ms: number; tokens: UsageTokens }
+  /** Codex's limits as its last log event gave them. */
+  limits?: { primary: UsageLimit | null; secondary: UsageLimit | null; plan?: string; seen_ms: number }
+}
+export type UsageReport = { since_ms: number; now_ms: number; agents: UsageAgent[] }
+
+/** A repo the board works on (`/api/projects`, T-066). */
+export type ProjectInfo = { path: string; name: string; home?: boolean; opened_ms?: number }
+export type ProjectListing = { current: ProjectInfo; projects: ProjectInfo[] }
+
+let boardProject: string | null = null
+/** The project this page's board belongs to. Saves name it, so a page left
+ * open after another project was opened cannot write over that one's board. */
+export function setBoardProject(path: string | null) {
+  boardProject = path
+}
+
+/** A loop on a console (`/api/loops`, T-054): the server types `text` again and again. */
+export type LoopTrigger = { kind: 'every'; secs: number } | { kind: 'idle' } | { kind: 'output'; text: string }
+export type LoopSpec = { session: string; text: string; trigger: LoopTrigger; goal?: string; max_runs?: number; max_secs?: number }
+export type LoopInfo = LoopSpec & {
+  id: string
+  runs: number
+  state: 'running' | 'done' | 'stopped'
+  /** How it ended: goal, runs, time, ended (the console), stopped. */
+  reason?: string
+  started_ms: number
+  last_run_ms?: number
+}
+
+/** A Markdown note of the vault (`/api/docs`, T-052). */
+export type DocNote = { path: string; size: number; readonly?: boolean }
+export type DocList = { notes: DocNote[]; truncated?: boolean; off?: boolean }
+export type DocText = { path: string; text: string; version: string; readonly?: boolean }
+
+export type FsEntry = { name: string; dir: boolean; size?: number; secret?: boolean }
+export type FsListing = { path: string; entries: FsEntry[]; truncated: boolean }
+export type FsText = { path: string; size: number; text: string; truncated: boolean; binary: boolean }
+
+/** A board tool an agent called, for this page to carry out (`orch-server` `desk.rs`). */
+export type DeskAsk = {
+  id: number
+  tool: string
+  /** The calling agent's name, from its token. */
+  agent: string
+  /** Its terminal session, if its client said (`X-Pitwall-Session`). */
+  session: string | null
+  args: Record<string, unknown>
+}
+
+export const api = {
+  sessions: () => call<SessionInfo[]>('GET', '/api/sessions'),
+  start: (agent: string, cols: number, rows: number, { yolo = false, resume = false } = {}) =>
+    call<SessionInfo>('POST', '/api/sessions', { agent, cols, rows, ...(yolo ? { yolo } : {}), ...(resume ? { resume } : {}) }),
+  close: (id: string) => call<void>('DELETE', `/api/sessions/${encodeURIComponent(id)}`),
+  input: (id: string, text: string, enter = true) => {
+    // What comes after this line is its answer (the output viewer, T-075).
+    if (text || enter) markSent(id, !text)
+    noteSent(id, text)
+    return call<void>('POST', `/api/sessions/${encodeURIComponent(id)}/input`, { text, enter })
+  },
+  signal: (id: string, signal: 'INT' | 'STOP' | 'CONT') =>
+    call<void>('POST', `/api/sessions/${encodeURIComponent(id)}/signal`, { signal }),
+  /** The board and its version (`ETag`), sent back when saving (T-083). */
+  board: async (): Promise<{ board: unknown; version: string | null }> => {
+    const response = await fetch('/api/board')
+    if (!response.ok) throw new ApiError(response.status, (await response.text()).trim() || `GET /api/board: ${response.status}`)
+    return { board: await response.json(), version: response.headers.get('etag') }
+  },
+  /** A folder of the project, relative to where `orch serve` runs. */
+  fsList: (path: string) => call<FsListing>('GET', `/api/fs/list?path=${encodeURIComponent(path)}`),
+  /** The start of a project file as text; secrets are refused (403). */
+  fsRead: (path: string) => call<FsText>('GET', `/api/fs/read?path=${encodeURIComponent(path)}`),
+  loops: () => call<{ loops: LoopInfo[] }>('GET', '/api/loops'),
+  startLoop: (spec: LoopSpec) => call<LoopInfo>('POST', '/api/loops', spec),
+  stopLoop: (id: string) => call<void>('DELETE', `/api/loops/${encodeURIComponent(id)}`),
+  /** The vault's notes; the folders the server keeps are read-only. */
+  docs: () => call<DocList>('GET', '/api/docs'),
+  note: (path: string) => call<DocText>('GET', `/api/docs/note?path=${encodeURIComponent(path)}`),
+  /** Saves a note if it is still at `version` (409 otherwise); returns the new version. */
+  saveNote: (path: string, text: string, version: string) => call<{ path: string; version: string }>('PUT', '/api/docs/note', { path, text, version }),
+  /** Keeps an image beside the board; returns the path its `file` node gives. */
+  uploadImage: async (image: Blob): Promise<{ file: string }> => {
+    const response = await fetch('/api/files', { method: 'POST', body: image })
+    if (!response.ok) throw new ApiError(response.status, (await response.text()).trim() || `POST /api/files: ${response.status}`)
+    return (await response.json()) as { file: string }
+  },
+  /**
+   * Saves the board over `version` (412 if another tab saved since; none:
+   * over whatever is there). Answers the new version.
+   */
+  saveBoard: async (board: unknown, keepalive = false, version: string | null = null): Promise<string | null> => {
+    const path = boardProject ? `/api/board?project=${encodeURIComponent(boardProject)}` : '/api/board'
+    const response = await fetch(path, {
+      method: 'PUT',
+      keepalive,
+      headers: { 'content-type': 'application/json', ...(version ? { 'if-match': version } : {}) },
+      body: JSON.stringify(board),
+    })
+    if (!response.ok) throw new ApiError(response.status, (await response.text()).trim() || `PUT ${path}: ${response.status}`)
+    return response.headers.get('etag')
+  },
+  projects: () => call<ProjectListing>('GET', '/api/projects'),
+  /** The bottom of a terminal's screen as text (T-068). */
+  screen: (id: string, lines = 12) => call<{ id: string; text: string }>('GET', `/api/sessions/${encodeURIComponent(id)}/screen?lines=${lines}`),
+  usage: (days = 14) => call<UsageReport>('GET', `/api/usage?days=${days}`),
+  openProject: (path: string) => call<ProjectInfo>('POST', '/api/projects/open', { path }),
+  /** Takes a project off the list and ends the terminals on its board. */
+  closeProject: (path: string) => call<{ ended: number; current: ProjectInfo }>('DELETE', `/api/projects?path=${encodeURIComponent(path)}&end=true`),
+  tasks: () => call<TaskList>('GET', '/api/tasks'),
+  task: (id: string) => call<TaskText>('GET', `/api/tasks/${encodeURIComponent(id)}`),
+  /** The person at the board approves a task in review, or sends it back with a reason. */
+  review: (id: string, verdict: { verdict: 'approve'; note?: string } | { verdict: 'reject'; reason: string }) =>
+    call<TaskText>('POST', `/api/tasks/${encodeURIComponent(id)}/review`, verdict),
+  /** Board tools agents called; waits up to 20 s for one. */
+  desk: (signal?: AbortSignal) => call<{ asks: DeskAsk[] }>('GET', '/api/desk', undefined, false, signal),
+  deskAnswer: (id: number, ok: boolean, text: string) => call<void>('POST', `/api/desk/${id}`, { ok, text }),
+}
+
+export function sessionSocketUrl(id: string): string {
+  const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${scheme}//${window.location.host}/ws/term?session=${encodeURIComponent(id)}`
+}
+
+/** Readable text for an error from `api`. */
+export function describe(error: unknown): string {
+  if (error instanceof ApiError) return error.message
+  if (error instanceof TypeError) return 'Serverə qoşulmaq olmur'
+  return error instanceof Error ? error.message : String(error)
+}

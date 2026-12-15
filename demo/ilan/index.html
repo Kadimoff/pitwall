@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>İlan</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <main class="app">
+    <header class="hud">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1 class="title">İlan</h1>
+      </div>
+
+      <div class="stats" aria-live="polite">
+        <div class="stat">
+          <span class="stat-label">Xal</span>
+          <span id="score" class="stat-value">0</span>
+        </div>
+        <div class="stat stat-best">
+          <span class="stat-label">
+            Rekord
+            <span id="new-best-badge" class="new-best-badge" hidden>Yeni rekord</span>
+          </span>
+          <span id="best" class="stat-value">0</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="pause-btn" type="button" class="btn">Fasilə</button>
+        <button id="restart-btn" type="button" class="btn">Yenidən</button>
+      </div>
+    </header>
+
+    <section class="board-wrap" aria-label="Oyun sahəsi">
+      <canvas id="board" width="400" height="400" aria-label="20x20 ilan sahəsi"></canvas>
+      <div id="overlay" class="overlay" data-status="ready" role="status" aria-live="polite">
+        <div class="overlay-card">
+          <p id="overlay-title" class="overlay-title">
+            <span class="word-reveal" aria-label="İlan">
+              <span class="letter" style="--i: 0">İ</span><span class="letter" style="--i: 1">l</span><span class="letter" style="--i: 2">a</span><span class="letter" style="--i: 3">n</span>
+            </span>
+          </p>
+          <p id="overlay-hint" class="overlay-hint">Başlamaq üçün ox düyməsi, WASD və ya sürüşdürün</p>
+
+          <div id="overlay-keys" class="keycaps" aria-hidden="true">
+            <span class="key-group">
+              <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd>
+            </span>
+            <span class="key-group">
+              <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>
+            </span>
+            <span class="key-group">
+              <kbd>Boşluq</kbd>
+            </span>
+          </div>
+
+          <dl id="overlay-summary" class="summary" hidden>
+            <div class="summary-item">
+              <dt>Xal</dt>
+              <dd id="summary-score">0</dd>
+            </div>
+            <div class="summary-item">
+              <dt>Rekord</dt>
+              <dd id="summary-best">0</dd>
+            </div>
+            <div class="summary-item">
+              <dt>Uzunluq</dt>
+              <dd id="summary-length">3</dd>
+            </div>
+          </dl>
+
+          <button id="overlay-action" type="button" class="btn btn-accent" hidden>Yenidən</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="controls" aria-label="İdarəetmə">
+      <div class="dpad">
+        <button type="button" class="dpad-btn dpad-up" data-dir="up" aria-label="Yuxarı">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M12 6l-7 8h14z" fill="currentColor"/>
+          </svg>
+        </button>
+        <button type="button" class="dpad-btn dpad-left" data-dir="left" aria-label="Sola">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M6 12l8-7v14z" fill="currentColor"/>
+          </svg>
+        </button>
+        <button type="button" class="dpad-btn dpad-right" data-dir="right" aria-label="Sağa">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M18 12l-8-7v14z" fill="currentColor"/>
+          </svg>
+        </button>
+        <button type="button" class="dpad-btn dpad-down" data-dir="down" aria-label="Aşağı">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M12 18l-7-8h14z" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+      <p class="hint">
+        <kbd>↑↓←→</kbd> / <kbd>WASD</kbd> yön · <kbd>Boşluq</kbd> fasilə · <kbd>R</kbd> yenidən
+      </p>
+    </section>
+  </main>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>
