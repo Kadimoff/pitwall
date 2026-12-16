@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Gauge, X } from 'lucide-react'
 import { api, describe, type UsageAgent, type UsageReport, type UsageTokens } from '../api'
+import { L, lang } from '../i18n'
 
 /**
  * Usage (T-067, P-31): a label per CLI in the top bar, and a panel with
@@ -21,8 +22,8 @@ const LOGS: Record<UsageAgent['agent'], string> = {
   agy: '~/.gemini/antigravity-cli/history.jsonl',
 }
 
-const compact = new Intl.NumberFormat('az', { notation: 'compact', maximumFractionDigits: 1 })
-const plain = new Intl.NumberFormat('az')
+const compact = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 })
+const plain = new Intl.NumberFormat(lang)
 export const fmt = (n: number) => (n < 10_000 ? plain.format(n) : compact.format(n))
 const total = (t: UsageTokens) => t.input + t.output + t.cache_read + t.cache_write
 const zero = (): UsageTokens => ({ input: 0, output: 0, cache_read: 0, cache_write: 0, messages: 0 })
@@ -44,7 +45,10 @@ const hhmm = (ms: number) => {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 // Browsers do not all carry Azerbaijani month names; these are the short ones.
-const MONTHS = ['yan', 'fev', 'mar', 'apr', 'may', 'iyn', 'iyl', 'avq', 'sen', 'okt', 'noy', 'dek']
+const MONTHS =
+  lang === 'en'
+    ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    : ['yan', 'fev', 'mar', 'apr', 'may', 'iyn', 'iyl', 'avq', 'sen', 'okt', 'noy', 'dek']
 const dayLabel = { format: (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]}` }
 /** «18:00» today, else «22 dek 14:00». */
 export function resetsAt(ms: number, now = Date.now()) {
@@ -109,20 +113,35 @@ export function labelsOf(report: UsageReport): Label[] {
     if (a.agent === 'claude') {
       if (a.window) {
         const resets = resetsAt(a.window.resets_ms, report.now_ms)
-        labels.push({ agent: a.agent, value: fmt(total(a.window.tokens)), resets, title: `${name}: bu 5 saatlıq pəncərədə ${fmt(total(a.window.tokens))} token, ${a.window.tokens.messages} cavab (təxmini). Sıfırlanır ${resets}.` })
+        labels.push({ agent: a.agent, value: fmt(total(a.window.tokens)), resets, title: L(
+            `${name}: bu 5 saatlıq pəncərədə ${fmt(total(a.window.tokens))} token, ${a.window.tokens.messages} cavab (təxmini). Sıfırlanır ${resets}.`,
+            `${name}: ${fmt(total(a.window.tokens))} tokens, ${a.window.tokens.messages} answers in this 5-hour window (estimate). Resets ${resets}.`,
+          ),
+        })
       } else if (a.hours.length) {
-        labels.push({ agent: a.agent, value: fmt(total(used)), title: `${name}: bu gün ${fmt(total(used))} token. Açıq pəncərə yoxdur.` })
+        labels.push({ agent: a.agent, value: fmt(total(used)), title: L(`${name}: bu gün ${fmt(total(used))} token. Açıq pəncərə yoxdur.`, `${name}: ${fmt(total(used))} tokens today. No open window.`) })
       }
     } else if (a.agent === 'codex') {
       const primary = a.limits?.primary
       if (primary?.resets_ms && primary.resets_ms > report.now_ms) {
         const resets = resetsAt(primary.resets_ms, report.now_ms)
-        labels.push({ agent: a.agent, value: `${Math.round(primary.used_percent)}%`, resets, title: `${name}: limitin ${Math.round(primary.used_percent)}%-i işlənib. Sıfırlanır ${resets}.` })
+        labels.push({ agent: a.agent, value: `${Math.round(primary.used_percent)}%`, resets, title: L(
+            `${name}: limitin ${Math.round(primary.used_percent)}%-i işlənib. Sıfırlanır ${resets}.`,
+            `${name}: ${Math.round(primary.used_percent)}% of the limit used. Resets ${resets}.`,
+          ),
+        })
       } else if (a.hours.length) {
-        labels.push({ agent: a.agent, value: fmt(total(used)), title: `${name}: bu gün ${fmt(total(used))} token.` })
+        labels.push({ agent: a.agent, value: fmt(total(used)), title: L(`${name}: bu gün ${fmt(total(used))} token.`, `${name}: ${fmt(total(used))} tokens today.`) })
       }
     } else if (a.hours.length) {
-      labels.push({ agent: a.agent, value: `${used.messages} sorğu`, title: `${name}: bu gün ${used.messages} sorğu. Token sayı agy-nin logunda açıq formatda yoxdur.` })
+      labels.push({
+        agent: a.agent,
+        value: L(`${used.messages} sorğu`, `${used.messages} prompts`),
+        title: L(
+          `${name}: bu gün ${used.messages} sorğu. Token sayı agy-nin logunda açıq formatda yoxdur.`,
+          `${name}: ${used.messages} prompts today. agy's log has no plain token count.`,
+        ),
+      })
     }
   }
   return labels
@@ -142,8 +161,8 @@ export function UsageLabels() {
           setOpen(true)
           refresh()
         }}
-        title="İstifadə: CLI-ların lokal loglarından"
-        aria-label="İstifadə"
+        title={L('İstifadə: CLI-ların lokal loglarından', 'Usage: from the CLIs’ local logs')}
+        aria-label={L('İstifadə', 'Usage')}
         data-testid="usage-open"
       >
         {labels.length === 0 && <Gauge size={14} />}
@@ -152,7 +171,7 @@ export function UsageLabels() {
             <span className="usage-dot" style={{ background: TINT[label.agent] }} />
             <span className="usage-name">{NAMES[label.agent]}</span>
             <span className="usage-value">{label.value}</span>
-            {label.resets && <span className="usage-resets">sıfırlanır {label.resets}</span>}
+            {label.resets && <span className="usage-resets">{L('sıfırlanır', 'resets')} {label.resets}</span>}
           </span>
         ))}
       </button>
@@ -169,15 +188,21 @@ function LimitBar({ label, limit, now }: { label: string; limit: NonNullable<Usa
     <div className="usage-limit" data-testid="usage-limit">
       <div className="usage-limit-head">
         <span>{label}</span>
-        <span className="usage-limit-value">{live ? `${Math.round(used)}%` : 'sıfırlanıb'}</span>
+        <span className="usage-limit-value">{live ? `${Math.round(used)}%` : L('sıfırlanıb', 'reset')}</span>
       </div>
       <div className="usage-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={live ? used : 0} aria-label={label}>
         <span className={`usage-meter-fill${used >= 90 ? ' is-high' : ''}`} style={{ width: `${live ? used : 0}%` }} />
       </div>
       {limit.resets_ms !== undefined && (
         <div className="usage-limit-foot">
-          {live ? `sıfırlanır ${resetsAt(limit.resets_ms, now)}` : `sıfırlanıb: ${resetsAt(limit.resets_ms, now)}`}
-          {limit.window_minutes ? ` · pəncərə ${limit.window_minutes >= 1440 ? `${Math.round(limit.window_minutes / 1440)} gün` : `${Math.round(limit.window_minutes / 60)} saat`}` : ''}
+          {live ? `${L('sıfırlanır', 'resets')} ${resetsAt(limit.resets_ms, now)}` : `${L('sıfırlanıb', 'reset')}: ${resetsAt(limit.resets_ms, now)}`}
+          {limit.window_minutes
+            ? ` · ${L('pəncərə', 'window')} ${
+                limit.window_minutes >= 1440
+                  ? `${Math.round(limit.window_minutes / 1440)} ${L('gün', 'days')}`
+                  : `${Math.round(limit.window_minutes / 60)} ${L('saat', 'h')}`
+              }`
+            : ''}
         </div>
       )}
     </div>
@@ -211,7 +236,7 @@ function DayChart({ days }: { days: Day[] }) {
 
   return (
     <div className="usage-chart" data-testid="usage-chart">
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Günə görə tokenlər: Claude və Codex">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={L('Günə görə tokenlər: Claude və Codex', 'Tokens by day: Claude and Codex')}>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} className="usage-grid" />
@@ -280,7 +305,9 @@ function DayChart({ days }: { days: Day[] }) {
           <div className="usage-tip-row">
             <span className="usage-swatch" style={{ background: TINT.agy }} />
             agy
-            <b>{shown.by.agy.messages} sorğu</b>
+            <b>
+              {shown.by.agy.messages} {L('sorğu', 'prompts')}
+            </b>
           </div>
         </div>
       )}
@@ -305,26 +332,28 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="usage-scrim" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="usage-panel" role="dialog" aria-label="İstifadə" data-testid="usage-panel">
+      <div className="usage-panel" role="dialog" aria-label={L('İstifadə', 'Usage')} data-testid="usage-panel">
         <header className="usage-head">
           <div>
-            <h2 className="usage-title">İstifadə</h2>
-            <p className="usage-sub">CLI-ların öz lokal loglarından. Yalnız rəqəmlər oxunur, söhbətin mətni oxunmur.</p>
+            <h2 className="usage-title">{L('İstifadə', 'Usage')}</h2>
+            <p className="usage-sub">
+              {L('CLI-ların öz lokal loglarından. Yalnız rəqəmlər oxunur, söhbətin mətni oxunmur.', 'From the CLIs’ own local logs. Only numbers are read, never what was said.')}
+            </p>
           </div>
-          <div className="usage-period" role="group" aria-label="Dövr">
+          <div className="usage-period" role="group" aria-label={L('Dövr', 'Period')}>
             {[7, 14, 30].map((d) => (
               <button key={d} type="button" className={d === days ? 'is-on' : ''} onClick={() => setDays(d)} data-testid={`usage-days-${d}`}>
-                {d} gün
+                {d} {L('gün', 'days')}
               </button>
             ))}
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Bağla" title="Bağla (Esc)">
+          <button type="button" className="icon-button" onClick={onClose} aria-label={L('Bağla', 'Close')} title={L('Bağla (Esc)', 'Close (Esc)')}>
             <X size={16} />
           </button>
         </header>
 
         {error && <p className="usage-error">{error}</p>}
-        {!report && !error && <p className="usage-wait">Loglar oxunur… İlk dəfə bir neçə saniyə çəkə bilər.</p>}
+        {!report && !error && <p className="usage-wait">{L('Loglar oxunur… İlk dəfə bir neçə saniyə çəkə bilər.', 'Reading the logs… The first time can take a few seconds.')}</p>}
 
         {report && today && (
           <>
@@ -335,28 +364,33 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
                   <div key={a.agent} className={`usage-card${a.found ? '' : ' is-missing'}`} data-testid="usage-card" data-agent={a.agent}>
                     <div className="usage-card-name">
                       <span className="usage-dot" style={{ background: TINT[a.agent] }} />
-                      {NAMES[a.agent]} · bu gün
+                      {NAMES[a.agent]} · {L('bu gün', 'today')}
                     </div>
                     {!a.found ? (
-                      <div className="usage-card-note">Log tapılmadı: {LOGS[a.agent]}</div>
+                      <div className="usage-card-note">
+                        {L('Log tapılmadı', 'No log found')}: {LOGS[a.agent]}
+                      </div>
                     ) : a.tokens ? (
                       <>
                         <div className="usage-card-big" data-testid="usage-today">
                           {fmt(total(used))}
-                          <span> token</span>
+                          <span> {L('token', 'tokens')}</span>
                         </div>
                         <div className="usage-card-note">
-                          giriş {fmt(used.input)} · çıxış {fmt(used.output)} · keşdən {fmt(used.cache_read)} · keşə {fmt(used.cache_write)}
+                          {L('giriş', 'in')} {fmt(used.input)} · {L('çıxış', 'out')} {fmt(used.output)} · {L('keşdən', 'cache read')} {fmt(used.cache_read)} ·{' '}
+                          {L('keşə', 'cache write')} {fmt(used.cache_write)}
                         </div>
-                        <div className="usage-card-note">{used.messages} cavab</div>
+                        <div className="usage-card-note">
+                          {used.messages} {L('cavab', 'answers')}
+                        </div>
                       </>
                     ) : (
                       <>
                         <div className="usage-card-big" data-testid="usage-today">
                           {used.messages}
-                          <span> sorğu</span>
+                          <span> {L('sorğu', 'prompts')}</span>
                         </div>
-                        <div className="usage-card-note">Token sayı agy-nin logunda açıq formatda yoxdur.</div>
+                        <div className="usage-card-note">{L('Token sayı agy-nin logunda açıq formatda yoxdur.', 'agy’s log has no plain token count.')}</div>
                       </>
                     )}
                   </div>
@@ -373,20 +407,22 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
                     {a.window && (
                       <div className="usage-limit" data-testid="usage-window">
                         <div className="usage-limit-head">
-                          <span>5 saatlıq pəncərə (təxmini)</span>
-                          <span className="usage-limit-value">{fmt(total(a.window.tokens))} token</span>
+                          <span>{L('5 saatlıq pəncərə (təxmini)', '5-hour window (estimate)')}</span>
+                          <span className="usage-limit-value">{fmt(total(a.window.tokens))} {L('token', 'tokens')}</span>
                         </div>
                         <div className="usage-limit-foot">
-                          {hhmm(a.window.started_ms)}-dan · {a.window.tokens.messages} cavab · sıfırlanır {resetsAt(a.window.resets_ms, report.now_ms)}
+                          {L(`${hhmm(a.window.started_ms)}-dan`, `from ${hhmm(a.window.started_ms)}`)} · {a.window.tokens.messages} {L('cavab', 'answers')} ·{' '}
+                          {L('sıfırlanır', 'resets')} {resetsAt(a.window.resets_ms, report.now_ms)}
                         </div>
                       </div>
                     )}
                     {a.limits && (
                       <>
-                        <LimitBar label="Əsas limit" limit={a.limits.primary} now={report.now_ms} />
-                        <LimitBar label="İkinci limit" limit={a.limits.secondary} now={report.now_ms} />
+                        <LimitBar label={L('Əsas limit', 'Main limit')} limit={a.limits.primary} now={report.now_ms} />
+                        <LimitBar label={L('İkinci limit', 'Second limit')} limit={a.limits.secondary} now={report.now_ms} />
                         <div className="usage-limit-foot">
-                          {a.limits.plan ? `Plan: ${a.limits.plan} · ` : ''}son məlumat {resetsAt(a.limits.seen_ms, report.now_ms)}
+                          {a.limits.plan ? `Plan: ${a.limits.plan} · ` : ''}
+                          {L('son məlumat', 'last seen')} {resetsAt(a.limits.seen_ms, report.now_ms)}
                         </div>
                       </>
                     )}
@@ -396,7 +432,7 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
 
             <section>
               <div className="usage-chart-head">
-                <span className="usage-chart-title">Günə görə tokenlər</span>
+                <span className="usage-chart-title">{L('Günə görə tokenlər', 'Tokens by day')}</span>
                 <span className="usage-legend">
                   {SERIES.map((s) => (
                     <span key={s.agent}>
@@ -408,14 +444,14 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
               </div>
               <DayChart days={list} />
               <details className="usage-table-wrap">
-                <summary>Cədvəl kimi</summary>
+                <summary>{L('Cədvəl kimi', 'As a table')}</summary>
                 <table className="usage-table" data-testid="usage-table">
                   <thead>
                     <tr>
-                      <th>Gün</th>
-                      <th>Claude, token</th>
-                      <th>Codex, token</th>
-                      <th>agy, sorğu</th>
+                      <th>{L('Gün', 'Day')}</th>
+                      <th>Claude, {L('token', 'tokens')}</th>
+                      <th>Codex, {L('token', 'tokens')}</th>
+                      <th>agy, {L('sorğu', 'prompts')}</th>
                     </tr>
                   </thead>
                   <tbody>

@@ -7,8 +7,9 @@ import { useSyncExternalStore } from 'react'
 export type Theme = 'dark' | 'light'
 
 const KEY = 'orch.theme'
-const FADE_MS = 300
 const listeners = new Set<() => void>()
+/** Switches still under way; colour transitions stay off until none is. */
+let switching = 0
 
 function saved(): Theme {
   try {
@@ -25,17 +26,36 @@ export function theme(): Theme {
   return current
 }
 
-/** Switches the theme with a short cross-fade (none if the person asked for less motion). */
+/**
+ * Switches the theme. The browser takes a picture of the page before and
+ * after and cross-fades the two (S-42, T-121): a fade of every element's
+ * colours made each frame restyle the whole page, 100-200 ms a frame with a
+ * few terminals. Instant if the person asked for less motion, or if the
+ * browser has no view transitions.
+ */
 export function setTheme(next: Theme) {
   if (next === current) return
   const root = document.documentElement
   const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  if (!calm) {
-    root.classList.add('theme-fade')
-    window.setTimeout(() => root.classList.remove('theme-fade'), FADE_MS)
+  // No element runs a colour transition of its own meanwhile: the new picture
+  // would catch it half way and the page would jump once the fade is over.
+  switching++
+  root.classList.add('theme-switch')
+  const done = () => {
+    if (--switching === 0) root.classList.remove('theme-switch')
   }
+  if (calm || !('startViewTransition' in document)) {
+    apply(next)
+    void root.offsetHeight // styles worked out with transitions off
+    requestAnimationFrame(done)
+    return
+  }
+  void document.startViewTransition(() => apply(next)).finished.finally(done)
+}
+
+function apply(next: Theme) {
   current = next
-  root.dataset.theme = next
+  document.documentElement.dataset.theme = next
   try {
     localStorage.setItem(KEY, next)
   } catch {

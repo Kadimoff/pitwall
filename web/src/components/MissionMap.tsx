@@ -6,16 +6,18 @@ import type { GroupNode, TerminalNode } from '../board'
 import { phaseLabel, sessionPhase, useBoardApi, withLive, type Phase } from '../boardApi'
 import { useLives } from '../motion'
 import { lastSent } from '../output'
+import { L, lang } from '../i18n'
+import { usePanelWidth } from './PanelResize'
 
 type Bucket = 'working' | 'waiting' | 'ready' | 'stopped'
 type Filter = 'all' | Bucket
 
 const FILTERS: { id: Filter; label: string }[] = [
-  { id: 'all', label: 'Hamısı' },
-  { id: 'working', label: 'İşləyir' },
-  { id: 'waiting', label: 'Gözləyir' },
-  { id: 'ready', label: 'Hazır' },
-  { id: 'stopped', label: 'Dayanıb' },
+  { id: 'all', label: L('Hamısı', 'All') },
+  { id: 'working', label: L('İşləyir', 'Working') },
+  { id: 'waiting', label: L('Gözləyir', 'Waiting') },
+  { id: 'ready', label: L('Hazır', 'Ready') },
+  { id: 'stopped', label: L('Dayanıb', 'Stopped') },
 ]
 
 const bucketOf = (phase: Phase): Bucket =>
@@ -31,6 +33,8 @@ const fold = (text: string) => text.toLocaleLowerCase('az')
  * click takes the camera to the card (T-079).
  */
 export function MissionMap({ tab, onClose }: { tab: string; onClose: () => void }) {
+  // Its left edge widens it, remembered (S-122).
+  const { panelRef, style: widthStyle, handle } = usePanelWidth<HTMLElement>('orch.missionWidth', 340, () => 340, 'mission-resize')
   const board = useBoardApi()
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
@@ -97,7 +101,7 @@ export function MissionMap({ tab, onClose }: { tab: string; onClose: () => void 
       const total = wiring.direct.length + wiring.groups.reduce((n, g) => n + g.members.length, 0)
       return (
         <section key={hub.id} className="mission-section" data-testid="mission-hub">
-          <button type="button" className="mission-section-head" onClick={() => board.focus(hub.id)} title="Orkestratora keç">
+          <button type="button" className="mission-section-head" onClick={() => board.focus(hub.id)} title={L('Orkestratora keç', 'Go to the orchestrator')}>
             <span className="orch-icon">
               <Workflow size={12} strokeWidth={2.2} />
             </span>
@@ -113,7 +117,7 @@ export function MissionMap({ tab, onClose }: { tab: string; onClose: () => void 
       <section key="free" className="mission-section" data-testid="mission-free">
         <div className="mission-section-head is-plain">
           <LayoutGrid size={13} />
-          Orkestratorsuz
+          {L('Orkestratorsuz', 'No orchestrator')}
           <span className="mission-count">{free.length}</span>
         </div>
         {shown(loose).length > 0 && <ul className="mission-rows">{shown(loose).map(row)}</ul>}
@@ -123,14 +127,15 @@ export function MissionMap({ tab, onClose }: { tab: string; onClose: () => void 
   ].filter(Boolean)
 
   return (
-    <aside className="mission" aria-label="Missiya xəritəsi" data-testid="mission">
+    <aside className="mission" aria-label={L('Missiya xəritəsi', 'Mission map')} data-testid="mission" ref={panelRef} style={widthStyle}>
+      {handle}
       <header className="mission-head">
         <Radar size={15} />
-        <span className="mission-title">Missiya xəritəsi</span>
+        <span className="mission-title">{L('Missiya xəritəsi', 'Mission map')}</span>
         <span className="mission-sub">
-          {hubs.length} orkestrator · {all.length} konsol
+          {L(`${hubs.length} orkestrator · ${all.length} konsol`, `${hubs.length} ${hubs.length === 1 ? 'orchestrator' : 'orchestrators'} · ${all.length} ${all.length === 1 ? 'console' : 'consoles'}`)}
         </span>
-        <button type="button" className="icon-button" onClick={onClose} title="Bağla" aria-label="Bağla">
+        <button type="button" className="icon-button" onClick={onClose} title={L('Bağla', 'Close')} aria-label={L('Bağla', 'Close')}>
           <X size={15} />
         </button>
       </header>
@@ -145,12 +150,12 @@ export function MissionMap({ tab, onClose }: { tab: string; onClose: () => void 
               setQuery('')
             }
           }}
-          placeholder="Konsol axtar: ad və ya agent"
-          aria-label="Konsol axtar"
+          placeholder={L('Konsol axtar: ad və ya agent', 'Find a console: name or agent')}
+          aria-label={L('Konsol axtar', 'Find a console')}
           data-testid="mission-search"
         />
         {query && (
-          <button type="button" onClick={() => setQuery('')} aria-label="Axtarışı təmizlə" title="Təmizlə (Esc)">
+          <button type="button" onClick={() => setQuery('')} aria-label={L('Axtarışı təmizlə', 'Clear the search')} title={L('Təmizlə (Esc)', 'Clear (Esc)')}>
             <X size={12} />
           </button>
         )}
@@ -173,14 +178,14 @@ export function MissionMap({ tab, onClose }: { tab: string; onClose: () => void 
       </div>
       <div className="mission-body">
         {all.length === 0 ? (
-          <p className="mission-empty">Bu workspace-də konsol yoxdur.</p>
+          <p className="mission-empty">{L('Bu workspace-də konsol yoxdur.', 'No consoles in this workspace.')}</p>
         ) : cards.length === 0 ? (
           <p className="mission-empty" data-testid="mission-no-match">
-            «{query.trim()}» adlı və ya agentli konsol yoxdur.
+            {L(`«${query.trim()}» adlı və ya agentli konsol yoxdur.`, `No console named «${query.trim()}» or running it.`)}
           </p>
         ) : blocks.length === 0 ? (
           <p className="mission-empty" data-testid="mission-none">
-            «{FILTERS.find((f) => f.id === filter)?.label}» olan konsol yoxdur.
+            {L(`«${FILTERS.find((f) => f.id === filter)?.label}» olan konsol yoxdur.`, `No console is «${FILTERS.find((f) => f.id === filter)?.label}».`)}
           </p>
         ) : (
           blocks
@@ -196,13 +201,13 @@ export function MissionMap({ tab, onClose }: { tab: string; onClose: () => void 
 /** «3 dəq», «1 s 20 dəq», «12 san». */
 function span(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
-  if (s < 60) return `${s} san`
+  if (s < 60) return L(`${s} san`, `${s} s`)
   const m = Math.floor(s / 60)
-  if (m < 60) return `${m} dəq`
-  return `${Math.floor(m / 60)} s ${m % 60} dəq`
+  if (m < 60) return L(`${m} dəq`, `${m} min`)
+  return L(`${Math.floor(m / 60)} s ${m % 60} dəq`, `${Math.floor(m / 60)} h ${m % 60} min`)
 }
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString('az', { hour: '2-digit', minute: '2-digit' })
+const clock = (ms: number) => new Date(ms).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
 
 /** One console up close: what it is doing, since when, what it was told last, its screen. */
 function Inspector({ card, phase, onGo, onClose }: { card: TerminalNode; phase: Phase; onGo: () => void; onClose: () => void }) {
@@ -277,12 +282,12 @@ function Inspector({ card, phase, onGo, onClose }: { card: TerminalNode; phase: 
           <span className="phase-dot" />
           {phaseLabel(phase)}
         </span>
-        <button type="button" className="icon-button" onClick={onClose} aria-label="İnspektoru bağla" title="Bağla (Esc)">
+        <button type="button" className="icon-button" onClick={onClose} aria-label={L('İnspektoru bağla', 'Close the inspector')} title={L('Bağla (Esc)', 'Close (Esc)')}>
           <X size={14} />
         </button>
       </header>
       <dl className="inspector-facts">
-        <dt>Cari iş</dt>
+        <dt>{L('Cari iş', 'Current task')}</dt>
         <dd data-testid="inspector-task">
           {tasks.length > 0
             ? tasks.map((t) => (
@@ -291,29 +296,30 @@ function Inspector({ card, phase, onGo, onClose }: { card: TerminalNode; phase: 
                 </span>
               ))
             : card.data.agent === 'shell'
-              ? 'Adi terminal'
-              : 'Götürülmüş tapşırıq yoxdur'}
+              ? L('Adi terminal', 'A plain terminal')
+              : L('Götürülmüş tapşırıq yoxdur', 'No task taken')}
         </dd>
-        <dt>Vaxt</dt>
+        <dt>{L('Vaxt', 'Time')}</dt>
         <dd data-testid="inspector-time">
           {info ? (
             <>
-              {clock(info.started_ms)}-dan · {live ? `${span(now - info.started_ms)} işləyir` : 'bitib'}
-              {live && <span className="inspector-quiet"> · son çıxış {span(info.quiet_ms)} əvvəl</span>}
+              {L(`${clock(info.started_ms)}-dan`, `from ${clock(info.started_ms)}`)} ·{' '}
+              {live ? L(`${span(now - info.started_ms)} işləyir`, `running for ${span(now - info.started_ms)}`) : L('bitib', 'ended')}
+              {live && <span className="inspector-quiet"> · {L(`son çıxış ${span(info.quiet_ms)} əvvəl`, `last output ${span(info.quiet_ms)} ago`)}</span>}
             </>
           ) : (
-            'Sessiya yoxdur'
+            L('Sessiya yoxdur', 'No session')
           )}
         </dd>
-        <dt>Son əmr</dt>
+        <dt>{L('Son əmr', 'Last command')}</dt>
         <dd data-testid="inspector-sent">
           {sent ? (
             <>
               <code>{sent.text.length > 120 ? `${sent.text.slice(0, 120)}…` : sent.text}</code>
-              <span className="inspector-quiet"> · {span(now - sent.at)} əvvəl</span>
+              <span className="inspector-quiet"> · {L(`${span(now - sent.at)} əvvəl`, `${span(now - sent.at)} ago`)}</span>
             </>
           ) : (
-            'Lövhədən hələ əmr getməyib'
+            L('Lövhədən hələ əmr getməyib', 'No command sent from the board yet')
           )}
         </dd>
       </dl>
@@ -323,7 +329,7 @@ function Inspector({ card, phase, onGo, onClose }: { card: TerminalNode; phase: 
         </pre>
       )}
       <button type="button" className="button inspector-go" onClick={onGo} data-testid="inspector-go">
-        <Crosshair size={13} /> Karta keç
+        <Crosshair size={13} /> {L('Karta keç', 'Go to the card')}
       </button>
     </div>
   )
@@ -337,7 +343,7 @@ export function WaitingBadge({ tab }: { tab: string }) {
   const waiting = cards.filter((card, i) => withLive(sessionPhase(card.data.session, board), lives[i] ?? null) === 'waiting').length
   if (waiting === 0) return null
   return (
-    <span className="toolbar-badge is-warn" title={`${waiting} konsol səni gözləyir`} data-testid="mission-waiting">
+    <span className="toolbar-badge is-warn" title={L(`${waiting} konsol səni gözləyir`, `${waiting} ${waiting === 1 ? 'console waits' : 'consoles wait'} for you`)} data-testid="mission-waiting">
       {waiting}
     </span>
   )
@@ -356,7 +362,7 @@ function Row({ card, phase, picked, onPick, onGo }: { card: TerminalNode; phase:
         aria-pressed={picked}
         onClick={onPick}
         onDoubleClick={onGo}
-        title="Klik: inspektor · iki klik: karta keç"
+        title={L('Klik: inspektor · iki klik: karta keç', 'Click: inspector · double-click: go to the card')}
         data-testid="mission-row"
       >
         <span className="member-badge">

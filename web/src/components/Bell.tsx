@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bell as BellIcon, Send, X } from 'lucide-react'
+import { L, lang } from '../i18n'
 import type { Question } from '../App'
 
 /**
@@ -33,7 +34,9 @@ export function Bell({ questions, onAnswer, onDismiss }: {
     }
   }, [open])
 
-  const label = questions.length ? `${questions.length} sual səni gözləyir` : 'Sual yoxdur'
+  const label = questions.length
+    ? L(`${questions.length} sual səni gözləyir`, `${questions.length} ${questions.length === 1 ? 'question waits' : 'questions wait'} for you`)
+    : L('Sual yoxdur', 'No questions')
   return (
     <div className="bell" ref={ref}>
       <button
@@ -55,12 +58,12 @@ export function Bell({ questions, onAnswer, onDismiss }: {
         )}
       </button>
       {open && (
-        <div className="popover bell-pop" role="dialog" aria-label="Agentlərin sualları" data-testid="bell-pop">
+        <div className="popover bell-pop" role="dialog" aria-label={L('Agentlərin sualları', "The agents' questions")} data-testid="bell-pop">
           <header className="bell-head">
-            <span>Suallar</span>
-            <span className="bell-hint">cavab agentin terminalına yazılır</span>
+            <span>{L('Suallar', 'Questions')}</span>
+            <span className="bell-hint">{L('cavab agentin terminalına yazılır', "the answer is typed into the agent's terminal")}</span>
           </header>
-          {questions.length === 0 && <p className="bell-empty">Agentlər hələ heç nə soruşmayıb.</p>}
+          {questions.length === 0 && <p className="bell-empty">{L('Agentlər hələ heç nə soruşmayıb.', 'The agents have not asked anything yet.')}</p>}
           <ul className="bell-list">
             {questions.map((q) => (
               <QuestionItem key={q.id} question={q} onAnswer={onAnswer} onDismiss={onDismiss} />
@@ -79,8 +82,8 @@ function QuestionItem({ question, onAnswer, onDismiss }: { question: Question; o
     <li className="bell-item" data-testid="question">
       <div className="bell-from">
         <strong>{question.name}</strong>
-        <span>{new Date(question.at).toLocaleTimeString('az', { hour: '2-digit', minute: '2-digit' })}</span>
-        <button type="button" className="bell-dismiss" title="Cavabsız bağla" aria-label="Cavabsız bağla" onClick={() => onDismiss(question.id)}>
+        <span>{new Date(question.at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}</span>
+        <button type="button" className="bell-dismiss" title={L('Cavabsız bağla', 'Close without answering')} aria-label={L('Cavabsız bağla', 'Close without answering')} onClick={() => onDismiss(question.id)}>
           <X size={12} />
         </button>
       </div>
@@ -101,8 +104,8 @@ function QuestionItem({ question, onAnswer, onDismiss }: { question: Question; o
           send(text)
         }}
       >
-        <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Öz cavabın…" aria-label={`${question.name}-ə cavab`} data-testid="question-input" />
-        <button type="submit" className="icon-button" disabled={!text.trim()} aria-label="Göndər" data-testid="question-send">
+        <input value={text} onChange={(event) => setText(event.target.value)} placeholder={L('Öz cavabın…', 'Your own answer…')} aria-label={L(`${question.name}-ə cavab`, `Answer to ${question.name}`)} data-testid="question-input" />
+        <button type="submit" className="icon-button" disabled={!text.trim()} aria-label={L('Göndər', 'Send')} data-testid="question-send">
           <Send size={13} />
         </button>
       </form>

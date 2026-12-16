@@ -34,6 +34,85 @@ await scenario(
     if (!(await card('T-002').innerText()).includes('T-001')) fail('T-002 does not say it waits on T-001')
     step('the panel lists the tasks made through /mcp; T-002 shows it waits on T-001')
 
+    // S-109 (T-129): the panel's left edge changes its width; it is remembered.
+    {
+      const panel = page.getByTestId('tasks-panel')
+      const handle = page.getByTestId('tasks-resize')
+      const wide = async () => Math.round((await panel.boundingBox()).width)
+      const colWide = async () => Math.round((await column('todo').boundingBox()).width)
+      const screen = page.viewportSize().width
+      const start = await wide()
+      const startCol = await colWide()
+      if (start !== Math.min(780, screen - 360)) fail(`the panel starts ${start} px wide`)
+      const edge = await handle.boundingBox()
+      await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(edge.x + edge.width / 2 - 300, edge.y + edge.height / 2, { steps: 10 })
+      await page.mouse.up()
+      const dragged = await wide()
+      if (Math.abs(dragged - Math.min(start + 300, screen - 360)) > 2) fail(`dragged 300 px left, the panel is ${dragged} px (was ${start})`)
+      if ((await colWide()) < startCol + 60) fail(`the columns did not widen: ${startCol} → ${await colWide()}`)
+      await shot('0-wider.png')
+      // Remembered: closed and opened, and after a reload.
+      await page.getByTestId('tasks-toggle').click()
+      await until('closed', async () => (await panel.count()) === 0)
+      await page.getByTestId('tasks-toggle').click()
+      await panel.waitFor()
+      if (Math.abs((await wide()) - dragged) > 1) fail(`reopened at ${await wide()} px, not ${dragged}`)
+      await page.reload()
+      await panel.waitFor()
+      if (Math.abs((await wide()) - dragged) > 1) fail(`after a reload ${await wide()} px, not ${dragged}`)
+      // Keys: ← wider, → narrower, 32 px a press; no wider than the screen allows.
+      await handle.focus()
+      await page.keyboard.press('ArrowRight')
+      await until('→ narrows by 32', async () => Math.abs((await wide()) - (dragged - 32)) <= 1, 2000)
+      for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowLeft')
+      if ((await wide()) > screen - 360 + 1) fail(`the panel grew past the screen: ${await wide()} of ${screen}`)
+      if ((await handle.getAttribute('aria-valuenow')) !== String(await wide())) fail('the handle does not say the width')
+      // A double click: the usual width again.
+      await handle.dblclick()
+      await until('the usual width', async () => (await wide()) === start, 2000)
+      if (await page.evaluate(() => localStorage.getItem('orch.tasksWidth'))) fail('the usual width is still stored as a dragged one')
+      step(`the panel's left edge: dragged 300 px it is ${dragged} px wide (was ${start}), the columns too; kept on reopen and reload; ← → by 32, never past the screen; a double click puts it back`)
+    }
+
+    // S-122 (T-131): every side panel's left edge does the same, each width its own.
+    {
+      const sizes = []
+      for (const [id, usual] of [['mission', 340], ['files', 380], ['docs', 460], ['layers', 320]]) {
+        const panel = page.getByTestId(id)
+        const wide = async () => Math.round((await panel.boundingBox()).width)
+        await page.getByTestId(`${id}-toggle`).click()
+        await panel.waitFor()
+        await sleep(200)
+        const start = await wide()
+        if (start !== usual) fail(`${id} opens ${start} px wide, not ${usual}`)
+        const edge = await page.getByTestId(`${id}-resize`).boundingBox()
+        await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(edge.x + edge.width / 2 - 200, edge.y + edge.height / 2, { steps: 8 })
+        await page.mouse.up()
+        const dragged = await wide()
+        if (Math.abs(dragged - (start + 200)) > 2) fail(`${id}: dragged 200 px left, it is ${dragged} px (was ${start})`)
+        if (id === 'docs') await shot('0b-docs-wider.png')
+        await page.getByTestId(`${id}-toggle`).click()
+        await until(`${id} closed`, async () => (await panel.count()) === 0)
+        await page.getByTestId(`${id}-toggle`).click()
+        await panel.waitFor()
+        if (Math.abs((await wide()) - dragged) > 1) fail(`${id} reopened at ${await wide()} px, not ${dragged}`)
+        await page.getByTestId(`${id}-resize`).dblclick()
+        await until(`${id} back to ${usual}`, async () => (await wide()) === usual, 2000)
+        await page.getByTestId(`${id}-toggle`).click()
+        await until(`${id} closed`, async () => (await panel.count()) === 0)
+        sizes.push(`${id} ${start}→${dragged}`)
+      }
+      if (await page.evaluate(() => ['orch.missionWidth', 'orch.filesWidth', 'orch.docsWidth', 'orch.layersWidth'].some((k) => localStorage.getItem(k))))
+        fail('a width put back by a double click is still stored')
+      await page.getByTestId('tasks-toggle').click()
+      await page.getByTestId('tasks-panel').waitFor()
+      step(`the other side panels' left edges too, each remembered on its own: ${sizes.join(', ')}; a double click puts each back`)
+    }
+
     /** Runs an MCP call and times how long the card takes to reach `status`. */
     const move = async (id, status, call) => {
       await call()

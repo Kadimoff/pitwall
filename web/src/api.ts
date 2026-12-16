@@ -2,6 +2,7 @@
 // the task board, read-only (T-014).
 
 import { markSent, noteSent } from './output'
+import { L } from './i18n'
 
 export type SessionStatus = 'running' | 'idle' | 'exited'
 
@@ -17,6 +18,12 @@ export type SessionInfo = {
   yolo?: boolean
   /** Started to continue the agent's last conversation. Older servers omit it. */
   resumed?: boolean
+  /**
+   * Whether its CLI has the board tools: it has talked to `/mcp` since it
+   * started (`waiting`: just started; `off`: the server has no `/mcp`). S-46.
+   * Older servers omit it.
+   */
+  tools?: 'yes' | 'waiting' | 'no' | 'off'
 }
 
 export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'done'
@@ -207,6 +214,6 @@ export function sessionSocketUrl(id: string): string {
 /** Readable text for an error from `api`. */
 export function describe(error: unknown): string {
   if (error instanceof ApiError) return error.message
-  if (error instanceof TypeError) return 'Serverə qoşulmaq olmur'
+  if (error instanceof TypeError) return L('Serverə qoşulmaq olmur', 'Cannot reach the server')
   return error instanceof Error ? error.message : String(error)
 }

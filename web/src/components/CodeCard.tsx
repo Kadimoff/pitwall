@@ -5,15 +5,16 @@ import { api, ApiError, type FsText } from '../api'
 import type { CodeNode } from '../board'
 import { useBoardApi } from '../boardApi'
 import { CodeView } from './CodeView'
+import { L } from '../i18n'
 
 type Loaded = { state: 'loading' } | { state: 'ready'; file: FsText } | { state: 'error'; message: string }
 
 /** Why a file could not be shown, in the board's words. */
 export function fileProblem(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.status === 403) return 'Sirr ola bilər: bu fayl göstərilmir.'
-    if (error.status === 404) return 'Fayl tapılmadı.'
-    if (error.status === 400) return 'Bu yol layihənin içində deyil.'
+    if (error.status === 403) return L('Sirr ola bilər: bu fayl göstərilmir.', 'It may hold a secret: this file is not shown.')
+    if (error.status === 404) return L('Fayl tapılmadı.', 'File not found.')
+    if (error.status === 400) return L('Bu yol layihənin içində deyil.', 'This path is not inside the project.')
   }
   return error instanceof Error ? error.message : String(error)
 }
@@ -53,17 +54,17 @@ export function CodeCard({ id, data, selected }: NodeProps<CodeNode>) {
             <span className="code-folder">{folder}</span>
             <span className="code-name">{name}</span>
           </span>
-          {loaded.state === 'ready' && loaded.file.truncated && <span className="code-badge">kəsilib</span>}
+          {loaded.state === 'ready' && loaded.file.truncated && <span className="code-badge">{L('kəsilib', 'cut short')}</span>}
           {data.locked && (
-            <span className="locked-mark" title="Kilidlidir: Laylar panelindən aç" data-testid="locked-mark">
+            <span className="locked-mark" title={L('Kilidlidir: Laylar panelindən aç', 'Locked: unlock it in the Layers panel')} data-testid="locked-mark">
               <Lock size={11} />
             </span>
           )}
           <span className="card-actions nodrag">
-            <button type="button" className="icon-button" onClick={load} title="Yenidən oxu" aria-label="Yenidən oxu" data-testid="code-reload">
+            <button type="button" className="icon-button" onClick={load} title={L('Yenidən oxu', 'Read again')} aria-label={L('Yenidən oxu', 'Read again')} data-testid="code-reload">
               <RotateCw size={13} />
             </button>
-            <button type="button" className="icon-button" onClick={() => board.openFile(data.file)} title="Fayllar panelində aç" aria-label="Fayllar panelində aç" data-testid="code-open">
+            <button type="button" className="icon-button" onClick={() => board.openFile(data.file)} title={L('Fayllar panelində aç', 'Open in the Files panel')} aria-label={L('Fayllar panelində aç', 'Open in the Files panel')} data-testid="code-open">
               <FolderOpen size={13} />
             </button>
             <button
@@ -71,8 +72,8 @@ export function CodeCard({ id, data, selected }: NodeProps<CodeNode>) {
               className="icon-button"
               onClick={() => board.close(id)}
               disabled={data.locked}
-              title={data.locked ? 'Kilidlidir: bağlamaq üçün əvvəl kilidi aç' : 'Bağla'}
-              aria-label="Bağla"
+              title={data.locked ? L('Kilidlidir: bağlamaq üçün əvvəl kilidi aç', 'Locked: unlock it first to close it') : L('Bağla', 'Close')}
+              aria-label={L('Bağla', 'Close')}
             >
               <X size={15} />
             </button>
@@ -87,7 +88,7 @@ export function CodeCard({ id, data, selected }: NodeProps<CodeNode>) {
           )}
           {loaded.state === 'ready' &&
             (loaded.file.binary ? (
-              <p className="code-problem">İkili fayl: mətn kimi göstərilmir.</p>
+              <p className="code-problem">{L('İkili fayl: mətn kimi göstərilmir.', 'A binary file: not shown as text.')}</p>
             ) : (
               <CodeView text={loaded.file.text} path={data.file} />
             ))}

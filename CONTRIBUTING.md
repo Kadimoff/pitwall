@@ -27,7 +27,12 @@ npm --prefix web run e2e                        # Playwright, about 10 minutes
 ```
 
 - The e2e chain needs Chromium once: `npx playwright install chromium`. It builds nothing itself:
-  run `cargo build -p pitwall-cli` and `npm --prefix web run build` first, and not while it runs.
+  run `npm --prefix web run build`, then `cargo build -p pitwall-cli`, and neither while it runs.
+  The built board is compiled into the binary (`crates/pitwall-server/build.rs`), and the
+  `embedded` scenario checks that copy, so build pitwall after the board.
+- The scenarios pass `--web-dir web/dist`, so a fresh `npm run build` shows in all the others
+  without building pitwall again. To build without the board (as CI does), set
+  `PITWALL_WEB_DIST` to a folder that isn't there.
 - Each scenario in [`web/e2e`](web/e2e) starts its own server on its own port with a throwaway
   board and vault, so it never touches a board you have open. Run one with
   `node web/e2e/<name>.mjs`, a few with `node web/e2e/run.mjs <name> <name>`.

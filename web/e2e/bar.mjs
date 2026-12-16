@@ -34,6 +34,14 @@ await scenario('bar', Number(process.env.ORCH_E2E_PORT ?? 7783), async ({ page, 
   await until('hint names the card', async () => (await hint.innerText().catch(() => '')).includes('@shell-1 git status'))
   step('the hint says «spawn 2 claude» on an empty board, fills the field on click, then names the new card')
 
+  // A side panel is glass down to the bar: the hint steps aside while one is open (T-092, S-80).
+  await page.getByTestId('tasks-toggle').click()
+  await page.getByTestId('tasks-panel').waitFor()
+  await until('no hint under the tasks panel', async () => (await hint.count()) === 0)
+  await page.getByTestId('tasks-toggle').click()
+  await until('the hint is back', async () => (await hint.innerText().catch(() => '')).includes('@shell-1 git status'))
+  step('the hint hides while the tasks panel is open and comes back when it closes')
+
   // History: ↑ brings back what was sent; the «^» list too.
   await input.fill('@shell-1 echo tarixce')
   await input.press('Enter')
@@ -116,4 +124,54 @@ await scenario('bar', Number(process.env.ORCH_E2E_PORT ?? 7783), async ({ page, 
   )
   if (running) fail('the orb still moves under reduced motion')
   step('reduced motion: the orb stands still')
+
+  // S-110 (T-115): in a narrow window the seven pills stay on one line.
+  const names = {
+    az: ['Yeni terminal', 'Spawn 4', 'Qrup', 'Orkestrator', 'Hamısını dayandır', 'Davam et', 'Hamısını bitir'],
+    en: ['New terminal', 'Spawn 4', 'Group', 'Orchestrator', 'Pause all', 'Resume', 'End all'],
+  }
+  const row = () =>
+    page.getByTestId('pills').evaluate((el) => {
+      const pills = [...el.querySelectorAll('.pill')]
+      const r = el.getBoundingClientRect()
+      return {
+        rows: new Set(pills.map((p) => Math.round(p.getBoundingClientRect().top))).size,
+        left: Math.round(r.left),
+        right: Math.round(r.right),
+        width: Math.round(r.width),
+        vw: innerWidth,
+        words: pills.filter((p) => getComputedStyle(p.querySelector('.pill-label')).display !== 'none').length,
+        names: pills.map((p) => p.getAttribute('aria-label')),
+      }
+    })
+  const seen = []
+  for (const lang of ['az', 'en']) {
+    await page.evaluate((lang) => localStorage.setItem('pitwall.lang', lang), lang)
+    await page.reload()
+    await page.getByTestId('pills').waitFor()
+    for (const w of [1600, 1024, 900, 760]) {
+      await page.setViewportSize({ width: w, height: 900 })
+      await sleep(200)
+      const m = await row()
+      const fit = await page.getByTestId('pills').getAttribute('data-fit')
+      if (m.rows !== 1 || m.left < 0 || m.right > m.vw) fail(`${lang} ${w}: the pills take ${m.rows} rows, ${m.left}–${m.right} of ${m.vw} px`)
+      if (w === 1600 && (fit !== 'full' || m.words !== 7)) fail(`${lang} ${w}: a wide window lost the words (${fit}, ${m.words})`)
+      if (m.names.join('|') !== names[lang].join('|')) fail(`${lang} ${w}: the pills are named ${m.names.join(', ')}`)
+      seen.push(`${lang} ${w}: ${fit}`)
+      if (lang === 'az' && w === 760) {
+        await shot('6-narrow-pills.png')
+        await page.getByTestId('kill-all').click()
+        const armed = page.getByTestId('kill-all')
+        await until('armed', async () => (await armed.getAttribute('aria-label')) === 'Təsdiq et: hamısını bitir')
+        if (!(await armed.locator('.pill-label').isVisible())) fail('the armed «Hamısını bitir» does not say so as an icon')
+        await sleep(200)
+        await shot('7-armed.png')
+        await page.mouse.click(w / 2, 120)
+        await until('disarmed', async () => (await armed.getAttribute('aria-label')) === 'Hamısını bitir')
+      }
+    }
+  }
+  await page.evaluate(() => localStorage.removeItem('pitwall.lang'))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  step(`the seven pills stay on one line, named in aria-label: ${seen.join(', ')}; armed, «Hamısını bitir» still says so`)
 })

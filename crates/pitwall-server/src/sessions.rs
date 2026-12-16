@@ -46,6 +46,19 @@ pub enum Status {
     Exited,
 }
 
+/// Whether a terminal's CLI has the board tools (S-46): it has talked to
+/// `/mcp` since it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tools {
+    Yes,
+    /// Started a moment ago: a CLI asks `/mcp` for its tools as it starts.
+    Waiting,
+    No,
+    /// The server has no `/mcp` (no task folder).
+    Off,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Info {
     pub id: String,
@@ -61,6 +74,8 @@ pub struct Info {
     pub started_ms: u64,
     /// Milliseconds since the last output.
     pub quiet_ms: u64,
+    /// Whether it has the board tools; `/api/sessions` fills it in.
+    pub tools: Tools,
 }
 
 struct State {
@@ -122,6 +137,7 @@ impl Live {
             resumed: self.flags.resumed,
             started_ms: self.started.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64),
             quiet_ms: quiet.as_millis() as u64,
+            tools: Tools::Off,
         }
     }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Circle, Diamond, Eraser, Globe, ImagePlus, LayoutGrid, ListTodo, MousePointer2, MoveUpRight, PenLine, Plus, Shapes, Square, StickyNote, Type, Workflow, X, type LucideIcon } from 'lucide-react'
 import { AGENTS, useCatalog, type Agent, type AgentId } from '../agents'
+import { L } from '../i18n'
 import type { AgentIcon } from '../logos'
 
 /** Notes the panel can place: free text, a sticky note, a checklist, or a shape. */
@@ -15,6 +16,7 @@ const NO_QUICK: readonly string[] = ['arrow', 'pen', 'eraser']
 const NOTE_KINDS: readonly string[] = ['text', 'sticky', 'checklist', 'rect', 'ellipse', 'diamond']
 export const isNoteKind = (what: Placeable): what is NoteKind => NOTE_KINDS.includes(what)
 
+// `tint` only ever reaches CSS (`--tint`), so it may be a variable that follows the theme.
 type Entry = { id: Placeable; label: string; blurb: string; icon: AgentIcon | LucideIcon; tint: string }
 
 /** A catalog agent as a row: its command shows, and one not on PATH cannot be picked. */
@@ -25,30 +27,30 @@ const agentEntry = (agent: Agent): Entry & { missing: boolean; command?: string;
 
 const ORCHESTRATOR: Entry = {
   id: 'orchestrator',
-  label: 'Orkestrator',
-  blurb: 'Əmri bağlı agentlərə paylayır',
+  label: L('Orkestrator', 'Orchestrator'),
+  blurb: L('Əmri bağlı agentlərə paylayır', 'Hands a command to the agents wired to it'),
   icon: Workflow,
   tint: '#ff7a45',
 }
 
 const NOTES: Entry[] = [
-  { id: 'text', label: 'Mətn', blurb: 'Böyük əlyazma başlıq, bölmənin adı', icon: Type, tint: '#d9d6d0' },
-  { id: 'sticky', label: 'Qeyd', blurb: 'Rəngli yapışqan qeyd', icon: StickyNote, tint: '#efb45c' },
-  { id: 'checklist', label: 'Checklist', blurb: 'İşarələnən siyahı, irəliləyişi ilə', icon: ListTodo, tint: '#4cc38a' },
+  { id: 'text', label: L('Mətn', 'Text'), blurb: L('Böyük əlyazma başlıq, bölmənin adı', 'A big handwritten heading, a section name'), icon: Type, tint: 'var(--tool-tint)' },
+  { id: 'sticky', label: L('Qeyd', 'Note'), blurb: L('Rəngli yapışqan qeyd', 'A coloured sticky note'), icon: StickyNote, tint: '#efb45c' },
+  { id: 'checklist', label: 'Checklist', blurb: L('İşarələnən siyahı, irəliləyişi ilə', 'A list to tick off, with its progress'), icon: ListTodo, tint: '#4cc38a' },
 ]
 
 const SHAPES: Entry[] = [
-  { id: 'rect', label: 'Düzbucaqlı', blurb: 'Çərçivə, ortasında yazı', icon: Square, tint: '#4fb3d9' },
-  { id: 'ellipse', label: 'Ellips', blurb: 'Dairəvi çərçivə', icon: Circle, tint: '#4fb3d9' },
-  { id: 'diamond', label: 'Romb', blurb: 'Qərar nöqtəsi', icon: Diamond, tint: '#4fb3d9' },
-  { id: 'arrow', label: 'Ox', blurb: 'İki node-u birləşdirir: birinə, sonra o birinə klik', icon: MoveUpRight, tint: '#d9d6d0' },
+  { id: 'rect', label: L('Düzbucaqlı', 'Rectangle'), blurb: L('Çərçivə, ortasında yazı', 'A frame with text in it'), icon: Square, tint: '#4fb3d9' },
+  { id: 'ellipse', label: L('Ellips', 'Ellipse'), blurb: L('Dairəvi çərçivə', 'A round frame'), icon: Circle, tint: '#4fb3d9' },
+  { id: 'diamond', label: L('Romb', 'Diamond'), blurb: L('Qərar nöqtəsi', 'A decision point'), icon: Diamond, tint: '#4fb3d9' },
+  { id: 'arrow', label: L('Ox', 'Arrow'), blurb: L('İki node-u birləşdirir: birinə, sonra o birinə klik', 'Joins two nodes: click one, then the other'), icon: MoveUpRight, tint: 'var(--tool-tint)' },
 ]
 
-const WEB: Entry = { id: 'web', label: 'Veb', blurb: 'localhost ön baxışı və ya istənilən səhifə, tablarla', icon: Globe, tint: '#4fb3d9' }
+const WEB: Entry = { id: 'web', label: L('Veb', 'Web'), blurb: L('localhost ön baxışı və ya istənilən səhifə, tablarla', 'A localhost preview or any page, with tabs'), icon: Globe, tint: '#4fb3d9' }
 
 const DRAW: Entry[] = [
-  { id: 'pen', label: 'Qələm', blurb: 'Lövhəyə sərbəst çək', icon: PenLine, tint: '#d9d6d0' },
-  { id: 'eraser', label: 'Pozan', blurb: 'Çəkilmiş xətləri sil', icon: Eraser, tint: '#d9d6d0' },
+  { id: 'pen', label: L('Qələm', 'Pen'), blurb: L('Lövhəyə sərbəst çək', 'Draw freely on the board'), icon: PenLine, tint: 'var(--tool-tint)' },
+  { id: 'eraser', label: L('Pozan', 'Eraser'), blurb: L('Çəkilmiş xətləri sil', 'Erase drawn lines'), icon: Eraser, tint: 'var(--tool-tint)' },
 ]
 
 const ENTRIES: Entry[] = [...AGENTS, ORCHESTRATOR, ...NOTES, ...SHAPES, ...DRAW, WEB]
@@ -124,7 +126,11 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
         type="button"
         className="spawn-pick"
         disabled={entry.missing}
-        title={entry.missing ? `«${entry.command}» server-in PATH-ında tapılmadı: quraşdır və ya PATH-a əlavə et` : entry.command}
+        title={
+          entry.missing
+            ? L(`«${entry.command}» server-in PATH-ında tapılmadı: quraşdır və ya PATH-a əlavə et`, `«${entry.command}» is not on the server's PATH: install it or add it to PATH`)
+            : entry.command
+        }
         onClick={() => {
           onPick(entry.id)
           onOpen(false)
@@ -137,8 +143,8 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
         <span className="spawn-text">
           <span className="spawn-label">
             {entry.label}
-            {entry.custom && <span className="spawn-tag">öz əmrin</span>}
-            {entry.missing && <span className="spawn-tag is-missing" data-testid="agent-missing">PATH-da yoxdur</span>}
+            {entry.custom && <span className="spawn-tag">{L('öz əmrin', 'your command')}</span>}
+            {entry.missing && <span className="spawn-tag is-missing" data-testid="agent-missing">{L('PATH-da yoxdur', 'not on PATH')}</span>}
           </span>
           <span className="spawn-blurb">{entry.command && others.some((o) => o.id === entry.id) ? <code>{entry.command}</code> : entry.blurb}</span>
         </span>
@@ -147,8 +153,8 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
       <button
         type="button"
         className="icon-button spawn-quick"
-        title="Boş yerə dərhal əlavə et"
-        aria-label={`${entry.label} əlavə et`}
+        title={L('Boş yerə dərhal əlavə et', 'Add it now in an empty spot')}
+        aria-label={L(`${entry.label} əlavə et`, `Add ${entry.label}`)}
         onClick={() => {
           onQuick(entry.id)
           onOpen(false)
@@ -163,13 +169,13 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
 
   return (
     <>
-      <aside className="spawn-rail" aria-label="Alətlər">
+      <aside className="spawn-rail" aria-label={L('Alətlər', 'Tools')}>
         {onSelect && (
           <button
             type="button"
             className={`rail-button${placing ? '' : ' is-on'}`}
-            title={`Seçim — kartları seç və tərpət · ${TOOL_KEYS.select}`}
-            aria-label="Seçim"
+            title={L(`Seçim — kartları seç və tərpət · ${TOOL_KEYS.select}`, `Select — pick and move cards · ${TOOL_KEYS.select}`)}
+            aria-label={L('Seçim', 'Select')}
             aria-pressed={!placing}
             onClick={onSelect}
             data-testid="rail-select"
@@ -180,8 +186,8 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
         <button
           type="button"
           className={`rail-button${open ? ' is-on' : ''}`}
-          title="Bütün agentlər"
-          aria-label="Bütün agentlər"
+          title={L('Bütün agentlər', 'All agents')}
+          aria-label={L('Bütün agentlər', 'All agents')}
           aria-expanded={open}
           onClick={() => onOpen(!open)}
           data-testid="rail-open"
@@ -196,7 +202,7 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
             type="button"
             className={`rail-agent${placing === entry.id ? ' is-picked' : ''}`}
             style={{ '--tint': entry.tint } as React.CSSProperties}
-            title={withKey(`${entry.label} — seç, sonra lövhəyə klik et`, entry.id)}
+            title={withKey(L(`${entry.label} — seç, sonra lövhəyə klik et`, `${entry.label} — pick, then click the board`), entry.id)}
             aria-label={entry.label}
             onClick={() => onPick(entry.id)}
             data-testid={`spawn-${entry.id}`}
@@ -209,8 +215,8 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
             type="button"
             className={`rail-agent${shapePicked ? ' is-picked' : ''}`}
             style={{ '--tint': '#4fb3d9' } as React.CSSProperties}
-            title="Fiqurlar və ox"
-            aria-label="Fiqurlar və ox"
+            title={L('Fiqurlar və ox', 'Shapes and arrow')}
+            aria-label={L('Fiqurlar və ox', 'Shapes and arrow')}
             aria-expanded={shapes}
             onClick={() => setShapes(!shapes)}
             data-testid="rail-shapes"
@@ -255,8 +261,8 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
           type="button"
           className="rail-agent"
           style={{ '--tint': '#8b7cf6' } as React.CSSProperties}
-          title="Şəkil — kompüterdən seç; lövhəyə sürükləmək və Ctrl+V da olar"
-          aria-label="Şəkil"
+          title={L('Şəkil — kompüterdən seç; lövhəyə sürükləmək və Ctrl+V da olar', 'Image — pick from your computer; dragging onto the board and Ctrl+V work too')}
+          aria-label={L('Şəkil', 'Image')}
           onClick={() => picker.current?.click()}
           data-testid="spawn-image"
         >
@@ -291,13 +297,13 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
         ))}
       </aside>
       {open && (
-        <aside className="spawn spawn-pop" aria-label="Agent yarat" ref={listRef} data-testid="spawn-list">
+        <aside className="spawn spawn-pop" aria-label={L('Agent yarat', 'Add an agent')} ref={listRef} data-testid="spawn-list">
           <div className="spawn-head">
             <div>
-              <h2>Agent yarat</h2>
-              <p>Seç, sonra lövhəyə klik et · «+» boş yerə qoyur</p>
+              <h2>{L('Agent yarat', 'Add an agent')}</h2>
+              <p>{L('Seç, sonra lövhəyə klik et · «+» boş yerə qoyur', 'Pick, then click the board · «+» puts it in an empty spot')}</p>
             </div>
-            <button type="button" className="icon-button" title="Bağla (Esc)" aria-label="Bağla" onClick={() => onOpen(false)}>
+            <button type="button" className="icon-button" title={L('Bağla (Esc)', 'Close (Esc)')} aria-label={L('Bağla', 'Close')} onClick={() => onOpen(false)}>
               <X size={15} />
             </button>
           </div>
@@ -306,7 +312,10 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
             <>
               <div className="spawn-sep" />
               <h3 className="spawn-group-title">
-                Bütün agentlər <span>{others.filter((a) => a.found).length}/{others.length} quraşdırılıb</span>
+                {L('Bütün agentlər', 'All agents')}{' '}
+                <span>
+                  {others.filter((a) => a.found).length}/{others.length} {L('quraşdırılıb', 'installed')}
+                </span>
               </h3>
               <ul className="spawn-list" data-testid="spawn-catalog">
                 {[...others].sort((a, b) => Number(b.found) - Number(a.found)).map((agent) => row(agentEntry(agent)))}

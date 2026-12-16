@@ -4,6 +4,7 @@ import { Check, Lock, Plus, Trash2, X } from 'lucide-react'
 import { GROUP_TINTS, NOTE_SIZES, checklistItems, isShape, type NoteNode, type NoteSize, type NoteVariant } from '../board'
 import { useBoardApi } from '../boardApi'
 import { useRenameRequest } from '../rename'
+import { L } from '../i18n'
 
 /** Notes just placed open in their editor. */
 const fresh = new Set<string>()
@@ -107,7 +108,7 @@ export function NoteCard({ id, data, selected, height }: NodeProps<NoteNode>) {
         )}
         {shape && <ShapeFrame variant={data.variant} />}
         {data.locked && (
-          <span className="locked-mark note-lock" title="Kilidlidir: Laylar panelindən aç" data-testid="locked-mark">
+          <span className="locked-mark note-lock" title={L('Kilidlidir: Laylar panelindən aç', 'Locked: unlock it in the Layers panel')} data-testid="locked-mark">
             <Lock size={11} />
           </span>
         )}
@@ -121,7 +122,7 @@ export function NoteCard({ id, data, selected, height }: NodeProps<NoteNode>) {
             onKeyDown={onEditorKey}
             placeholder={PLACEHOLDER[data.variant]}
             spellCheck={false}
-            aria-label="Qeydin mətni"
+            aria-label={L('Qeydin mətni', "The note's text")}
             data-testid="note-editor"
             style={data.variant === 'text' ? { fontSize: NOTE_SIZES[data.size ?? 'l'] } : undefined}
           />
@@ -142,9 +143,9 @@ export function NoteCard({ id, data, selected, height }: NodeProps<NoteNode>) {
 }
 
 const PLACEHOLDER: Record<NoteVariant, string> = {
-  text: 'Mətn yaz…',
-  sticky: 'Qeyd yaz… (iki klik)',
-  checklist: '# Başlıq\n- [ ] birinci iş\n- [ ] ikinci iş',
+  text: L('Mətn yaz…', 'Write text…'),
+  sticky: L('Qeyd yaz… (iki klik)', 'Write a note… (double-click)'),
+  checklist: L('# Başlıq\n- [ ] birinci iş\n- [ ] ikinci iş', '# Title\n- [ ] first thing\n- [ ] second thing'),
   rect: '',
   ellipse: '',
   diamond: '',
@@ -176,7 +177,7 @@ function NoteTools({ variant, tint, size, onTint, onSize, onDelete }: {
   return (
     <div className="note-tools nodrag" data-testid="note-tools" onDoubleClick={(event) => event.stopPropagation()}>
       {variant === 'text' && (
-        <button type="button" className={`note-swatch is-plain${tint ? '' : ' is-on'}`} onClick={() => onTint(undefined)} title="Adi rəng" data-testid="note-swatch-none" />
+        <button type="button" className={`note-swatch is-plain${tint ? '' : ' is-on'}`} onClick={() => onTint(undefined)} title={L('Adi rəng', 'Plain colour')} data-testid="note-swatch-none" />
       )}
       {GROUP_TINTS.map((hex) => (
         <button
@@ -186,7 +187,7 @@ function NoteTools({ variant, tint, size, onTint, onSize, onDelete }: {
           style={{ '--swatch': hex } as React.CSSProperties}
           onClick={() => onTint(hex)}
           title={hex}
-          aria-label={`Rəng ${hex}`}
+          aria-label={L(`Rəng ${hex}`, `Colour ${hex}`)}
           data-testid={`note-swatch-${hex}`}
         />
       ))}
@@ -207,7 +208,7 @@ function NoteTools({ variant, tint, size, onTint, onSize, onDelete }: {
         </>
       )}
       <span className="note-tools-sep" />
-      <button type="button" className="icon-button" onClick={onDelete} title="Sil" aria-label="Qeydi sil" data-testid="note-delete">
+      <button type="button" className="icon-button" onClick={onDelete} title={L('Sil', 'Delete')} aria-label={L('Qeydi sil', 'Delete the note')} data-testid="note-delete">
         <Trash2 size={13} />
       </button>
     </div>
@@ -256,14 +257,14 @@ function Checklist({ id, text, locked }: { id: string; text: string; locked: boo
               className="checklist-box nodrag"
               onClick={() => !locked && toggle(item.line)}
               aria-pressed={item.done}
-              aria-label={item.done ? `${item.text}: edilməyib kimi işarələ` : `${item.text}: edildi`}
+              aria-label={item.done ? L(`${item.text}: edilməyib kimi işarələ`, `${item.text}: mark as not done`) : L(`${item.text}: edildi`, `${item.text}: done`)}
               data-testid="checklist-box"
             >
               {item.done && <Check size={11} strokeWidth={3} />}
             </button>
             <span className="checklist-text">{item.text}</span>
             {!locked && (
-              <button type="button" className="checklist-remove nodrag" onClick={() => remove(item.line)} aria-label={`${item.text}: sil`} data-testid="checklist-remove">
+              <button type="button" className="checklist-remove nodrag" onClick={() => remove(item.line)} aria-label={L(`${item.text}: sil`, `${item.text}: delete`)} data-testid="checklist-remove">
                 <X size={12} />
               </button>
             )}
@@ -281,8 +282,8 @@ function Checklist({ id, text, locked }: { id: string; text: string; locked: boo
               if (event.key === 'Enter') add()
               if (event.key === 'Escape') setAdding('')
             }}
-            placeholder="Element əlavə et"
-            aria-label="Yeni element"
+            placeholder={L('Element əlavə et', 'Add an item')}
+            aria-label={L('Yeni element', 'New item')}
             data-testid="checklist-add"
           />
         </label>

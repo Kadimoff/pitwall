@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bookmark, Play, Plus, Workflow, X } from 'lucide-react'
+import { L } from '../i18n'
 import { agentOf, isAgentId, useCatalog, type AgentId } from '../agents'
 
 export type ComposerMode = 'spawn' | 'group'
@@ -47,9 +48,9 @@ function builtIn(mode: ComposerMode, last: AgentId): Preset[] {
   const size = SLOTS[mode]
   const cycle = (agents: AgentId[]) => Array.from({ length: size }, (_, i) => agents[i % agents.length])
   return [
-    { name: `Hamısı ${agentOf(last).label}`, slots: cycle([last]) },
+    { name: L(`Hamısı ${agentOf(last).label}`, `All ${agentOf(last).label}`), slots: cycle([last]) },
     { name: 'Claude + Codex', slots: cycle(['claude', 'codex']) },
-    { name: 'Hər agentdən', slots: cycle(['claude', 'codex', 'agy', 'shell']) },
+    { name: L('Hər agentdən', 'One of each'), slots: cycle(['claude', 'codex', 'agy', 'shell']) },
   ]
 }
 
@@ -116,7 +117,7 @@ export function Composer({ mode, lastAgent, onLaunch, onClose }: Props) {
       ref={panel}
       className="composer"
       role="dialog"
-      aria-label={mode === 'spawn' ? 'Spawn: slotlar' : 'Qrup: slotlar'}
+      aria-label={mode === 'spawn' ? L('Spawn: slotlar', 'Spawn: slots') : L('Qrup: slotlar', 'Group: slots')}
       tabIndex={-1}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -133,9 +134,11 @@ export function Composer({ mode, lastAgent, onLaunch, onClose }: Props) {
       data-mode={mode}
     >
       <header className="composer-head">
-        <strong>{mode === 'spawn' ? `Spawn ${size}` : `Qrup · ${size} slot`}</strong>
-        <span className="composer-sub">{mode === 'spawn' ? 'Hər slota agent seç' : 'Seçdiklərin bir qrupda işə düşür'}</span>
-        <button type="button" className="icon-button" onClick={onClose} title="Bağla (Esc)" aria-label="Bağla">
+        <strong>{mode === 'spawn' ? `Spawn ${size}` : L(`Qrup · ${size} slot`, `Group · ${size} slots`)}</strong>
+        <span className="composer-sub">
+          {mode === 'spawn' ? L('Hər slota agent seç', 'Pick an agent for each slot') : L('Seçdiklərin bir qrupda işə düşür', 'The ones you pick start in one group')}
+        </span>
+        <button type="button" className="icon-button" onClick={onClose} title={L('Bağla (Esc)', 'Close (Esc)')} aria-label={L('Bağla', 'Close')}>
           <X size={14} />
         </button>
       </header>
@@ -154,7 +157,7 @@ export function Composer({ mode, lastAgent, onLaunch, onClose }: Props) {
                   type="button"
                   className="composer-preset-x"
                   onClick={() => setPresets((list) => list.filter((p) => p.name !== preset.name))}
-                  aria-label={`${preset.name}: sil`}
+                  aria-label={L(`${preset.name}: sil`, `${preset.name}: delete`)}
                   data-testid="composer-preset-delete"
                 >
                   <X size={10} />
@@ -165,7 +168,7 @@ export function Composer({ mode, lastAgent, onLaunch, onClose }: Props) {
         })}
         {naming === null ? (
           <button type="button" className="composer-save" onClick={() => setNaming('')} disabled={chosen.length === 0} data-testid="composer-save">
-            <Plus size={11} /> Yadda saxla
+            <Plus size={11} /> {L('Yadda saxla', 'Save')}
           </button>
         ) : (
           <input
@@ -173,7 +176,7 @@ export function Composer({ mode, lastAgent, onLaunch, onClose }: Props) {
             autoFocus
             value={naming}
             maxLength={32}
-            placeholder="Preset adı, Enter"
+            placeholder={L('Preset adı, Enter', 'Preset name, Enter')}
             onChange={(event) => setNaming(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
@@ -202,7 +205,7 @@ export function Composer({ mode, lastAgent, onLaunch, onClose }: Props) {
               <div className="composer-slot-head">
                 <span className="composer-slot-n">{i + 1}</span>
                 {Icon && <Icon size={14} />}
-                <span className="composer-slot-name">{agent ? agent.label : 'Boş'}</span>
+                <span className="composer-slot-name">{agent ? agent.label : L('Boş', 'Empty')}</span>
               </div>
               <div className="composer-picks" role="radiogroup" aria-label={`Slot ${i + 1}`}>
                 {pickable.map((a) => (
@@ -227,8 +230,8 @@ export function Composer({ mode, lastAgent, onLaunch, onClose }: Props) {
                   aria-checked={slot === null}
                   className={`composer-pick is-none${slot === null ? ' is-on' : ''}`}
                   onClick={() => setSlots((s) => s.map((x, j) => (j === i ? null : x)))}
-                  title="Boş saxla"
-                  aria-label="Boş"
+                  title={L('Boş saxla', 'Leave empty')}
+                  aria-label={L('Boş', 'Empty')}
                   data-testid="slot-none"
                 >
                   <X size={12} />
@@ -247,10 +250,10 @@ export function Composer({ mode, lastAgent, onLaunch, onClose }: Props) {
           </label>
         )}
         <span className="composer-summary" data-testid="composer-summary">
-          {chosen.length ? describeSet(chosen) : 'Heç bir slot seçilməyib'}
+          {chosen.length ? describeSet(chosen) : L('Heç bir slot seçilməyib', 'No slot picked')}
         </span>
         <button type="button" className="composer-launch" onClick={launch} disabled={chosen.length === 0} data-testid="composer-launch">
-          <Play size={13} /> İşə sal · {chosen.length}
+          <Play size={13} /> {L('İşə sal', 'Start')} · {chosen.length}
         </button>
       </footer>
     </div>

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Check, ChevronDown, FolderGit2, House, Merge, Moon, Play, Plus, Sun, X } from 'lucide-react'
+import { L } from '../i18n'
+import { capped } from '../limit'
 import type { ProjectInfo } from '../api'
 import { setTheme, useTheme } from '../theme'
 import { Settings } from './Settings'
@@ -111,7 +113,7 @@ function RepoSwitch({ repo, repos, onOpen, onHome }: { repo?: ProjectInfo; repos
             <span className="repo-check">
               <House size={13} />
             </span>
-            <span className="repo-item-name">Bütün layihələr…</span>
+            <span className="repo-item-name">{L('Bütün layihələr…', 'All projects…')}</span>
           </button>
         </div>
       )}
@@ -149,7 +151,7 @@ function InlineName({ value, onCommit, className, label }: { value: string; onCo
         className={`${className} inline-input`}
         defaultValue={value}
         autoFocus
-        maxLength={40}
+        {...capped(40)}
         aria-label={label}
         onBlur={(event) => commit(event.currentTarget.value)}
         onKeyDown={onKey}
@@ -158,7 +160,7 @@ function InlineName({ value, onCommit, className, label }: { value: string; onCo
     )
   }
   return (
-    <span className={className} title="Adını dəyişmək üçün iki dəfə klik et" onDoubleClick={() => setEditing(true)}>
+    <span className={className} title={L('Adını dəyişmək üçün iki dəfə klik et', 'Double-click to rename')} onDoubleClick={() => setEditing(true)}>
       {value}
     </span>
   )
@@ -206,7 +208,7 @@ function TabButton({ tab, active, closable, others, onSwitch, onRename, onClose,
       aria-selected={active}
       onClick={onSwitch}
       draggable={others.length > 0}
-      title={others.length ? 'Başqa workspace-in üstünə sürüklə: birləşdir · sağ klik: menyu' : undefined}
+      title={others.length ? L('Başqa workspace-in üstünə sürüklə: birləşdir · sağ klik: menyu', 'Drag onto another workspace to merge · right-click: menu') : undefined}
       onDragStart={(event) => {
         event.dataTransfer.setData(TAB_DRAG, tab.id)
         event.dataTransfer.effectAllowed = 'move'
@@ -234,7 +236,7 @@ function TabButton({ tab, active, closable, others, onSwitch, onRename, onClose,
     >
       {menu && (
         <div className="tab-menu" role="menu" onClick={(event) => event.stopPropagation()} data-testid="tab-menu">
-          <span className="tab-menu-head">«{tab.name}»-i birləşdir:</span>
+          <span className="tab-menu-head">{L(`«${tab.name}»-i birləşdir:`, `Merge «${tab.name}»:`)}</span>
           {others.map((other) => (
             <button
               key={other.id}
@@ -246,27 +248,32 @@ function TabButton({ tab, active, closable, others, onSwitch, onRename, onClose,
               }}
               data-testid="tab-merge"
             >
-              <Merge size={12} /> «{other.name}» ilə
+              <Merge size={12} /> {L(`«${other.name}» ilə`, `into «${other.name}»`)}
             </button>
           ))}
         </div>
       )}
-      <InlineName value={tab.name} onCommit={onRename} className="tab-name" label="Workspace adı" />
-      <span className="tab-count">{tab.count}</span>
-      {!!tab.waiting && <span className="tab-waiting" title={`${tab.waiting} konsol səni gözləyir`} data-testid="tab-waiting" />}
+      <InlineName value={tab.name} onCommit={onRename} className="tab-name" label={L('Workspace adı', 'Workspace name')} />
+      {/* Its terminals; none, no badge (an orange «0» on the open tab said nothing, S-88). */}
+      {tab.count > 0 && (
+        <span className="tab-count" title={`${tab.count} terminal`} data-testid="tab-count">
+          {tab.count}
+        </span>
+      )}
+      {!!tab.waiting && <span className="tab-waiting" title={L(`${tab.waiting} konsol səni gözləyir`, `${tab.waiting} console(s) waiting for you`)} data-testid="tab-waiting" />}
       {closable && (
         <button
           type="button"
           className={`tab-close${confirm ? ' is-danger' : ''}`}
-          title={tab.count ? `Bağla: ${tab.count} terminal dayanacaq` : 'Bağla'}
-          aria-label="Workspace-i bağla"
+          title={tab.count ? L(`Bağla: ${tab.count} terminal dayanacaq`, `Close: ${tab.count} terminal(s) will stop`) : L('Bağla', 'Close')}
+          aria-label={L('Workspace-i bağla', 'Close the workspace')}
           onClick={(event) => {
             event.stopPropagation()
             if (tab.count === 0 || confirm) onClose()
             else setConfirm(true)
           }}
         >
-          {confirm ? 'Bağla?' : <X size={12} />}
+          {confirm ? L('Bağla?', 'Close?') : <X size={12} />}
         </button>
       )}
     </div>
@@ -277,7 +284,7 @@ function TabButton({ tab, active, closable, others, onSwitch, onRename, onClose,
 function ThemeToggle() {
   const look = useTheme()
   const next = look === 'dark' ? 'light' : 'dark'
-  const label = next === 'light' ? 'Açıq tema' : 'Tünd tema'
+  const label = next === 'light' ? L('Açıq tema', 'Light theme') : L('Tünd tema', 'Dark theme')
   return (
     <button
       type="button"
@@ -300,10 +307,10 @@ export function TopBar(props: Props) {
     <header className="topbar">
       <div className="topbar-left">
         <OrchMark />
-        <button type="button" className="icon-button home-button" onClick={props.onHome} title="Evə qayıt: layihələr" aria-label="Evə qayıt" data-testid="home-button">
+        <button type="button" className="icon-button home-button" onClick={props.onHome} title={L('Evə qayıt: layihələr', 'Home: projects')} aria-label={L('Evə qayıt', 'Home')} data-testid="home-button">
           <House size={15} />
         </button>
-        <InlineName value={props.project} onCommit={props.onProject} className="project-name" label="Layihənin adı" />
+        <InlineName value={props.project} onCommit={props.onProject} className="project-name" label={L('Layihənin adı', 'Project name')} />
         <RepoSwitch repo={props.repo} repos={props.repos} onOpen={props.onOpenRepo} onHome={props.onHome} />
         <span className="topbar-sep" />
         <nav className="tabs" role="tablist">
@@ -320,15 +327,15 @@ export function TopBar(props: Props) {
               onMerge={props.onMerge}
             />
           ))}
-          <button type="button" className="icon-button tab-add" title="Yeni workspace" aria-label="Yeni workspace" onClick={props.onAdd}>
+          <button type="button" className="icon-button tab-add" title={L('Yeni workspace', 'New workspace')} aria-label={L('Yeni workspace', 'New workspace')} onClick={props.onAdd}>
             <Plus size={15} />
           </button>
         </nav>
       </div>
       <div className="topbar-right">
         {props.stopped > 0 && props.serverOk && (
-          <button type="button" className="chip chip-warn" onClick={props.onStartStopped} title="Dayanmış terminalları yenidən başlat">
-            {props.stopped} dayanıb · <Play size={11} /> hamısını başlat
+          <button type="button" className="chip chip-warn" onClick={props.onStartStopped} title={L('Dayanmış terminalları yenidən başlat', 'Start the stopped terminals again')}>
+            {props.stopped} {L('dayanıb', 'stopped')} · <Play size={11} /> {L('hamısını başlat', 'start all')}
           </button>
         )}
         {props.waiting > 0 && (
@@ -336,21 +343,21 @@ export function TopBar(props: Props) {
             type="button"
             className="chip chip-waiting"
             onClick={props.onWaiting}
-            title="Növbəti gözləyən konsola keç (N)"
+            title={L('Növbəti gözləyən konsola keç (N)', 'Go to the next console waiting for you (N)')}
             data-testid="waiting-chip"
             data-count={props.waiting}
           >
-            <span className="waiting-dot" /> {props.waiting} səni gözləyir
+            <span className="waiting-dot" /> {props.waiting} {L('səni gözləyir', 'waiting for you')}
             <kbd>N</kbd>
           </button>
         )}
         {props.serverOk && <UsageLabels />}
         {props.serverOk ? (
           <span className="chip" data-testid="live-count">
-            <span className="live-dot" /> {props.live} canlı
+            <span className="live-dot" /> {props.live} {L('canlı', 'live')}
           </span>
         ) : (
-          <span className="chip chip-error">server cavab vermir</span>
+          <span className="chip chip-error">{L('server cavab vermir', 'server not answering')}</span>
         )}
         <Bell questions={props.questions} onAnswer={props.onAnswer} onDismiss={props.onDismiss} />
         <ThemeToggle />

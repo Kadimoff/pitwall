@@ -4,6 +4,8 @@ import { agentOf, knownAgent } from '../agents'
 import { api, describe, type TaskMeta, type TaskText } from '../api'
 import type { TerminalNode } from '../board'
 import { COLUMNS, STATUS_LABEL, body, byId, takeCommand, waitingOn } from '../tasks'
+import { L, lang } from '../i18n'
+import { usePanelWidth } from './PanelResize'
 
 export type TasksState =
   | { kind: 'loading' }
@@ -39,7 +41,7 @@ function TaskCard({ task, all, changed, onOpen, elsewhere }: { task: TaskMeta; a
         <span className="task-id">{task.id}</span>
         <span className="task-role">{task.role}</span>
         {elsewhere && (
-          <span className="task-ws" title={`Başqa workspace-in tapşırığı: ${elsewhere}`} data-testid="task-ws">
+          <span className="task-ws" title={L(`Başqa workspace-in tapşırığı: ${elsewhere}`, `A task of another workspace: ${elsewhere}`)} data-testid="task-ws">
             {elsewhere}
           </span>
         )}
@@ -49,7 +51,7 @@ function TaskCard({ task, all, changed, onOpen, elsewhere }: { task: TaskMeta; a
         <span className="task-card-foot">
           {worker && <Who name={worker} />}
           {waits.length > 0 && (
-            <span className="task-waits" title={`Əvvəl bitməlidir: ${waits.join(', ')}`}>
+            <span className="task-waits" title={L(`Əvvəl bitməlidir: ${waits.join(', ')}`, `Must finish first: ${waits.join(', ')}`)}>
               <Clock3 size={11} /> {waits.join(', ')}
             </span>
           )}
@@ -66,6 +68,25 @@ function inline(text: string): ReactNode[] {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 3) return <strong key={i}>{part.slice(2, -2)}</strong>
     return <Fragment key={i}>{part.replace(/\[\[([^\]|]+)(\|([^\]]+))?\]\]/g, (_, target, __, label) => label ?? target)}</Fragment>
   })
+}
+
+/**
+ * The sections the server writes into a task file, in Azerbaijani, and what an
+ * English interface calls them (S-95). The file stays as it is; a heading not
+ * named here shows as written.
+ */
+const SECTION_EN: Record<string, string> = {
+  Tapşırıq: 'Task',
+  Meyar: 'Criteria',
+  Kontekst: 'Context',
+  Nəticə: 'Result',
+  Review: 'Review',
+  Qeyd: 'Note',
+}
+
+/** A section heading in the interface's language. */
+function sectionName(heading: string): string {
+  return lang === 'en' ? (SECTION_EN[heading.trim()] ?? heading) : heading
 }
 
 /** Enough Markdown for a task file: headings, lists, check items, paragraphs. */
@@ -94,7 +115,7 @@ function Markdown({ text }: { text: string }) {
       flush()
       drop()
       bare = blocks.length
-      blocks.push(<h4 key={i}>{inline(heading[2])}</h4>)
+      blocks.push(<h4 key={i}>{inline(sectionName(heading[2]))}</h4>)
     } else if (check) {
       const done = check[1] !== ' '
       list.push(
@@ -180,7 +201,7 @@ function Detail({
   return (
     <div className="task-detail" data-testid="task-detail">
       <div className="task-detail-head">
-        <button type="button" className="icon-button" onClick={onBack} title="Lövhəyə qayıt" aria-label="Lövhəyə qayıt">
+        <button type="button" className="icon-button" onClick={onBack} title={L('Siyahıya qayıt', 'Back to the list')} aria-label={L('Siyahıya qayıt', 'Back to the list')}>
           <ArrowLeft size={15} />
         </button>
         <span className="task-id">{id}</span>
@@ -189,11 +210,11 @@ function Detail({
       {meta && <h3 className="task-detail-title">{meta.title}</h3>}
       {meta && (
         <dl className="task-facts">
-          <dt>Rol</dt>
+          <dt>{L('Rol', 'Role')}</dt>
           <dd>{meta.role}</dd>
           {meta.owner && (
             <>
-              <dt>Sahibi</dt>
+              <dt>{L('Sahibi', 'Owner')}</dt>
               <dd>
                 <Who name={meta.owner} />
               </dd>
@@ -201,7 +222,7 @@ function Detail({
           )}
           {meta.claimed_by && (
             <>
-              <dt>İşləyir</dt>
+              <dt>{L('İşləyir', 'Working')}</dt>
               <dd>
                 <Who name={meta.claimed_by} />
               </dd>
@@ -209,12 +230,12 @@ function Detail({
           )}
           {meta.depends_on.length > 0 && (
             <>
-              <dt>Əvvəl</dt>
+              <dt>{L('Əvvəl', 'After')}</dt>
               <dd className="task-files">
                 {meta.depends_on.map((dep) => {
                   const done = all.find((t) => t.id === dep)?.status === 'done'
                   return (
-                    <code key={dep} className={done ? 'is-done' : 'is-waiting'} title={done ? 'bitib' : 'hələ bitməyib'}>
+                    <code key={dep} className={done ? 'is-done' : 'is-waiting'} title={done ? L('bitib', 'done') : L('hələ bitməyib', 'not done yet')}>
                       {dep}
                     </code>
                   )
@@ -224,16 +245,16 @@ function Detail({
           )}
           {meta.files.length > 0 && (
             <>
-              <dt>Fayllar</dt>
+              <dt>{L('Fayllar', 'Files')}</dt>
               <dd className="task-files">{meta.files.map((f) => <code key={f}>{f}</code>)}</dd>
             </>
           )}
-          <dt>Yeniləndi</dt>
+          <dt>{L('Yeniləndi', 'Updated')}</dt>
           <dd>{meta.updated}</dd>
         </dl>
       )}
       <div className="task-text">
-        {task ? <Markdown text={body(task.text)} /> : error ? <p className="task-error">{error}</p> : <p className="task-muted">Yüklənir…</p>}
+        {task ? <Markdown text={body(task.text)} /> : error ? <p className="task-error">{error}</p> : <p className="task-muted">{L('Yüklənir…', 'Loading…')}</p>}
       </div>
       {meta?.status === 'review' && task && (
         <Decide
@@ -246,13 +267,13 @@ function Detail({
       )}
       <div className="task-give">
         {live.length === 0 ? (
-          <span className="task-muted">Lövhədə işləyən agent yoxdur: əvvəlcə birini yarat.</span>
+          <span className="task-muted">{L('Lövhədə işləyən agent yoxdur: əvvəlcə birini yarat.', 'No agent is running on the board: add one first.')}</span>
         ) : (
           <>
             <select
               value={chosen}
               onChange={(event) => setChosen(event.target.value)}
-              aria-label="Hansı agentə"
+              aria-label={L('Hansı agentə', 'To which agent')}
               data-testid="give-select"
             >
               {live.map((card) => (
@@ -262,12 +283,12 @@ function Detail({
               ))}
             </select>
             <button type="button" className="button button-accent" onClick={() => void give()} disabled={!target} data-testid="give-button">
-              {sent ? <Check size={13} /> : <Send size={13} />} {sent ? 'Göndərildi' : 'Agentə ver'}
+              {sent ? <Check size={13} /> : <Send size={13} />} {sent ? L('Göndərildi', 'Sent') : L('Agentə ver', 'Give to the agent')}
             </button>
           </>
         )}
         <span className="task-give-hint">
-          yazılacaq: <code>{takeCommand(id)}</code>
+          {L('yazılacaq', 'types')}: <code>{takeCommand(id)}</code>
         </span>
       </div>
     </div>
@@ -298,12 +319,12 @@ function Decide({ id, onDone }: { id: string; onDone: (task: TaskText, approved:
   return (
     <div className={`task-decide${rejecting ? ' is-rejecting' : ''}`} data-testid="task-decide">
       <label className="task-decide-label">
-        {rejecting ? 'Nə düzəlməlidir? (agent bunu görəcək)' : 'Qeyd (könüllü)'}
+        {rejecting ? L('Nə düzəlməlidir? (agent bunu görəcək)', 'What must be fixed? (the agent sees this)') : L('Qeyd (könüllü)', 'Note (optional)')}
         <textarea
           value={text}
           onChange={(event) => setText(event.target.value)}
           rows={rejecting ? 3 : 2}
-          placeholder={rejecting ? 'Səbəb: nə çatmır, nə səhvdir' : 'Məs.: yoxladım, işləyir'}
+          placeholder={rejecting ? L('Səbəb: nə çatmır, nə səhvdir', 'Why: what is missing, what is wrong') : L('Məs.: yoxladım, işləyir', 'E.g.: checked, it works')}
           data-testid="review-text"
         />
       </label>
@@ -312,7 +333,7 @@ function Decide({ id, onDone }: { id: string; onDone: (task: TaskText, approved:
         {rejecting ? (
           <>
             <button key="cancel" type="button" className="button" onClick={() => setRejecting(false)} disabled={busy}>
-              Ləğv et
+              {L('Ləğv et', 'Cancel')}
             </button>
             <button
               key="send-back"
@@ -320,19 +341,19 @@ function Decide({ id, onDone }: { id: string; onDone: (task: TaskText, approved:
               className="button button-danger"
               onClick={() => void decide(false)}
               disabled={busy || !text.trim()}
-              title={text.trim() ? 'Tapşırıq «Görüləcək»-ə qayıdır' : 'Əvvəl səbəbi yaz'}
+              title={text.trim() ? L('Tapşırıq «Görüləcək»-ə qayıdır', 'The task goes back to «To do»') : L('Əvvəl səbəbi yaz', 'Write the reason first')}
               data-testid="review-reject-confirm"
             >
-              <Undo2 size={13} /> Geri qaytar
+              <Undo2 size={13} /> {L('Geri qaytar', 'Send back')}
             </button>
           </>
         ) : (
           <>
             <button key="reject" type="button" className="button" onClick={() => setRejecting(true)} disabled={busy} data-testid="review-reject">
-              <Undo2 size={13} /> Rədd et
+              <Undo2 size={13} /> {L('Rədd et', 'Reject')}
             </button>
             <button key="approve" type="button" className="button button-ok" onClick={() => void decide(true)} disabled={busy} data-testid="review-approve">
-              <Check size={13} /> Qəbul et
+              <Check size={13} /> {L('Qəbul et', 'Approve')}
             </button>
           </>
         )}
@@ -342,14 +363,14 @@ function Decide({ id, onDone }: { id: string; onDone: (task: TaskText, approved:
 }
 
 const EMPTY_COLUMN: Record<TaskMeta['status'], string> = {
-  todo: 'Növbədə iş yoxdur',
-  in_progress: 'Hazırda heç kim işləmir',
-  review: 'Yoxlanacaq iş yoxdur',
-  done: 'Hələ bitən yoxdur',
+  todo: L('Növbədə iş yoxdur', 'Nothing queued'),
+  in_progress: L('Hazırda heç kim işləmir', 'Nobody is working now'),
+  review: L('Yoxlanacaq iş yoxdur', 'Nothing to review'),
+  done: L('Hələ bitən yoxdur', 'Nothing done yet'),
 }
 
 /** Copies `text`; says so for a moment. */
-function CopyButton({ text, label = 'Kopyala' }: { text: string; label?: string }) {
+function CopyButton({ text, label = L('Kopyala', 'Copy') }: { text: string; label?: string }) {
   const [done, setDone] = useState(false)
   useEffect(() => {
     if (!done) return
@@ -364,7 +385,7 @@ function CopyButton({ text, label = 'Kopyala' }: { text: string; label?: string 
       data-testid="copy-command"
     >
       {done ? <Check size={13} /> : <Copy size={13} />}
-      {done ? 'Kopyalandı' : label}
+      {done ? L('Kopyalandı', 'Copied') : label}
     </button>
   )
 }
@@ -428,65 +449,87 @@ export function TasksPanel({
   const here = tasks.filter((t) => !t.workspace || t.workspace === tab)
   const shown = scope === 'all' ? tasks : here
   const scoped = tasks.some((t) => t.workspace)
-  const wsName = (t: TaskMeta) => (t.workspace && t.workspace !== tab ? (tabs.find((x) => x.id === t.workspace)?.name ?? 'silinmiş workspace') : null)
+  const wsName = (t: TaskMeta) => (t.workspace && t.workspace !== tab ? (tabs.find((x) => x.id === t.workspace)?.name ?? L('silinmiş workspace', 'deleted workspace')) : null)
   const active = shown.filter((t) => t.status === 'in_progress').length
 
+  // The panel's width, dragged from its left edge and remembered (S-109); until then as wide as the screen allows, up to 780.
+  const { panelRef, style: widthStyle, handle } = usePanelWidth<HTMLElement>('orch.tasksWidth', 520, () => Math.min(780, Math.max(520, window.innerWidth - 360)), 'tasks-resize')
+
   return (
-    <aside className="tasks-panel" data-testid="tasks-panel" aria-label="Tapşırıqlar">
+    <aside className="tasks-panel" data-testid="tasks-panel" aria-label={L('Tapşırıqlar', 'Tasks')} ref={panelRef} style={widthStyle}>
+      {handle}
       <header className="tasks-head">
         <ListChecks size={15} />
-        <h2>Tapşırıqlar</h2>
+        <h2>{L('Tapşırıqlar', 'Tasks')}</h2>
         {state.kind === 'ready' && (
           <span className="tasks-sub">
-            {shown.length} tapşırıq · {active} işdə
+            {L(`${shown.length} tapşırıq · ${active} işdə`, `${shown.length} ${shown.length === 1 ? 'task' : 'tasks'} · ${active} in progress`)}
           </span>
         )}
-        <span className="tasks-live" title="Hər 1,5 saniyədə yenilənir">
-          <span className="live-dot" /> canlı
+        <span className="tasks-live" title={L('Hər 1,5 saniyədə yenilənir', 'Refreshes every 1.5 seconds')}>
+          <span className="live-dot" /> {L('canlı', 'live')}
         </span>
-        <button type="button" className="icon-button" onClick={onClose} title="Bağla (Esc)" aria-label="Bağla">
+        <button type="button" className="icon-button" onClick={onClose} title={L('Bağla (Esc)', 'Close (Esc)')} aria-label={L('Bağla', 'Close')}>
           <X size={15} />
         </button>
       </header>
 
-      {state.kind === 'loading' && <p className="tasks-note">Yüklənir…</p>}
+      {state.kind === 'loading' && <p className="tasks-note">{L('Yüklənir…', 'Loading…')}</p>}
       {state.kind === 'off' && (
         <div className="tasks-empty" data-testid="tasks-off">
-          <p>
-            Bu server tapşırıq qovluğu olmadan işləyir. Layihənin kökündə <code>orch serve --local</code> ilə başlat: tapşırıqlar{' '}
-            <code>obsidian/Tapşırıqlar</code>-dan oxunur.
-          </p>
-          <CopyButton text="orch serve --local" />
+          {lang === 'en' ? (
+            <p>
+              This project has no task folder, so the task tools are off. Run <code>pitwall init</code> at the project's root: it
+              makes <code>obsidian/Tapşırıqlar</code>, <code>Jurnal</code> and the agents' rules. Then start the server there
+              again: <code>pitwall serve --local</code>.
+            </p>
+          ) : (
+            <p>
+              Bu layihədə tapşırıq qovluğu yoxdur, ona görə tapşırıq alətləri sönülüdür. Layihənin kökündə{' '}
+              <code>pitwall init</code> işlət: <code>obsidian/Tapşırıqlar</code>, <code>Jurnal</code> və agentlərin qaydaları
+              yaranır. Sonra serveri orada yenidən başlat: <code>pitwall serve --local</code>.
+            </p>
+          )}
+          <CopyButton text="pitwall init" />
         </div>
       )}
-      {state.kind === 'error' && <p className="tasks-note tasks-error">Tapşırıqları oxumaq olmadı: {state.message}</p>}
+      {state.kind === 'error' && <p className="tasks-note tasks-error">
+          {L('Tapşırıqları oxumaq olmadı', 'Could not read the tasks')}: {state.message}
+        </p>}
 
       {state.kind === 'ready' &&
         (tasks.length === 0 && state.problems.length === 0 ? (
           <div className="tasks-empty" data-testid="tasks-empty">
-            <p>
-              Hələ tapşırıq yoxdur. Planner agentə (məs. <code>claude</code>) de: «… üçün tapşırıqlar yarat». O,{' '}
-              <code>create_task</code> ilə yaradacaq, burada dərhal görünəcək.
-            </p>
-            <CopyButton text="Bu layihə üçün tapşırıqlar yarat" label="Əmri kopyala" />
+            {lang === 'en' ? (
+              <p>
+                No tasks yet. Tell the planner agent (e.g. <code>claude</code>): «make tasks for …». It makes them with{' '}
+                <code>create_task</code> and they show here at once.
+              </p>
+            ) : (
+              <p>
+                Hələ tapşırıq yoxdur. Planner agentə (məs. <code>claude</code>) de: «… üçün tapşırıqlar yarat». O,{' '}
+                <code>create_task</code> ilə yaradacaq, burada dərhal görünəcək.
+              </p>
+            )}
+            <CopyButton text={L('Bu layihə üçün tapşırıqlar yarat', 'Make tasks for this project')} label={L('Əmri kopyala', 'Copy the command')} />
           </div>
         ) : open ? (
           <Detail id={open} all={tasks} terminals={terminals} isLive={isLive} onBack={() => setOpen(null)} onGive={onGive} onDecided={onDecided} />
         ) : (
           <>
             {scoped && (
-              <div className="mission-filters tasks-scope" role="tablist" aria-label="Hansı workspace">
+              <div className="mission-filters tasks-scope" role="tablist" aria-label={L('Hansı workspace', 'Which workspace')}>
                 <button type="button" role="tab" aria-selected={scope === 'here'} className={`mission-filter${scope === 'here' ? ' is-on' : ''}`} onClick={() => pickScope('here')} data-testid="tasks-scope-here">
-                  Bu workspace <span className="col-count">{here.length}</span>
+                  {L('Bu workspace', 'This workspace')} <span className="col-count">{here.length}</span>
                 </button>
                 <button type="button" role="tab" aria-selected={scope === 'all'} className={`mission-filter${scope === 'all' ? ' is-on' : ''}`} onClick={() => pickScope('all')} data-testid="tasks-scope-all">
-                  Hamısı <span className="col-count">{tasks.length}</span>
+                  {L('Hamısı', 'All')} <span className="col-count">{tasks.length}</span>
                 </button>
               </div>
             )}
             {state.problems.length > 0 && (
               <p className="tasks-note tasks-error" title={state.problems.join('\n')}>
-                {state.problems.length} fayl oxunmadı (üstünə gəl: səbəb)
+                {L(`${state.problems.length} fayl oxunmadı (üstünə gəl: səbəb)`, `${state.problems.length} files not read (hover for why)`)}
               </p>
             )}
             <div className="kanban">

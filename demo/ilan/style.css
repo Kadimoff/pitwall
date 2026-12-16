@@ -229,6 +229,8 @@ body {
 
 .board-wrap {
   position: relative;
+  flex-shrink: 0;
+  container: board / inline-size;
   width: min(88vw, 440px, 50dvh);
   aspect-ratio: 1 / 1;
   background: var(--c-surface);
@@ -571,6 +573,58 @@ kbd {
     grid-template-columns: repeat(3, 48px);
     grid-template-rows: repeat(2, 42px);
     gap: var(--sp-1);
+  }
+}
+
+/* A short window, as in a web tile on a Pitwall board (T-110, S-84): the
+   board keeps its square and takes the height; the touch pad and the key line
+   give way (keys and swipes still work, the start card names them). */
+@media (max-height: 560px) {
+  .app {
+    padding: var(--sp-2) var(--sp-3);
+    gap: var(--sp-2);
+  }
+
+  .controls {
+    display: none;
+  }
+
+  .board-wrap {
+    width: min(88vw, 440px, calc(100dvh - 84px));
+  }
+}
+
+/* A small board: the start card keeps its title and hint, the key caps go. */
+@container board (max-width: 260px) {
+  .overlay {
+    padding: var(--sp-2);
+  }
+
+  .overlay-card {
+    padding: var(--sp-2) var(--sp-3);
+    gap: var(--sp-1);
+  }
+
+  .keycaps {
+    display: none;
+  }
+}
+
+@container board (max-width: 170px) {
+  .overlay {
+    padding: 6px;
+  }
+
+  .overlay-card {
+    padding: 6px 8px;
+  }
+
+  .overlay-title {
+    font-size: var(--text-lg);
+  }
+
+  .overlay-hint {
+    font-size: 11px;
   }
 }
 

@@ -3,6 +3,7 @@ import type { TerminalNode } from '../board'
 import { sessionPhase, withLive, type BoardApi, type Phase } from '../boardApi'
 import { isDone, useLives } from '../motion'
 import { addToThread } from '../thread'
+import { L } from '../i18n'
 
 type Props = Pick<BoardApi, 'sessions' | 'sessionsKnown' | 'paused'> & { cards: readonly TerminalNode[] }
 
@@ -27,12 +28,12 @@ export function ThreadWatcher({ cards, sessions, sessionsKnown, paused }: Props)
       const is = now.get(card.id)
       if (!was || was === is) continue
       const name = card.data.name
-      if (is === 'waiting') addToThread({ kind: 'report', who: name, text: `${name} səni gözləyir`, tone: 'waiting' })
+      if (is === 'waiting') addToThread({ kind: 'report', who: name, text: L(`${name} səni gözləyir`, `${name} is waiting for you`), tone: 'waiting' })
       else if (is === 'ready' && (was === 'running' || was === 'waiting') && isDone(card.data.session, 'ready'))
-        addToThread({ kind: 'report', who: name, text: `${name} bitirdi`, tone: 'done' })
+        addToThread({ kind: 'report', who: name, text: L(`${name} bitirdi`, `${name} finished`), tone: 'done' })
       else if (is === 'exited') {
         const code = card.data.session ? sessions.get(card.data.session)?.exit_code : null
-        addToThread({ kind: 'report', who: name, text: `${name} dayandı${code === null || code === undefined ? '' : ` (kod ${code})`}`, tone: 'exited' })
+        addToThread({ kind: 'report', who: name, text: L(`${name} dayandı${code === null || code === undefined ? '' : ` (kod ${code})`}`, `${name} stopped${code === null || code === undefined ? '' : ` (code ${code})`}`), tone: 'exited' })
       }
     }
     // `key` says when any phase changed; `now` and `cards` are read with it.

@@ -1,7 +1,9 @@
 // Browser check of the pen and the eraser (T-035): the pen draws freehand
 // strokes in the chosen colour and width; a stroke becomes a node that can be
 // selected and moved; the eraser removes the strokes it passes over; strokes
-// are kept in the JSON Canvas and come back after a reload.
+// are kept in the JSON Canvas and come back after a reload. In a short window
+// the tool rails fit the board, and picking the eraser low on the left rail
+// does not scroll the board (S-68).
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/ink.mjs
 
@@ -68,7 +70,33 @@ await scenario(
     ])
     await until('one left', async () => (await inks.count()) === 1)
     if ((await inks.first().locator('.ink-path').getAttribute('stroke')) !== '#ececf0') fail('the eraser took the wrong stroke')
+
+    // S-115 (T-122): the eraser's line is said once; the bar holds a pen | eraser pair.
+    const said = () =>
+      page.evaluate(() => {
+        const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+        let n = 0
+        for (let t = walk.nextNode(); t; t = walk.nextNode()) if (/xəttin üstündən keç/i.test(t.textContent)) n++
+        return n
+      })
+    const pressed = async () => [await page.getByTestId('pen-tool-pen').getAttribute('aria-pressed'), await page.getByTestId('pen-tool-eraser').getAttribute('aria-pressed')].join(' ')
+    if ((await said()) !== 1) fail(`with the eraser on, «xəttin üstündən keç» is on screen ${await said()} times`)
+    if ((await pressed()) !== 'false true') fail(`the pair says ${await pressed()} for the eraser`)
+    await shot('1b-eraser-bar.png')
+    await page.getByTestId('pen-tool-pen').click()
+    await until('the pen from the bar', async () => (await page.getByTestId('placing-hint').innerText()).includes('lövhəyə çək'))
+    if ((await pressed()) !== 'true false') fail(`the pair says ${await pressed()} for the pen`)
+    if ((await page.locator('.pen-tools .note-swatch').count()) === 0) fail('the pen from the bar has no colours')
+    if ((await said()) !== 0) fail('the eraser line stayed with the pen on')
+    await shot('1c-pen-bar.png')
+    await page.getByTestId('pen-tool-eraser').focus()
+    await page.keyboard.press('Space')
+    await until('the eraser from the keyboard', async () => (await pressed()) === 'false true')
+    if ((await page.locator('.pen-tools .note-swatch').count()) !== 0) fail('the eraser kept the colours')
+    step('with the eraser on its line is said once (the hint); the bar’s pen | eraser pair switches both ways, by mouse and by keyboard')
+
     await page.keyboard.press('Escape')
+    await until('Esc from the pair puts the eraser down', async () => (await page.getByTestId('pen-tools').count()) === 0)
     step('the eraser, dragged across the orange stroke, removes it and leaves the white one')
 
     // Kept in the canvas, back after a reload.
@@ -81,6 +109,45 @@ await scenario(
     await until('back', async () => (await inks.count()) === 1)
     if ((await inks.first().locator('.ink-path').getAttribute('d')) !== d) fail('the stroke changed after a reload')
     step('saved in the canvas (points, colour, width), the same after a reload')
+
+    // S-68 (T-114): the left rail was 602 px tall; in a short window a click on
+    // the eraser scrolled the whole board up (98 px at 1024×560).
+    const shots = []
+    for (const [w, h] of [
+      [1280, 640],
+      [1024, 560],
+      [900, 480],
+    ]) {
+      await page.setViewportSize({ width: w, height: h })
+      await sleep(300)
+      const box = (selector) =>
+        page.evaluate((selector) => {
+          const r = document.querySelector(selector).getBoundingClientRect()
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom) }
+        }, selector)
+      const area = await box('.canvas')
+      const rail = await box('.spawn-rail')
+      const tools = await box('.toolbar')
+      const where = `${w}×${h}`
+      if (rail.top < area.top || rail.bottom > area.bottom) fail(`${where}: the left rail (${rail.top}–${rail.bottom}) does not fit the board (${area.top}–${area.bottom})`)
+      if (tools.top < area.top || tools.bottom > area.bottom) fail(`${where}: the right toolbar (${tools.top}–${tools.bottom}) does not fit the board`)
+      await page.getByTestId('spawn-eraser').click()
+      await page.getByTestId('pen-tools').waitFor()
+      await sleep(200)
+      const after = await page.evaluate(() => {
+        const pen = document.querySelector('[data-testid="pen-tools"]').getBoundingClientRect()
+        const seen = document.querySelector('[data-testid="pen-tools"]').contains(document.elementFromPoint(pen.left + pen.width / 2, pen.top + pen.height / 2))
+        return { scroll: document.querySelector('.canvas').scrollTop, penTop: Math.round(pen.top), seen, bar: Math.round(document.querySelector('.topbar').getBoundingClientRect().bottom) }
+      })
+      const railAfter = await box('.spawn-rail')
+      if (after.scroll !== 0 || railAfter.top !== rail.top) fail(`${where}: the eraser scrolled the board ${after.scroll} px (the rail moved ${rail.top} → ${railAfter.top})`)
+      if (after.penTop < after.bar || !after.seen) fail(`${where}: the pen bar is under the top bar or covered (top ${after.penTop}, bar ends ${after.bar})`)
+      shots.push(`${where}: rail ${rail.bottom - rail.top} px of ${area.bottom - area.top}`)
+      if (w === 900) await shot('4-short-window.png')
+      await page.keyboard.press('Escape')
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    step(`in a short window the rails fit the board (${shots.join('; ')}), the eraser low on the left rail does not scroll it, and the pen bar stays below the top bar`)
 
     if (consoleErrors.length) fail(`console errors: ${consoleErrors.join(' | ')}`)
   },

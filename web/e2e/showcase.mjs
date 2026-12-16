@@ -154,26 +154,31 @@ try {
       }
 
       // Sharp pictures: a page of its own at twice the pixels.
-      const context = await page.context().browser().newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
+      // An English browser: the interface follows it (S-81).
+      const context = await page.context().browser().newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, locale: 'en-US' })
       const p = await context.newPage()
       await page.close()
       await p.goto(url)
       const cards = p.locator('[data-testid="terminal-card"]')
       await until('cards', async () => (await cards.count()) === 3)
       await until('sessions gone', async () => (await p.locator('[data-testid="terminal-card"][data-phase="gone"]').count()) === 3)
-      await p.locator('.zoom').getByRole('button', { name: 'Hamısını göstər' }).click()
+      await p.locator('.zoom').getByRole('button', { name: 'Show everything' }).click()
       await sleep(600)
       for (let i = 0; i < 3; i++) await cards.nth(i).locator('.card-overlay button').first().click()
       await until('agents running', async () => (await p.locator('[data-testid="terminal-card"][data-phase="gone"]').count()) === 0)
       await until('the reviewer waits', async () => (await p.locator('[data-testid="terminal-card"][data-phase="waiting"]').count()) === 1, 20_000)
-      await p.locator('.zoom').getByRole('button', { name: 'Hamısını göstər' }).click()
+      await p.locator('.zoom').getByRole('button', { name: 'Show everything' }).click()
       await sleep(2500)
       // Nothing picked: a click on empty board above the cards.
       await p.mouse.click(720, 130)
       await sleep(400)
       if ((await p.locator('.react-flow__node.selected').count()) > 0) throw new Error('a node is still picked')
+      // The game in the web card follows the browser too (T-102): English, no Azerbaijani letters.
+      const game = p.frameLocator('[data-testid="web"] iframe')
+      const words = [await game.locator('h1.title').textContent(), await game.locator('body').innerText()]
+      if (words[0]?.trim() !== 'Snake' || /[əğıöüşçƏĞİÖÜŞÇ]/.test(words[1])) throw new Error(`the game is not in English: ${words[1]}`)
       await p.screenshot({ path: join(media, 'board.png') })
-      step('docs/media/board.png: the lead, three agents (one waits for the person), the game tile, the note')
+      step('docs/media/board.png: the lead, three agents (one waits for the person), the game tile (in English: «Snake»), the note')
 
       await p.getByTestId('tasks-toggle').click()
       await p.getByTestId('tasks-panel').waitFor()

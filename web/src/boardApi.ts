@@ -3,17 +3,18 @@ import type { AgentId } from './agents'
 import type { SessionInfo } from './api'
 import type { GroupNode, ImageNode, InkNode, NoteNode, OrchestratorNode, TerminalNode } from './board'
 import type { Live } from './motion'
+import { L, lang } from './i18n'
 
 export type Phase = 'ready' | 'running' | 'waiting' | 'paused' | 'exited' | 'gone' | 'connecting'
 
 export const PHASE_LABEL: Record<Phase, string> = {
-  ready: 'hazır',
-  running: 'işləyir',
-  waiting: 'səni gözləyir',
-  paused: 'dayandırılıb',
-  exited: 'bitdi',
-  gone: 'sessiya yoxdur',
-  connecting: 'qoşulur',
+  ready: L('hazır', 'ready'),
+  running: L('işləyir', 'working'),
+  waiting: L('səni gözləyir', 'waiting for you'),
+  paused: L('dayandırılıb', 'paused'),
+  exited: L('bitdi', 'ended'),
+  gone: L('sessiya yoxdur', 'no session'),
+  connecting: L('qoşulur', 'connecting'),
 }
 
 export const isAlive = (phase: Phase) => phase !== 'exited' && phase !== 'gone'
@@ -108,7 +109,7 @@ export function withLive(phase: Phase, live: Live): Phase {
 
 /** Status words as cards show them: «HAZIR», «İŞLƏYİR», «SƏNİ GÖZLƏYİR». */
 export function phaseLabel(phase: Phase): string {
-  return PHASE_LABEL[phase].toLocaleUpperCase('az')
+  return PHASE_LABEL[phase].toLocaleUpperCase(lang)
 }
 
 /** The phase a session is in as far as the server and the board know. */

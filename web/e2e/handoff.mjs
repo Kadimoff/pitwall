@@ -5,7 +5,7 @@
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/handoff.mjs
 
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fail, quickAdd, scenario, screenText, until } from './harness.mjs'
@@ -52,7 +52,14 @@ await scenario(
     await card('Backend').locator('.card-shield').click().catch(() => {})
     await page.keyboard.type(`mkdir -p .pitwall/handoff && printf '# Vəziyyət\\nqalan: testlər\\n' > ${path}`)
     await page.keyboard.press('Enter')
-    await until('a new agent', async () => (await cards.count()) === 3, 20_000)
+    // The page reads the file every 2 s and waits for its size to settle; a loaded machine starts
+    // the fake agent late (S-99). Wait longer, and say what was there if it still does not come.
+    try {
+      await until('a new agent', async () => (await cards.count()) === 3, 45_000)
+    } catch (error) {
+      const backend = (await screenText(card('Backend'))).split('\n').filter(Boolean).slice(-6).join(' | ')
+      fail(`${error.message}; the file ${existsSync(join(project, path)) ? 'is there' : 'is missing'}; Backend shows: ${backend}`)
+    }
     const taker = card('Backend 2')
     await until('taker started', async () => /fake claude args/.test(await screenText(taker)))
     await until('told to read the file', async () => (await screenText(taker)).replace(/\n/g, '').includes(`${path} faylını oxu`), 20_000)

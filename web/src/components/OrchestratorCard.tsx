@@ -7,6 +7,8 @@ import { phaseLabel, sessionPhase, takeBorn, useBoardApi, withLive, type BoardAp
 import { isDone, useLive, useLives } from '../motion'
 import { CommandInput } from './CommandInput'
 import { useRenameRequest } from '../rename'
+import { L } from '../i18n'
+import { capped } from '../limit'
 
 function Member({ card }: { card: TerminalNode }) {
   // Re-render when the server's catalog arrives: an agent's look and abilities come from it.
@@ -16,7 +18,7 @@ function Member({ card }: { card: TerminalNode }) {
   const phase = withLive(sessionPhase(card.data.session, board), useLive(card.data.session))
   return (
     <li>
-      <button type="button" className="member" onClick={() => board.focus(card.id)} title="Karta keç" data-testid="orch-member" data-phase={phase}>
+      <button type="button" className="member" onClick={() => board.focus(card.id)} title={L('Karta keç', 'Go to the card')} data-testid="orch-member" data-phase={phase}>
         <span className="member-badge">
           <span className="agent-badge" style={{ '--tint': agent.tint } as React.CSSProperties}>
             <agent.icon size={12} />
@@ -48,7 +50,7 @@ function Progress({ done, total }: { done: number; total: number }) {
   const length = 2 * Math.PI * r
   const part = total ? done / total : 0
   return (
-    <span className={`orch-progress${total && done === total ? ' is-full' : ''}`} title="Bitirən / bağlı agentlər" data-testid="orch-progress">
+    <span className={`orch-progress${total && done === total ? ' is-full' : ''}`} title={L('Bitirən / bağlı agentlər', 'Finished / wired agents')} data-testid="orch-progress">
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="8" cy="8" r={r} className="ring-track" />
         <circle cx="8" cy="8" r={r} className="ring-fill" strokeDasharray={length} strokeDashoffset={length * (1 - part)} />
@@ -66,7 +68,7 @@ function GroupHead({ group, members }: { group: GroupNode; members: TerminalNode
       <span className="group-dot" />
       {group.data.name}
       {group.data.role && <span className="group-role">{group.data.role}</span>}
-      <span className="orch-group-count" title="Bitirən / qrupda">
+      <span className="orch-group-count" title={L('Bitirən / qrupda', 'Finished / in the group')}>
         {done}/{members.length}
       </span>
     </div>
@@ -100,7 +102,7 @@ function LinkRow({ hub, node, wired, via }: { hub: string; node: TerminalNode | 
         )}
         <span className="link-row-name">{node.data.name}</span>
         {count !== null && <span className="link-row-count">{count}</span>}
-        {via && !wired && <span className="link-row-via">{via} ilə</span>}
+        {via && !wired && <span className="link-row-via">{L(`${via} ilə`, `through ${via}`)}</span>}
         <span className="link-row-mark">{wired ? <Check size={13} strokeWidth={2.6} /> : <CirclePlus size={14} />}</span>
       </button>
     </li>
@@ -147,18 +149,18 @@ export function OrchestratorCard({ id, data, selected }: NodeProps<OrchestratorN
               className="card-name-input nodrag"
               defaultValue={data.name}
               autoFocus
-              maxLength={40}
+              {...capped(40)}
               onBlur={(event) => commit(event.currentTarget.value)}
               onKeyDown={onNameKey}
-              aria-label="Orkestratorun adı"
+              aria-label={L('Orkestratorun adı', "The orchestrator's name")}
             />
           ) : (
-            <span className="card-name" title="Adını dəyişmək üçün iki dəfə klik et" onDoubleClick={() => setEditing(true)}>
+            <span className="card-name" title={L('Adını dəyişmək üçün iki dəfə klik et', 'Double-click to rename')} onDoubleClick={() => setEditing(true)}>
               {data.name}
             </span>
           )}
           {data.locked && (
-            <span className="locked-mark" title="Kilidlidir: Laylar panelindən aç" data-testid="locked-mark">
+            <span className="locked-mark" title={L('Kilidlidir: Laylar panelindən aç', 'Locked: unlock it in the Layers panel')} data-testid="locked-mark">
               <Lock size={11} />
             </span>
           )}
@@ -168,8 +170,8 @@ export function OrchestratorCard({ id, data, selected }: NodeProps<OrchestratorN
               <button
                 type="button"
                 className="icon-button"
-                title={`${board.nextAgentLabel} yarat və bağla`}
-                aria-label="Agent yarat və bağla"
+                title={L(`${board.nextAgentLabel} yarat və bağla`, `Add ${board.nextAgentLabel} and wire it`)}
+                aria-label={L('Agent yarat və bağla', 'Add an agent and wire it')}
                 onClick={() => board.spawnFor(id)}
               >
                 <Plus size={15} />
@@ -180,16 +182,16 @@ export function OrchestratorCard({ id, data, selected }: NodeProps<OrchestratorN
               className={`orch-link-button${linking ? ' is-on' : ''}`}
               onClick={() => board.setLinking(linking ? null : id)}
               data-testid="orch-link"
-              title={linking ? 'Bağlamanı bitir (Esc)' : 'Lövhədə konsolları və qrupları seçib bağla'}
+              title={linking ? L('Bağlamanı bitir (Esc)', 'Finish wiring (Esc)') : L('Lövhədə konsolları və qrupları seçib bağla', 'Pick consoles and groups on the board to wire them')}
             >
               {linking ? <Check size={13} strokeWidth={2.6} /> : <Cable size={13} />}
-              {linking ? 'Hazır' : 'Bağla'}
+              {linking ? L('Hazır', 'Done') : L('Bağla', 'Wire')}
             </button>
             <button
               type="button"
               className="icon-button"
-              title={data.locked ? 'Kilidlidir: silmək üçün əvvəl kilidi aç' : 'Orkestratoru sil'}
-              aria-label="Orkestratoru sil"
+              title={data.locked ? L('Kilidlidir: silmək üçün əvvəl kilidi aç', 'Locked: unlock it first to delete it') : L('Orkestratoru sil', 'Delete the orchestrator')}
+              aria-label={L('Orkestratoru sil', 'Delete the orchestrator')}
               onClick={() => board.close(id)}
               disabled={data.locked}
             >
@@ -198,15 +200,17 @@ export function OrchestratorCard({ id, data, selected }: NodeProps<OrchestratorN
           </span>
         </header>
         <div className="orch-sub">
-          {everyone.length} agent · {wiring.groups.length} qrup
+          {L(`${everyone.length} agent · ${wiring.groups.length} qrup`, `${everyone.length} ${everyone.length === 1 ? 'agent' : 'agents'} · ${wiring.groups.length} ${wiring.groups.length === 1 ? 'group' : 'groups'}`)}
         </div>
         <div className="orch-list nowheel nodrag">
           {linking ? (
             <div className="orch-linking" data-testid="orch-linking">
-              <p className="orch-link-hint">Lövhədə konsollara və qruplara klik et və ya buradan seç. Bitirəndə «Hazır» bas.</p>
+              <p className="orch-link-hint">
+                {L('Lövhədə konsollara və qruplara klik et və ya buradan seç. Bitirəndə «Hazır» bas.', 'Click consoles and groups on the board, or pick them here. Press «Done» when finished.')}
+              </p>
               {groups.length > 0 && (
                 <>
-                  <div className="orch-section">Qruplar</div>
+                  <div className="orch-section">{L('Qruplar', 'Groups')}</div>
                   <ul className="link-rows">
                     {groups.map((g) => (
                       <LinkRow key={g.id} hub={id} node={g} wired={wiredIds.has(g.id)} />
@@ -214,9 +218,9 @@ export function OrchestratorCard({ id, data, selected }: NodeProps<OrchestratorN
                   </ul>
                 </>
               )}
-              <div className="orch-section">Konsollar</div>
+              <div className="orch-section">{L('Konsollar', 'Consoles')}</div>
               {cards.length === 0 ? (
-                <p className="orch-link-none">Bu iş sahəsində konsol yoxdur. «+» ilə yarat.</p>
+                <p className="orch-link-none">{L('Bu workspace-də konsol yoxdur. «+» ilə yarat.', 'No consoles in this workspace. Add one with «+».')}</p>
               ) : (
                 <ul className="link-rows">
                   {cards.map((c) => (
@@ -230,14 +234,14 @@ export function OrchestratorCard({ id, data, selected }: NodeProps<OrchestratorN
               <span className="orch-empty-mark">
                 <Workflow size={22} strokeWidth={1.8} />
               </span>
-              <strong>Agent bağlı deyil</strong>
-              <p>Yeni agent yarat və ya «Bağla» bas, sonra lövhədə konsolları və qrupları seç.</p>
+              <strong>{L('Agent bağlı deyil', 'No agent wired')}</strong>
+              <p>{L('Yeni agent yarat və ya «Bağla» bas, sonra lövhədə konsolları və qrupları seç.', 'Add a new agent, or press «Wire» and pick consoles and groups on the board.')}</p>
               <div className="orch-empty-actions">
                 <button type="button" className="button button-accent" onClick={() => board.spawnFor(id)} data-testid="orch-spawn">
-                  <Plus size={13} /> {board.nextAgentLabel} yarat
+                  <Plus size={13} /> {L(`${board.nextAgentLabel} yarat`, `Add ${board.nextAgentLabel}`)}
                 </button>
                 <button type="button" className="button" onClick={() => board.setLinking(id)}>
-                  <Cable size={13} /> Bağla
+                  <Cable size={13} /> {L('Bağla', 'Wire')}
                 </button>
               </div>
             </div>
@@ -265,7 +269,7 @@ export function OrchestratorCard({ id, data, selected }: NodeProps<OrchestratorN
         </div>
         <div className="orch-input nodrag">
           <CommandInput
-            placeholder={everyone.length ? `${everyone.length} agentə əmr · @ad birinə` : 'Sına: «spawn 2 claude»'}
+            placeholder={everyone.length ? L(`${everyone.length} agentə əmr · @ad birinə`, `A command to ${everyone.length} agents · @name for one`) : L('Sına: «spawn 2 claude»', 'Try: «spawn 2 claude»')}
             handles={board.shape.handles}
             onSubmit={(text) => board.orchestrate(id, text)}
             testId="orch-input"

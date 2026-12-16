@@ -10,7 +10,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fail, quickAdd, scenario, screenText, until } from './harness.mjs'
+import { fail, quickAdd, scenario, screenText, typeIn, until } from './harness.mjs'
 
 await scenario(
   'docs',
@@ -97,7 +97,7 @@ await scenario(
     await quickAdd(page, 'shell')
     await until('a shell', async () => (await cards.count()) === 1)
     await until('live', async () => (await cards.first().getAttribute('data-phase')) !== 'connecting')
-    await page.keyboard.type('cat\n')
+    await typeIn(cards.first(), 'cat\n')
     await cards.first().locator('.card-name').click()
     await until('picked', async () => (await page.locator('.react-flow__node.selected').count()) === 1)
     await page.getByTestId('docs-toggle').click()

@@ -55,8 +55,10 @@ mod files;
 mod loops;
 mod projects;
 mod sessions;
+mod speech;
 mod usage;
 mod tree;
+pub mod web;
 
 use std::ffi::OsString;
 use std::future::Future;
@@ -95,7 +97,8 @@ const EXIT_CODE_WAIT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Built web UI served at `/`, if any.
+    /// Built web UI served at `/`: this folder, or the board built into the
+    /// binary when it is not a folder (S-82). `None`: no UI.
     pub web_dir: Option<PathBuf>,
     /// Working directory for terminals that do not name one.
     pub default_cwd: PathBuf,
@@ -124,6 +127,31 @@ struct AppState {
     usage: Arc<usage::Usage>,
     /// The task folder `/mcp` works on; the board only reads it.
     tasks: Option<Arc<Vault>>,
+    /// When `/mcp` last heard from each terminal and agent (S-46); `None`: no `/mcp`.
+    mcp_seen: Option<pitwall_mcp::Seen>,
+    /// How long a new terminal's CLI has to reach `/mcp` before it counts as
+    /// without the board tools (`PITWALL_MCP_GRACE_MS`, 20 s).
+    mcp_grace_ms: u64,
+}
+
+/// How long a CLI has to reach `/mcp` after it starts, unless `PITWALL_MCP_GRACE_MS` says.
+const MCP_GRACE_MS: u64 = 20_000;
+
+/// Whether the CLI of a terminal has the board tools (S-46). A request that
+/// named the terminal decides. A CLI that does not name its terminal (agy,
+/// codex) counts once its agent has been heard from since the terminal
+/// started; one that does (claude) only by its terminal's own requests.
+fn tools_of(info: &sessions::Info, seen: Option<&pitwall_mcp::Seen>, grace_ms: u64, now_ms: u64) -> sessions::Tools {
+    let Some(seen) = seen else { return sessions::Tools::Off };
+    let by_name = !seen.names_terminals(&info.agent) && seen.agent(&info.agent).is_some_and(|at| at >= info.started_ms);
+    let heard = seen.session(&info.id).is_some() || by_name;
+    if heard {
+        sessions::Tools::Yes
+    } else if now_ms.saturating_sub(info.started_ms) < grace_ms {
+        sessions::Tools::Waiting
+    } else {
+        sessions::Tools::No
+    }
 }
 
 /// Variables that Claude Code sets in its own children. When `pitwall serve` is
@@ -182,6 +210,8 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken) -> Rou
         }));
     }
     let projects = projects::Projects::load(&config.default_cwd, config.board.clone());
+    let mcp_seen = mcp.as_ref().map(|_| pitwall_mcp::Seen::default());
+    let mcp_grace_ms = std::env::var("PITWALL_MCP_GRACE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(MCP_GRACE_MS);
     let state = Arc::new(AppState {
         config,
         allowed_origins: allowed_origins.clone(),
@@ -194,6 +224,8 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken) -> Rou
         projects,
         usage: Arc::default(),
         tasks,
+        mcp_seen: mcp_seen.clone(),
+        mcp_grace_ms,
     });
     let api = Router::new()
         .route("/api/agents", get(list_agents))
@@ -211,6 +243,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken) -> Rou
         .route("/api/tasks/{id}", get(read_task))
         .route("/api/tasks/{id}/review", post(review_task))
         .route("/api/usage", get(usage_report))
+        .route("/api/speech", get(speech_status).post(speech_text).layer(DefaultBodyLimit::max(speech::MAX_BYTES + 1)))
         .route("/api/projects", get(projects_list).delete(project_close))
         .route("/api/projects/open", post(project_open))
         .route("/api/loops", get(loops_list).post(loop_start))
@@ -221,12 +254,13 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken) -> Rou
         .route("/api/desk/{id}", post(desk_answer))
         .layer(middleware::from_fn_with_state(Arc::clone(&state), same_origin_only));
     let mut app = Router::new().route("/ws/term", get(term_ws)).merge(api).with_state(state);
-    if let Some(mcp) = mcp {
-        app = app.merge(pitwall_mcp::router(mcp, allowed_origins, streams));
+    if let (Some(mcp), Some(seen)) = (mcp, mcp_seen) {
+        app = app.merge(pitwall_mcp::router_seen(mcp, allowed_origins, streams, seen));
     }
     match web_dir {
-        Some(dir) => app.fallback_service(ServeDir::new(dir)),
-        None => app,
+        Some(dir) if dir.is_dir() => app.fallback_service(ServeDir::new(dir)),
+        Some(_) if web::built_in() => app.fallback(web::serve),
+        _ => app,
     }
 }
 
@@ -646,7 +680,12 @@ async fn start_session(State(state): State<Arc<AppState>>, Json(new): Json<NewSe
 }
 
 async fn list_sessions(State(state): State<Arc<AppState>>) -> Json<Vec<sessions::Info>> {
-    Json(state.sessions.list())
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let mut list = state.sessions.list();
+    for info in &mut list {
+        info.tools = tools_of(info, state.mcp_seen.as_ref(), state.mcp_grace_ms, now);
+    }
+    Json(list)
 }
 
 async fn close_session(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath<String>) -> Response {
@@ -843,6 +882,46 @@ async fn write_board(
 #[derive(Debug, Deserialize)]
 struct UsageQuery {
     days: Option<u32>,
+}
+
+/// Whether the microphone can use Whisper here (T-106), and which model.
+async fn speech_status() -> Response {
+    match speech::find() {
+        Ok(whisper) => Json(json!({ "engine": "whisper.cpp", "model": whisper.model_name() })).into_response(),
+        Err(missing) => Json(json!({ "engine": null, "missing": missing })).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SpeechQuery {
+    lang: Option<String>,
+}
+
+/// Recorded speech in, its text out: `POST /api/speech?lang=az-AZ` with the
+/// audio as the body (what the browser's recorder made, any format ffmpeg reads).
+async fn speech_text(Query(query): Query<SpeechQuery>, body: Bytes) -> Response {
+    let tag = query.lang.unwrap_or_else(|| "az-AZ".into());
+    let Some(language) = speech::language(&tag) else {
+        return reject(StatusCode::BAD_REQUEST, format!("'{tag}' is not a language"));
+    };
+    if body.is_empty() {
+        return reject(StatusCode::BAD_REQUEST, "no audio was sent");
+    }
+    if body.len() > speech::MAX_BYTES {
+        return reject(StatusCode::PAYLOAD_TOO_LARGE, format!("the recording may be at most {} MiB", speech::MAX_BYTES >> 20));
+    }
+    let whisper = match speech::find() {
+        Ok(whisper) => whisper,
+        Err(missing) => return reject(StatusCode::SERVICE_UNAVAILABLE, missing),
+    };
+    let started = std::time::Instant::now();
+    match speech::transcribe(&whisper, &body, &language).await {
+        Ok(text) => {
+            tracing::info!(bytes = body.len(), %language, ms = started.elapsed().as_millis() as u64, "speech read");
+            Json(json!({ "text": text })).into_response()
+        }
+        Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+    }
 }
 
 /// What each CLI has used over the last `days` days (default 14), from its
@@ -1099,6 +1178,42 @@ async fn review_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn terminal(id: &str, agent: &str, started_ms: u64) -> sessions::Info {
+        sessions::Info {
+            id: id.into(),
+            agent: agent.into(),
+            pid: None,
+            status: sessions::Status::Idle,
+            exit_code: None,
+            yolo: false,
+            resumed: false,
+            started_ms,
+            quiet_ms: 0,
+            tools: sessions::Tools::Off,
+        }
+    }
+
+    #[test]
+    fn a_terminal_has_the_board_tools_once_its_cli_is_heard_from() {
+        use sessions::Tools::{No, Off, Waiting, Yes};
+        let seen = pitwall_mcp::Seen::default();
+        let codex = terminal("c0", "codex", 1_000);
+        assert_eq!(tools_of(&codex, None, 20_000, 2_000), Off, "no `/mcp` on this server");
+        assert_eq!(tools_of(&codex, Some(&seen), 20_000, 2_000), Waiting, "a CLI asks for its tools as it starts");
+        assert_eq!(tools_of(&codex, Some(&seen), 20_000, 30_000), No);
+        // codex does not name its terminal: its token counts, but only after the terminal started.
+        seen.record_at("codex", None, 500);
+        assert_eq!(tools_of(&codex, Some(&seen), 20_000, 30_000), No, "heard from before this terminal started");
+        seen.record_at("codex", None, 1_200);
+        assert_eq!(tools_of(&codex, Some(&seen), 20_000, 30_000), Yes);
+        // claude names its terminal: another claude terminal's requests do not count for this one.
+        let claude = terminal("a1", "claude", 1_000);
+        seen.record_at("claude", Some("b2"), 1_500);
+        assert_eq!(tools_of(&claude, Some(&seen), 20_000, 30_000), No);
+        seen.record_at("claude", Some("a1"), 1_600);
+        assert_eq!(tools_of(&claude, Some(&seen), 20_000, 30_000), Yes);
+    }
 
     fn args(agent: &str, yolo: bool) -> Vec<String> {
         args_with(agent, yolo, false)

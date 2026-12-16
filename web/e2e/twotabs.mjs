@@ -28,7 +28,7 @@ await scenario('twotabs', Number(process.env.ORCH_E2E_PORT ?? 7806), async ({ pa
 
   // A and B: two tabs of one browser (one context). The harness's own page is C, another browser.
   const browser = page.context().browser()
-  const same = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const same = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'az-AZ' })
   const a = await same.newPage()
   await a.goto(url)
   const b = await same.newPage()

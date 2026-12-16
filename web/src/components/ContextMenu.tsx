@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { BringToFront, ClipboardPaste, Copy, CopyPlus, Crown, Globe, Group, ImagePlus, Shapes, StickyNote, Trash, type LucideIcon } from 'lucide-react'
 import type { AgentIcon } from '../logos'
+import { L } from '../i18n'
 
 /**
  * The right-click menus (T-074). On empty board a ring of round buttons
@@ -57,21 +58,21 @@ export function RadialMenu(props: {
   useDismiss(box, props.onClose)
   const items: Item<RingAction>[] = [
     { action: 'agent', label: props.agentLabel, icon: props.agentIcon },
-    { action: 'note', label: 'Qeyd', icon: StickyNote },
-    { action: 'image', label: 'Şəkil', icon: ImagePlus },
-    { action: 'web', label: 'Veb', icon: Globe },
-    { action: 'shape', label: 'Fiqur', icon: Shapes },
-    { action: 'paste', label: 'Yapışdır', icon: ClipboardPaste, off: props.canPaste ? undefined : 'Əvvəl Ctrl+C ilə kopyala' },
-    { action: 'group', label: 'Qrup', icon: Group, off: props.canGroup ? undefined : 'Əvvəl kartları seç' },
+    { action: 'note', label: L('Qeyd', 'Note'), icon: StickyNote },
+    { action: 'image', label: L('Şəkil', 'Image'), icon: ImagePlus },
+    { action: 'web', label: L('Veb', 'Web'), icon: Globe },
+    { action: 'shape', label: L('Fiqur', 'Shape'), icon: Shapes },
+    { action: 'paste', label: L('Yapışdır', 'Paste'), icon: ClipboardPaste, off: props.canPaste ? undefined : L('Əvvəl Ctrl+C ilə kopyala', 'Copy with Ctrl+C first') },
+    { action: 'group', label: L('Qrup', 'Group'), icon: Group, off: props.canGroup ? undefined : L('Əvvəl kartları seç', 'Select cards first') },
   ]
   const reach = RADIUS + BUTTON / 2 + 8
   const cx = Math.min(Math.max(props.x, reach), window.innerWidth - reach)
   const cy = Math.min(Math.max(props.y, reach), window.innerHeight - reach - 24)
   const shown = items.find((item) => item.action === hover)
   return (
-    <div ref={box} className="radial" style={{ left: cx, top: cy }} data-testid="radial-menu" role="menu" aria-label="Lövhə menyusu">
+    <div ref={box} className="radial" style={{ left: cx, top: cy }} data-testid="radial-menu" role="menu" aria-label={L('Lövhə menyusu', 'Board menu')}>
       <div className="radial-hub" aria-hidden>
-        <span className="radial-hub-label">{shown ? (shown.off ?? shown.label) : 'Əlavə et'}</span>
+        <span className="radial-hub-label">{shown ? (shown.off ?? shown.label) : L('Əlavə et', 'Add')}</span>
       </div>
       {items.map((item, i) => {
         const angle = -Math.PI / 2 + (i * 2 * Math.PI) / items.length
@@ -141,14 +142,14 @@ export function NodeMenu(props: {
     setAt({ x: Math.min(props.x, window.innerWidth - width - 8), y: Math.min(props.y, window.innerHeight - height - 8) })
   }, [props.x, props.y])
   const items: (Item<NodeAction> & { keys?: string; danger?: boolean })[] = [
-    { action: 'duplicate', label: 'Dublikat', icon: CopyPlus, keys: 'Ctrl+D' },
-    { action: 'copy', label: 'Kopyala', icon: Copy, keys: 'Ctrl+C' },
-    { action: 'front', label: 'Önə gətir', icon: BringToFront },
-    ...(props.canMain && !props.isMain ? [{ action: 'main' as const, label: 'Main et', icon: Crown }] : []),
-    ...(props.canDelete ? [{ action: 'delete' as const, label: 'Sil', icon: Trash, keys: 'Delete', danger: true }] : []),
+    { action: 'duplicate', label: L('Dublikat', 'Duplicate'), icon: CopyPlus, keys: 'Ctrl+D' },
+    { action: 'copy', label: L('Kopyala', 'Copy'), icon: Copy, keys: 'Ctrl+C' },
+    { action: 'front', label: L('Önə gətir', 'Bring to front'), icon: BringToFront },
+    ...(props.canMain && !props.isMain ? [{ action: 'main' as const, label: L('Main et', 'Make Main'), icon: Crown }] : []),
+    ...(props.canDelete ? [{ action: 'delete' as const, label: L('Sil', 'Delete'), icon: Trash, keys: 'Delete', danger: true }] : []),
   ]
   return (
-    <div ref={box} className="node-menu" style={{ left: at.x, top: at.y }} data-testid="node-menu" role="menu" aria-label={`${props.name} menyusu`}>
+    <div ref={box} className="node-menu" style={{ left: at.x, top: at.y }} data-testid="node-menu" role="menu" aria-label={L(`${props.name} menyusu`, `${props.name} menu`)}>
       <div className="node-menu-title">{props.name}</div>
       {items.map((item, i) => {
         const Icon = item.icon

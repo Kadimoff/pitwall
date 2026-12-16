@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, BookOpen, ChevronRight, FileText, Folder, FolderOpen, Lock, Pencil, RotateCw, Save, Send, X } from 'lucide-react'
 import { ApiError, api, describe, type DocNote, type DocText } from '../api'
 import { NoteView, splitFrontmatter } from '../markdown'
+import { L } from '../i18n'
+import { usePanelWidth } from './PanelResize'
 
 /** A note's name as [[links]] write it: the file name without `.md`. */
 const nameOf = (path: string) => path.replace(/\.md$/i, '').split('/').pop() ?? path
@@ -40,6 +42,8 @@ export function factsOf(text: string): string {
  * never overwritten; the tasks and journal, kept by the server, are read-only.
  */
 export function DocsPanel({ onClose, onPush }: { onClose: () => void; onPush: (text: string) => Promise<string> }) {
+  // Its left edge widens it, remembered (S-122).
+  const { panelRef, style: widthStyle, handle } = usePanelWidth<HTMLElement>('orch.docsWidth', 460, () => 460, 'docs-resize')
   const [notes, setNotes] = useState<DocNote[] | null>(null)
   const [off, setOff] = useState(false)
   const [error, setError] = useState('')
@@ -88,9 +92,9 @@ export function DocsPanel({ onClose, onPush }: { onClose: () => void; onPush: (t
       const saved = await api.saveNote(note.path, draft, note.version)
       setNote({ ...note, text: draft, version: saved.version })
       setDraft(null)
-      setStatus({ text: 'Saxlanıldı', kind: 'ok' })
+      setStatus({ text: L('Saxlanıldı', 'Saved'), kind: 'ok' })
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) setStatus({ text: 'Qeyd sən redaktə edərkən dəyişib; saxlanmadı.', kind: 'conflict' })
+      if (err instanceof ApiError && err.status === 409) setStatus({ text: L('Qeyd sən redaktə edərkən dəyişib; saxlanmadı.', 'The note changed while you edited it; not saved.'), kind: 'conflict' })
       else setStatus({ text: describe(err), kind: 'error' })
     }
   }, [note, draft])
@@ -144,29 +148,35 @@ export function DocsPanel({ onClose, onPush }: { onClose: () => void; onPush: (t
   const parts = note ? splitFrontmatter(note.text) : null
 
   return (
-    <aside className="files docs" aria-label="Sənədlər" data-testid="docs">
+    <aside className="files docs" aria-label={L('Sənədlər', 'Notes')} data-testid="docs" ref={panelRef} style={widthStyle}>
+      {handle}
       <header className="mission-head">
         <BookOpen size={15} />
-        <span className="mission-title">Sənədlər</span>
+        <span className="mission-title">{L('Sənədlər', 'Notes')}</span>
         <span className="mission-sub">vault</span>
-        <button type="button" className="icon-button" onClick={load} title="Yenilə" aria-label="Yenilə" data-testid="docs-refresh">
+        <button type="button" className="icon-button" onClick={load} title={L('Yenilə', 'Reload')} aria-label={L('Yenilə', 'Reload')} data-testid="docs-refresh">
           <RotateCw size={13} />
         </button>
-        <button type="button" className="icon-button" onClick={onClose} title="Bağla" aria-label="Bağla">
+        <button type="button" className="icon-button" onClick={onClose} title={L('Bağla', 'Close')} aria-label={L('Bağla', 'Close')}>
           <X size={15} />
         </button>
       </header>
-      {off && <p className="tasks-note">Bu server vault olmadan işləyir: <code>orch serve --local</code> ilə başlat.</p>}
+      {off && (
+        <p className="tasks-note">
+          {L('Bu server vault olmadan işləyir: başlatmaq üçün', 'This server runs without a vault: start it with')} <code>pitwall serve --local</code>
+          {L(' işlət.', '.')}
+        </p>
+      )}
       {error && <p className="tasks-note tasks-error">{error}</p>}
-      <input className="docs-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Qeyd axtar…" aria-label="Qeyd axtar" data-testid="docs-search" />
+      <input className="docs-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={L('Qeyd axtar…', 'Find a note…')} aria-label={L('Qeyd axtar', 'Find a note')} data-testid="docs-search" />
       <ul className="files-tree files-ul docs-tree" data-testid="docs-tree">
-        {notes === null && !error ? <li className="tasks-note">Yüklənir…</li> : found ? found.map(row) : folder(treeOf(notes ?? []), '')}
+        {notes === null && !error ? <li className="tasks-note">{L('Yüklənir…', 'Loading…')}</li> : found ? found.map(row) : folder(treeOf(notes ?? []), '')}
       </ul>
       {note && parts && (
         <section className="docs-note" data-testid="doc-note" data-path={note.path}>
           <div className="docs-bar">
             {back.length > 0 && (
-              <button type="button" className="icon-button" title="Geri" aria-label="Geri" onClick={() => {
+              <button type="button" className="icon-button" title={L('Geri', 'Back')} aria-label={L('Geri', 'Back')} onClick={() => {
                 const prev = back[back.length - 1]
                 setBack((b) => b.slice(0, -1))
                 void show(prev)
@@ -179,13 +189,13 @@ export function DocsPanel({ onClose, onPush }: { onClose: () => void; onPush: (t
               <button
                 type="button"
                 className="icon-button"
-                title="Faktları lövhədə seçilmiş konsollara göndər"
-                aria-label="Konsollara göndər"
+                title={L('Faktları lövhədə seçilmiş konsollara göndər', 'Send the facts to the consoles selected on the board')}
+                aria-label={L('Konsollara göndər', 'Send to the consoles')}
                 onClick={async () => {
                   const facts = factsOf(note.text)
-                  if (!facts) return setStatus({ text: 'Qeyddə göndəriləcək fakt yoxdur', kind: 'error' })
-                  const problem = await onPush(`[Pitwall yaddaş · ${nameOf(note.path)}]: ${facts}`)
-                  setStatus(problem ? { text: problem, kind: 'error' } : { text: 'Seçilmiş konsollara göndərildi', kind: 'ok' })
+                  if (!facts) return setStatus({ text: L('Qeyddə göndəriləcək fakt yoxdur', 'The note has no facts to send'), kind: 'error' })
+                  const problem = await onPush(`[${L('Pitwall yaddaş', 'Pitwall memory')} · ${nameOf(note.path)}]: ${facts}`)
+                  setStatus(problem ? { text: problem, kind: 'error' } : { text: L('Seçilmiş konsollara göndərildi', 'Sent to the selected consoles'), kind: 'ok' })
                 }}
                 data-testid="doc-push"
               >
@@ -193,15 +203,15 @@ export function DocsPanel({ onClose, onPush }: { onClose: () => void; onPush: (t
               </button>
             )}
             {note.readonly ? (
-              <span className="docs-ro" title="Bu qovluğu server yazır" data-testid="doc-readonly">
-                <Lock size={11} /> yalnız oxunur
+              <span className="docs-ro" title={L('Bu qovluğu server yazır', 'The server writes this folder')} data-testid="doc-readonly">
+                <Lock size={11} /> {L('yalnız oxunur', 'read-only')}
               </span>
             ) : draft === null ? (
-              <button type="button" className="icon-button" title="Redaktə et" aria-label="Redaktə et" onClick={() => setDraft(note.text)} data-testid="doc-edit">
+              <button type="button" className="icon-button" title={L('Redaktə et', 'Edit')} aria-label={L('Redaktə et', 'Edit')} onClick={() => setDraft(note.text)} data-testid="doc-edit">
                 <Pencil size={13} />
               </button>
             ) : (
-              <button type="button" className="icon-button" title="Saxla (Ctrl+S)" aria-label="Saxla" onClick={() => void save()} data-testid="doc-save">
+              <button type="button" className="icon-button" title={L('Saxla (Ctrl+S)', 'Save (Ctrl+S)')} aria-label={L('Saxla', 'Save')} onClick={() => void save()} data-testid="doc-save">
                 <Save size={13} />
               </button>
             )}
@@ -211,7 +221,7 @@ export function DocsPanel({ onClose, onPush }: { onClose: () => void; onPush: (t
               {status.text}
               {status.kind === 'conflict' && (
                 <button type="button" className="chip-button" onClick={() => void show(note.path)} data-testid="doc-reload">
-                  Yenidən yüklə
+                  {L('Yenidən yüklə', 'Load again')}
                 </button>
               )}
             </p>

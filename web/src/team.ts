@@ -3,7 +3,8 @@
 // a lead starts its workers beside its orchestrator, and «Səliqəyə sal»
 // puts each orchestrator in the middle of its team.
 
-import { agentOf } from './agents'
+import { CONNECTABLE } from './mainAgent'
+import { agentOf, type AgentId } from './agents'
 import type { SessionInfo } from './api'
 import {
   CARD_H,
@@ -23,6 +24,7 @@ import {
   type Wire,
 } from './board'
 import { liveOf } from './motion'
+import { L } from './i18n'
 
 /** Room between an orchestrator and its team, and between cards. */
 export const TEAM_GAP = 96
@@ -256,13 +258,29 @@ export function tidyTeams(nodes: readonly BoardNode[], edges: readonly Wire[], t
  * What the main agent reads with the person's first task (T-072). One line,
  * so the Enter after it sends it whole.
  */
-export function mainBrief(task: string): string {
-  return [
-    'Sən bu lövhənin əsas agentisən (Main).',
-    'İşi təkbaşına görmə: əvvəl board_status-a bax, sonra tapşırığı müstəqil hissələrə böl.',
-    'Hər hissə üçün spawn_agent ilə bir agent aç: name onun rolu olsun (məsələn «Backend», «Frontend», «Test»), agent claude və ya codex, prompt isə o hissənin dəqiq işi və bitəndə sənə send_message ilə hesabat verməsi.',
-    'Agentlər icazə soruşmadan işləyir. Onları read_terminal və send_message ilə izlə, ilişəni istiqamətləndir, nəticələri birləşdir və insana qısa yekun yaz. Yalnız əsl qərar lazım olanda ask_human işlət.',
-    'spawn_agent alətin yoxdursa, bunu dərhal de: insan «orch connect claude --apply» işlətməlidir.',
-    `Tapşırıq: ${task.replace(/\s+/g, ' ').trim()}`,
-  ].join(' ')
+export function mainBrief(task: string, agent: AgentId): string {
+  const said = task.replace(/\s+/g, ' ').trim()
+  const connect = CONNECTABLE.includes(agent)
+  return L(
+    [
+      'Sən bu lövhənin əsas agentisən (Main).',
+      'İşi təkbaşına görmə: əvvəl board_status-a bax, sonra tapşırığı müstəqil hissələrə böl.',
+      'Hər hissə üçün spawn_agent ilə bir agent aç: name onun rolu olsun (məsələn «Backend», «Frontend», «Test»), agent claude, codex və ya agy, prompt isə o hissənin dəqiq işi və bitəndə sənə send_message ilə hesabat verməsi.',
+      'Agentlər icazə soruşmadan işləyir. Onları read_terminal və send_message ilə izlə, ilişəni istiqamətləndir, nəticələri birləşdir və insana qısa yekun yaz. Yalnız əsl qərar lazım olanda ask_human işlət.',
+      connect
+        ? `spawn_agent alətin yoxdursa, bunu dərhal de: insan «pitwall connect ${agent} --apply» işlətməlidir.`
+        : 'spawn_agent alətin yoxdursa, bunu dərhal de: «pitwall connect» bu CLI-ı tanımır, insan Pitwall-un MCP serverini (/mcp) ona özü qoşmalıdır.',
+      `Tapşırıq: ${said}`,
+    ].join(' '),
+    [
+      'You are the main agent of this board (Main).',
+      'Do not do the work alone: look at board_status first, then split the task into independent parts.',
+      'For each part open an agent with spawn_agent: name is its role (e.g. «Backend», «Frontend», «Test»), agent is claude, codex or agy, and prompt is the exact work of that part plus a report to you with send_message when done.',
+      'The agents work without asking for permission. Watch them with read_terminal and send_message, steer the one that is stuck, put the results together and write the human a short summary. Use ask_human only when a real decision is needed.',
+      connect
+        ? `If you have no spawn_agent tool, say so at once: the human has to run «pitwall connect ${agent} --apply».`
+        : 'If you have no spawn_agent tool, say so at once: «pitwall connect» does not know this CLI, so the human has to connect Pitwall’s MCP server (/mcp) to it by hand.',
+      `Task: ${said}`,
+    ].join(' '),
+  )
 }

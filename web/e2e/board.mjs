@@ -2,75 +2,70 @@
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/board.mjs
 //
-// Starts its own `orch serve` on a spare port with a throwaway board, so the
-// board you use is left alone. Needs a Chromium for Playwright
-// (`npx playwright install chromium`). Screenshots go to $ORCH_E2E_SHOTS.
+// Runs in the shared harness (S-114, T-119): its own server on a spare port
+// with a throwaway board, a fake claude, and no usage or Whisper from this
+// machine. Screenshots go to $ORCH_E2E_SHOTS/board.
 
-import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { intoTerminal, quickAdd } from './harness.mjs'
+import { readFileSync } from 'node:fs'
+import { fail, intoTerminal, quickAdd, scenario, screenText, sleep, until } from './harness.mjs'
 
-const root = new URL('../..', import.meta.url).pathname
-const port = Number(process.env.ORCH_E2E_PORT ?? 7790)
-const url = `http://127.0.0.1:${port}`
-const work = mkdtempSync(join(tmpdir(), 'orch-e2e-'))
-const shots = process.env.ORCH_E2E_SHOTS ?? join(tmpdir(), 'orch-e2e-shots')
-mkdirSync(shots, { recursive: true })
-const board = join(work, 'board.canvas')
-const second = spawnSync('sh', ['-c', 'command -v claude'], { encoding: 'utf8' }).status === 0 ? 'claude' : 'codex'
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-const step = (text) => console.log(`· ${text}`)
-
-function fail(message) {
-  throw new Error(message)
-}
-
-async function until(what, check, timeout = 15000) {
-  const end = Date.now() + timeout
-  for (;;) {
-    const value = await check()
-    if (value) return value
-    if (Date.now() > end) fail(`timed out: ${what}`)
-    await sleep(150)
-  }
-}
-
-const server = spawn(
-  join(root, 'target/debug/pitwall'),
-  ['serve', '--local', '--port', String(port), '--board', board, '--tasks', join(work, 'no-tasks'), '--web-dir', join(root, 'web/dist')],
-  { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] },
-)
-let serverLog = ''
-server.stderr.on('data', (chunk) => (serverLog += chunk))
-
-const browser = await chromium.launch()
-try {
-  await until('server', () => fetch(`${url}/api/sessions`).then((r) => r.ok, () => false))
-  const page = await browser.newPage({ viewport: { width: 1600, height: 960 } })
-  const errors = []
-  page.on('pageerror', (error) => errors.push(error.message))
-
+await scenario('board', Number(process.env.ORCH_E2E_PORT ?? 7790), async ({ page, board, shot, step }) => {
   const cards = page.locator('[data-testid="terminal-card"]')
-  const screenText = (card) => card.locator('.xterm-rows').innerText()
 
-  await page.goto(url)
   await page.getByTestId('empty').waitFor()
-  await page.screenshot({ path: join(shots, '1-empty.png') })
-  step('empty board shows the spawn panel and the empty state')
+  // The usage labels read an empty folder, never this machine's CLI logs (S-114).
+  await sleep(800)
+  if ((await page.getByTestId('usage-label').count()) !== 0) fail(`the top bar shows usage: ${await page.locator('.usage-labels').innerText()}`)
+  await shot('1-empty.png')
+  step('empty board shows the spawn panel and the empty state; no usage from this machine in the top bar')
+
+  // S-49 (T-127): the welcome card lies on the board, it does not cover it:
+  // the wheel, Ctrl+wheel and a drag over it move the board under it.
+  {
+    const camera = () => page.locator('.react-flow__viewport').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform))
+    const welcome = page.getByTestId('empty')
+    const title = await welcome.locator('h2').boundingBox()
+    const start = await camera()
+    await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2)
+    await page.mouse.wheel(0, 120)
+    await until('the wheel over the welcome card moves the board', async () => (await camera()).f !== start.f, 3000)
+    await page.mouse.wheel(0, -120)
+    await until('and back', async () => Math.abs((await camera()).f - start.f) < 1, 3000)
+    await page.keyboard.down('Control')
+    await page.mouse.wheel(0, -200)
+    await page.keyboard.up('Control')
+    await until('Ctrl+wheel over it zooms the board', async () => (await page.getByTestId('zoom-value').innerText()) !== '100%', 3000)
+    await page.getByTestId('zoom-value').click()
+    await until('back to 100%', async () => (await page.getByTestId('zoom-value').innerText()) === '100%', 3000)
+    // From the card's own edge (its padding, not a button), sideways and down.
+    const card = await welcome.boundingBox()
+    const before = await camera()
+    const from = { x: card.x + 10, y: card.y + card.height / 2 }
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x + 90, from.y + 60, { steps: 8 })
+    const panned = await camera()
+    await shot('1b-panned-from-welcome.png')
+    await page.mouse.move(from.x, from.y, { steps: 8 })
+    await page.mouse.up()
+    if (Math.abs(panned.e - before.e - 90) > 3 || Math.abs(panned.f - before.f - 60) > 3) fail(`a drag over the welcome card moved the board by ${panned.e - before.e}, ${panned.f - before.f}`)
+    const back = await camera()
+    if (Math.abs(back.e - before.e) > 1 || Math.abs(back.f - before.f) > 1 || back.a !== 1) fail(`the board did not come back where it was: ${back} vs ${before}`)
+    // It is still a card to read, and its buttons still work (the agent buttons are used below).
+    if (!(await welcome.isVisible())) fail('the welcome card went away')
+    step('the wheel, Ctrl+wheel and a drag over the welcome card move the board under it')
+  }
 
   // Pick an agent, see the ghost, click to place.
-  await page.getByTestId(`spawn-${second}`).click()
+  await page.getByTestId('spawn-claude').click()
   await page.mouse.move(520, 260)
   await page.mouse.move(540, 280)
   await page.getByTestId('ghost').waitFor()
-  await page.screenshot({ path: join(shots, '2-placing.png') })
+  await shot('2-placing.png')
   await page.mouse.click(540, 280)
   await until('first card', async () => (await cards.count()) === 1)
-  step(`${second} card placed where clicked`)
+  await until('the fake claude runs', async () => (await screenText(cards.first())).includes('fake claude'))
+  step('claude card placed where clicked (the fake one: the real CLI is never started)')
 
   // Esc leaves placing mode without a card.
   await page.getByTestId('spawn-shell').click()
@@ -185,7 +180,7 @@ try {
   const build = cards.filter({ has: page.locator('.card-name', { hasText: 'build' }) })
   await build.waitFor()
   await sleep(800) // the board is saved 400 ms after the last change
-  await page.screenshot({ path: join(shots, '3-two-cards.png') })
+  await shot('3-two-cards.png')
   const saved = JSON.parse(readFileSync(board, 'utf8'))
   if (saved.nodes.length !== 2) fail(`board.canvas has ${saved.nodes.length} nodes`)
   step('board.canvas holds both cards')
@@ -234,7 +229,7 @@ try {
   await page.keyboard.type("printf 'ye%s\\n' nidən")
   await page.keyboard.press('Enter')
   await until('the reattached shell answers', async () => (await screenText(build)).includes('yenidən'))
-  await page.screenshot({ path: join(shots, '4-after-reload.png') })
+  await shot('4-after-reload.png')
   step('after reload: same cards, same places, history back, shell still runs')
 
   // Double-click a word at a small zoom: T-003 found xterm picked the wrong cell there.
@@ -265,18 +260,25 @@ try {
   if (!hit) fail(`at ${zoom} a double-click selected nothing on the word's row`)
   const off = Math.abs(hit.x - word.x) + Math.abs(hit.width - word.width)
   if (off > word.width / 4) fail(`at ${zoom} the selection is ${Math.round(off)}px off the word`)
-  await page.screenshot({ path: join(shots, '5-zoomed-out.png') })
+  await shot('5-zoomed-out.png')
   step(`at ${zoom} a double-click selects the word under the mouse`)
 
-  if (errors.length) fail(`page errors: ${errors.join('; ')}`)
-  console.log(`ok — screenshots in ${shots}`)
-} catch (error) {
-  console.error(`FAILED: ${error.message}`)
-  if (serverLog) console.error(serverLog.split('\n').slice(-15).join('\n'))
-  process.exitCode = 1
-} finally {
-  await browser.close()
-  server.kill('SIGINT')
+  // S-113 (T-118): a new workspace opens at 100%, not at this one's zoom.
+  await page.getByRole('button', { name: 'Yeni workspace' }).click()
+  await page.getByTestId('empty').waitFor()
   await sleep(300)
-  rmSync(work, { recursive: true, force: true })
-}
+  const fresh = await page.getByTestId('zoom-value').innerText()
+  if (fresh !== '100%') fail(`a new workspace opened at ${fresh}, after ${zoom} in the first`)
+  await quickAdd(page, 'shell')
+  await until('a card in the new workspace', async () => (await cards.count()) === 1)
+  await sleep(300)
+  const drawn = await cards.first().evaluate((el) => [Math.round(el.getBoundingClientRect().width), el.offsetWidth])
+  if (Math.abs(drawn[0] - drawn[1]) > 1) fail(`its first card is drawn ${drawn[0]} px wide for ${drawn[1]} px`)
+  await shot('6-new-workspace.png')
+  await page.getByTestId('tab').first().click()
+  await until('cards back on tab 1', async () => (await cards.count()) === 2)
+  await sleep(300)
+  const back = await page.getByTestId('zoom-value').innerText()
+  if (back !== zoom) fail(`the first workspace came back at ${back}, not ${zoom}`)
+  step(`a new workspace opens at 100% (its first card ${drawn[0]} px, full size); the first keeps ${zoom}`)
+}, { fakeAgents: ['claude'] })

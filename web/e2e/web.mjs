@@ -4,20 +4,31 @@
 // (the wheel still moves the board), selected the page takes clicks; tabs are
 // added, switched and closed; Pitwall's own address and non-http addresses are
 // refused with a reason; after a reload the tabs are back, kept as a JSON
-// Canvas `link` node.
+// Canvas `link` node. The demo game (demo/ilan) keeps its board square and
+// whole in a short window, as a tile shows it (T-110, S-84).
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/web.mjs
 
 import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
-import { fail, scenario, sleep, until } from './harness.mjs'
+import { existsSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { extname, join } from 'node:path'
+import { fail, root, scenario, sleep, until } from './harness.mjs'
 
 const SITE = Number(process.env.ORCH_E2E_SITE ?? 7767)
 const pages = {
   '/a.html': '<!doctype html><title>A</title><body style="font:20px sans-serif"><h1 id="t">Salam A</h1><button id="b" onclick="t.textContent=\'Basıldı\'">bas</button>',
   '/b.html': '<!doctype html><title>B</title><body style="font:20px sans-serif"><h1>Səhifə B</h1>',
 }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css' }
 const site = createServer((req, res) => {
+  // The demo game, as a dev server would give it.
+  const game = req.url.split('?')[0].match(/^\/ilan\/([a-z0-9-]+\.(?:html|js|css))$/)
+  if (game && existsSync(join(root, 'demo/ilan', game[1]))) {
+    res.writeHead(200, { 'content-type': TYPES[extname(game[1])] })
+    res.end(readFileSync(join(root, 'demo/ilan', game[1])))
+    return
+  }
   const body = pages[req.url]
   res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' })
   res.end(body ?? 'yox')
@@ -119,6 +130,46 @@ try {
 
       const real = consoleErrors.filter((e) => !/ERR_CONNECTION_REFUSED|localhost:3000/.test(e))
       if (real.length) fail(`console errors: ${real.join(' | ')}`)
+
+      // The demo game in a short window, as in a tile (T-110, S-84): it squeezed
+      // its board to ~75 px and cut the start card at 480×320.
+      const game = await page.context().browser().newPage({ locale: 'az-AZ' })
+      const gameErrors = []
+      game.on('pageerror', (error) => gameErrors.push(error.message))
+      const shots = join(process.env.ORCH_E2E_SHOTS ?? join(tmpdir(), 'orch-e2e-shots'), 'web')
+      for (const [w, h] of [
+        [480, 320],
+        [320, 240],
+        [520, 900],
+      ]) {
+        await game.setViewportSize({ width: w, height: h })
+        await game.goto(`http://127.0.0.1:${SITE}/ilan/index.html?lang=az`)
+        await until('the start card', async () => (await game.locator('#overlay-title').innerText()) !== '')
+        await sleep(300)
+        const m = await game.evaluate(() => {
+          const box = (selector) => document.querySelector(selector).getBoundingClientRect()
+          const board = box('.board-wrap')
+          const card = box('.overlay-card')
+          const hint = document.getElementById('overlay-hint')
+          const pad = document.querySelector('.dpad').getBoundingClientRect()
+          return {
+            width: board.width,
+            height: board.height,
+            inside: card.top >= board.top - 0.5 && card.bottom <= board.bottom + 0.5 && card.left >= board.left - 0.5 && card.right <= board.right + 0.5,
+            cut: hint.scrollHeight > hint.clientHeight + 1 || hint.scrollWidth > hint.clientWidth + 1,
+            pad: pad.height > 0,
+          }
+        })
+        await game.screenshot({ path: join(shots, `game-${w}x${h}.png`) })
+        const where = `${w}×${h}`
+        if (Math.abs(m.width - m.height) > 1) fail(`${where}: the board is not square (${m.width}×${m.height})`)
+        if (!m.inside || m.cut) fail(`${where}: the start card is cut (inside the board: ${m.inside}, hint cut: ${m.cut})`)
+        if (h < 560 && (m.height < h * 0.55 || m.pad)) fail(`${where}: the board is ${Math.round(m.height)} px of ${h}, the touch pad shown: ${m.pad}`)
+        if (h >= 560 && !m.pad) fail(`${where}: a tall window lost the touch pad`)
+      }
+      await game.close()
+      if (gameErrors.length) fail(`game errors: ${gameErrors.join(' | ')}`)
+      step('the demo game at 480×320 and 320×240: a square board on most of the height, the start card whole, no touch pad; at 520×900 the pad is back')
     },
     { boardText: JSON.stringify(start) },
   )

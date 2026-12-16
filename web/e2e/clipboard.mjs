@@ -8,7 +8,7 @@
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/clipboard.mjs
 
-import { fail, intoTerminal, scenario, sleep, until } from './harness.mjs'
+import { fail, intoTerminal, quickAdd, scenario, sleep, until } from './harness.mjs'
 
 const note = (id, x, y, text, extra = {}) => ({
   id,
@@ -162,6 +162,71 @@ await scenario(
     await page.keyboard.press('Control+v')
     await until('and pasted back', async () => (await groups.count()) === 3 && (await named('shell 1').count()) === 1 && (await named('shell 2').count()) === 1)
     step('Ctrl+X on a group cuts the frame with its cards; Ctrl+V brings them back as «shell 1», «shell 2»')
+
+    // S-39 (T-135): text from elsewhere. It is newer than the nodes copied above, so it wins.
+    const pasteText = (text) =>
+      page.evaluate((text) => {
+        const data = new DataTransfer()
+        data.setData('text/plain', text)
+        document.body.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+      }, text)
+    const middle = { x: 720, y: 450 }
+    const covers = (box) => box && box.x <= middle.x && middle.x <= box.x + box.width && box.y <= middle.y && middle.y <= box.y + box.height
+    const counts = async () => [await notes.count(), await groups.count(), await cards.count(), await page.getByTestId('web').count()]
+    const before2 = await counts()
+    await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 120 } })
+    await pasteText('  Yapışdırılan qeyd\nikinci sətir\nüçüncü sətir  ')
+    await until('a note with the text', async () => (await notes.count()) === before2[0] + 1)
+    const pasted = notes.last()
+    await until('its text', async () => (await pasted.getByTestId('note-body').innerText()).includes('Yapışdırılan qeyd'))
+    if (!(await pasted.getByTestId('note-body').innerText()).includes('üçüncü sətir')) fail(`the note lost a line: «${await pasted.innerText()}»`)
+    if (await page.getByTestId('note-editor').count()) fail('the pasted note opened for editing')
+    if (!covers(await pasted.boundingBox())) fail(`the note is not in the middle of the screen: ${JSON.stringify(await pasted.boundingBox())}`)
+    const after = await counts()
+    if (after[1] !== before2[1] || after[2] !== before2[2]) fail('pasted text also pasted the copied nodes')
+    await sleep(300)
+    await shot('3-pasted-note.png')
+    await page.keyboard.press('Control+z')
+    await until('one undo takes it away', async () => (await notes.count()) === before2[0])
+    await sleep(400)
+    if (JSON.stringify(await counts()) !== JSON.stringify(before2)) fail(`Ctrl+Z took more than the note: ${JSON.stringify(before2)} → ${JSON.stringify(await counts())}`)
+    step('text pasted on the board is a note in the middle of the screen, not opened for editing; the copied nodes stay put; Ctrl+Z takes it away')
+
+    const link = `${url}/yapisdir.html`
+    await pasteText(`${link}\n`)
+    const webs = page.getByTestId('web')
+    await until('a web card', async () => (await webs.count()) === before2[3] + 1)
+    await until('at that address', async () => (await webs.last().getByTestId('web-address').inputValue()) === link)
+    if ((await notes.count()) !== before2[0]) fail('a link became a note as well')
+    if (!covers(await webs.last().boundingBox())) fail('the web card is not in the middle of the screen')
+    await shot('4-pasted-link.png')
+    await page.keyboard.press('Control+z')
+    await until('undone', async () => (await webs.count()) === before2[3])
+    await sleep(400)
+    if (JSON.stringify(await counts()) !== JSON.stringify(before2)) fail(`Ctrl+Z took more than the web card: ${JSON.stringify(before2)} → ${JSON.stringify(await counts())}`)
+    step('a link pasted on the board opens as a web card at that address')
+
+    await pasteText('orch:nodes')
+    await until('the mark pastes the copied nodes', async () => (await groups.count()) === before2[1] + 1)
+    if ((await notes.count()) !== before2[0]) fail('the copy mark became a note')
+    step('the board’s own copy mark still pastes the copied nodes')
+
+    // S-126 (T-136): a paste groups its changes for 1.5 s; a note added by hand
+    // inside that time is a step of its own all the same.
+    const pastedAt = Date.now()
+    await quickAdd(page, 'sticky')
+    await until('a note added by hand', async () => (await notes.count()) === before2[0] + 1)
+    const gap = Date.now() - pastedAt
+    if (gap > 1300) fail(`the note came ${gap} ms after the paste: too late to show anything`)
+    await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 120 } })
+    await until('out of the note', async () => (await page.getByTestId('note-editor').count()) === 0)
+    await page.keyboard.press('Control+z')
+    await until('the first undo takes the note', async () => (await notes.count()) === before2[0])
+    await sleep(400)
+    if ((await groups.count()) !== before2[1] + 1) fail(`the first Ctrl+Z took the pasted nodes with the note (${await groups.count()} groups)`)
+    await page.keyboard.press('Control+z')
+    await until('the second takes the paste', async () => (await groups.count()) === before2[1])
+    step(`a note added ${gap} ms after a paste is its own step: one Ctrl+Z takes the note, the next the paste`)
   },
   { boardText },
 )

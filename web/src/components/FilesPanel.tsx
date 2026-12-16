@@ -4,6 +4,8 @@ import { api, type FsListing, type FsText } from '../api'
 import { languageOf, sizeLabel } from '../code'
 import { CodeView } from './CodeView'
 import { fileProblem } from './CodeCard'
+import { L } from '../i18n'
+import { usePanelWidth } from './PanelResize'
 
 type Dir = { state: 'loading' } | { state: 'ready'; listing: FsListing } | { state: 'error'; message: string }
 type Preview = { path: string } & ({ state: 'loading' } | { state: 'ready'; file: FsText } | { state: 'error'; message: string })
@@ -28,6 +30,8 @@ const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
  * and never shown.
  */
 export function FilesPanel({ focus, onPin, onClose }: { focus: { path: string } | null; onPin: (path: string) => void; onClose: () => void }) {
+  // Its left edge widens it, remembered (S-122).
+  const { panelRef, style: widthStyle, handle } = usePanelWidth<HTMLElement>('orch.filesWidth', 380, () => 380, 'files-resize')
   const [dirs, setDirs] = useState<Map<string, Dir>>(new Map())
   const [open, setOpen] = useState<Set<string>>(storedOpen)
   const [preview, setPreview] = useState<Preview | null>(null)
@@ -78,9 +82,9 @@ export function FilesPanel({ focus, onPin, onClose }: { focus: { path: string } 
 
   const renderDir = (path: string, depth: number): React.ReactNode => {
     const dir = dirs.get(path)
-    if (!dir || dir.state === 'loading') return <li className="files-note" style={{ paddingLeft: 12 + depth * 14 }}>Yüklənir…</li>
+    if (!dir || dir.state === 'loading') return <li className="files-note" style={{ paddingLeft: 12 + depth * 14 }}>{L('Yüklənir…', 'Loading…')}</li>
     if (dir.state === 'error') return <li className="files-note is-error" style={{ paddingLeft: 12 + depth * 14 }}>{dir.message}</li>
-    if (dir.listing.entries.length === 0) return <li className="files-note" style={{ paddingLeft: 12 + depth * 14 }}>Boş qovluq</li>
+    if (dir.listing.entries.length === 0) return <li className="files-note" style={{ paddingLeft: 12 + depth * 14 }}>{L('Boş qovluq', 'Empty folder')}</li>
     return (
       <>
         {dir.listing.entries.map((entry) => {
@@ -95,7 +99,7 @@ export function FilesPanel({ focus, onPin, onClose }: { focus: { path: string } 
                 style={{ paddingLeft: 8 + depth * 14 }}
                 onClick={() => (entry.dir ? toggle(full) : show(full))}
                 onDoubleClick={() => !entry.dir && !entry.secret && onPin(full)}
-                title={entry.secret ? `${full}: sirr ola bilər, göstərilmir` : full}
+                title={entry.secret ? L(`${full}: sirr ola bilər, göstərilmir`, `${full}: may hold a secret, not shown`) : full}
                 data-testid="files-row"
                 data-path={full}
               >
@@ -108,7 +112,7 @@ export function FilesPanel({ focus, onPin, onClose }: { focus: { path: string } 
             </li>
           )
         })}
-        {dir.listing.truncated && <li className="files-note" style={{ paddingLeft: 12 + depth * 14 }}>… daha çox fayl var</li>}
+        {dir.listing.truncated && <li className="files-note" style={{ paddingLeft: 12 + depth * 14 }}>{L('… daha çox fayl var', '… more files')}</li>}
       </>
     )
   }
@@ -116,11 +120,12 @@ export function FilesPanel({ focus, onPin, onClose }: { focus: { path: string } 
   const canPin = preview?.state === 'ready' && !preview.file.binary
 
   return (
-    <aside className="files" aria-label="Fayllar" data-testid="files">
+    <aside className="files" aria-label={L('Fayllar', 'Files')} data-testid="files" ref={panelRef} style={widthStyle}>
+      {handle}
       <header className="mission-head">
         <FolderTree size={15} />
-        <span className="mission-title">Fayllar</span>
-        <span className="mission-sub">yalnız oxumaq üçün</span>
+        <span className="mission-title">{L('Fayllar', 'Files')}</span>
+        <span className="mission-sub">{L('yalnız oxumaq üçün', 'read-only')}</span>
         <button
           type="button"
           className="icon-button"
@@ -128,13 +133,13 @@ export function FilesPanel({ focus, onPin, onClose }: { focus: { path: string } 
             loadDir('')
             for (const path of open) loadDir(path)
           }}
-          title="Yenilə"
-          aria-label="Yenilə"
+          title={L('Yenilə', 'Reload')}
+          aria-label={L('Yenilə', 'Reload')}
           data-testid="files-refresh"
         >
           <RotateCw size={13} />
         </button>
-        <button type="button" className="icon-button" onClick={onClose} title="Bağla" aria-label="Bağla">
+        <button type="button" className="icon-button" onClick={onClose} title={L('Bağla', 'Close')} aria-label={L('Bağla', 'Close')}>
           <X size={15} />
         </button>
       </header>
@@ -153,12 +158,12 @@ export function FilesPanel({ focus, onPin, onClose }: { focus: { path: string } 
               className="files-pin"
               onClick={() => onPin(preview.path)}
               disabled={!canPin}
-              title="Faylı lövhəyə kart kimi sanc"
+              title={L('Faylı lövhəyə kart kimi sanc', 'Pin the file to the board as a card')}
               data-testid="files-pin"
             >
-              <Pin size={12} /> Lövhəyə sanc
+              <Pin size={12} /> {L('Lövhəyə sanc', 'Pin to the board')}
             </button>
-            <button type="button" className="icon-button" onClick={() => setPreview(null)} title="Ön baxışı bağla" aria-label="Ön baxışı bağla">
+            <button type="button" className="icon-button" onClick={() => setPreview(null)} title={L('Ön baxışı bağla', 'Close the preview')} aria-label={L('Ön baxışı bağla', 'Close the preview')}>
               <X size={13} />
             </button>
           </header>
@@ -171,7 +176,7 @@ export function FilesPanel({ focus, onPin, onClose }: { focus: { path: string } 
             )}
             {preview.state === 'ready' &&
               (preview.file.binary ? (
-                <p className="code-problem">İkili fayl: mətn kimi göstərilmir.</p>
+                <p className="code-problem">{L('İkili fayl: mətn kimi göstərilmir.', 'A binary file: not shown as text.')}</p>
               ) : (
                 <CodeView text={preview.file.text} path={preview.path} />
               ))}

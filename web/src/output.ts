@@ -3,6 +3,8 @@
  * terminal starts, and turning what came after it into plain text.
  */
 
+import { L, lang } from './i18n'
+
 /** Lines after a send from which the answer counts as long. */
 export const LONG_LINES = 12
 /** A run this long counts as long whatever its size. */
@@ -80,7 +82,7 @@ export function cleanOutput(lines: readonly string[]): string {
 /** The answer as a Markdown file: a heading, when, and the text in a fence. */
 export function asMarkdown(name: string, text: string, when = new Date()): string {
   const fence = text.includes('```') ? '~~~' : '```'
-  return `# ${name}: çıxış\n\n_${when.toLocaleString('az')}_\n\n${fence}text\n${text}\n${fence}\n`
+  return `# ${name}: ${L('çıxış', 'output')}\n\n_${when.toLocaleString(lang)}_\n\n${fence}text\n${text}\n${fence}\n`
 }
 
 /** A file name for it: the card's name and the time, e.g. `backend-2026-12-15-1645.md`. */

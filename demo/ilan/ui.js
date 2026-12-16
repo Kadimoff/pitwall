@@ -1,3 +1,5 @@
+import { applyWords, t } from './i18n.js';
+
 const KEY_TO_DIR = {
   ArrowUp: 'up',
   KeyW: 'up',
@@ -19,28 +21,28 @@ const KEY_TO_DIR = {
 
 const STATUS_META = {
   ready: {
-    hint: 'Başlamaq üçün ox düyməsi, WASD və ya sürüşdürün',
+    hint: t('readyHint'),
     showKeys: true,
     showSummary: false,
     showRestart: false,
   },
   paused: {
-    title: 'Fasilə',
-    hint: 'Davam etmək üçün Boşluq düyməsini basın',
+    title: t('pause'),
+    hint: t('pausedHint'),
     showKeys: false,
     showSummary: false,
     showRestart: false,
   },
   over: {
-    title: 'Oyun bitdi',
-    hint: 'Yenidən başlamaq üçün Enter və ya R basın',
+    title: t('over'),
+    hint: t('againHint'),
     showKeys: false,
     showSummary: true,
     showRestart: true,
   },
   won: {
-    title: 'Qalib gəldin',
-    hint: 'Yenidən başlamaq üçün Enter və ya R basın',
+    title: t('won'),
+    hint: t('againHint'),
     showKeys: false,
     showSummary: true,
     showRestart: true,
@@ -73,6 +75,7 @@ function triggerClass(el, className, durationMs = 480) {
 }
 
 export function createUI({ onTurn, onPause, onRestart, reducedMotion = false } = {}) {
+  applyWords(document);
   const boardWrap = document.querySelector('.board-wrap');
   const scoreEl = document.getElementById('score');
   const bestEl = document.getElementById('best');
@@ -224,7 +227,7 @@ export function createUI({ onTurn, onPause, onRestart, reducedMotion = false } =
 
     if (pauseBtn) {
       const isPaused = state.status === 'paused';
-      pauseBtn.textContent = isPaused ? 'Davam' : 'Fasilə';
+      pauseBtn.textContent = isPaused ? t('resume') : t('pause');
       pauseBtn.disabled = state.status !== 'playing' && state.status !== 'paused';
     }
 
@@ -244,7 +247,7 @@ export function createUI({ onTurn, onPause, onRestart, reducedMotion = false } =
 
     if (overlayTitleEl && state.status !== lastStatus) {
       if (state.status === 'ready') {
-        overlayTitleEl.replaceChildren(renderWordReveal('İlan'));
+        overlayTitleEl.replaceChildren(renderWordReveal(t('name')));
       } else {
         overlayTitleEl.textContent = meta.title;
       }

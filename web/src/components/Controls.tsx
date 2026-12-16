@@ -3,23 +3,24 @@ import { useReactFlow, useViewport } from '@xyflow/react'
 import { BookOpen, BrushCleaning, FolderTree, Keyboard, LayoutGrid, Layers as LayersIcon, ListChecks, Map as MapIcon, Maximize, Minus, Plus, Radar } from 'lucide-react'
 import { AGENTS, type AgentId } from '../agents'
 import { WaitingBadge } from './MissionMap'
+import { L } from '../i18n'
 
 export function ZoomControls({ onFit }: { onFit: () => void }) {
   const { zoom } = useViewport()
   const flow = useReactFlow()
   return (
     <div className="zoom" aria-label="Zoom">
-      <button type="button" className="icon-button" title="Hamısını göstər" aria-label="Hamısını göstər" onClick={onFit}>
+      <button type="button" className="icon-button" title={L('Hamısını göstər', 'Show everything')} aria-label={L('Hamısını göstər', 'Show everything')} onClick={onFit}>
         <Maximize size={14} />
       </button>
       <span className="zoom-sep" />
-      <button type="button" className="icon-button" title="Kiçilt" aria-label="Kiçilt" onClick={() => flow.zoomOut({ duration: 150 })}>
+      <button type="button" className="icon-button" title={L('Kiçilt', 'Zoom out')} aria-label={L('Kiçilt', 'Zoom out')} onClick={() => flow.zoomOut({ duration: 150 })}>
         <Minus size={14} />
       </button>
-      <button type="button" className="zoom-value" title="100%-ə qaytar" onClick={() => flow.zoomTo(1, { duration: 150 })} data-testid="zoom-value">
+      <button type="button" className="zoom-value" title={L('100%-ə qaytar', 'Back to 100%')} onClick={() => flow.zoomTo(1, { duration: 150 })} data-testid="zoom-value">
         {Math.round(zoom * 100)}%
       </button>
-      <button type="button" className="icon-button" title="Böyüt" aria-label="Böyüt" onClick={() => flow.zoomIn({ duration: 150 })}>
+      <button type="button" className="icon-button" title={L('Böyüt', 'Zoom in')} aria-label={L('Böyüt', 'Zoom in')} onClick={() => flow.zoomIn({ duration: 150 })}>
         <Plus size={14} />
       </button>
     </div>
@@ -27,24 +28,24 @@ export function ZoomControls({ onFit }: { onFit: () => void }) {
 }
 
 const SHORTCUTS: [string, string][] = [
-  ['Təkər', 'lövhəni sürüşdür'],
-  ['Ctrl + təkər', 'zoom'],
-  ['Boş yerdən sürüklə', 'lövhəni tərpət'],
-  ['Shift + sürüklə', 'bir neçə kartı seç'],
-  ['Shift + klik', 'bir neçə kart qoy'],
-  ['Esc', 'yerləşdirməni ləğv et'],
-  ['Ctrl + Shift + C / V', 'terminalda kopyala / yapışdır'],
-  ['Ad üzərində iki klik / F2', 'adı dəyiş'],
-  ['Delete', 'seçiləni sil (canlı terminal: iki dəfə)'],
-  ['Ctrl + A', 'hamısını seç'],
-  ['Ctrl + Z / Ctrl + Shift + Z', 'geri al / təkrarla'],
-  ['Ctrl + G', 'seçilmiş kartları qrupla'],
-  ['N', 'növbəti səni gözləyən konsola keç'],
-  ['V · T · P · E', 'seçim · son agent · qələm · pozan'],
-  ['X', 'Missiya xəritəsini aç / bağla'],
-  ['Ctrl + C / X / V', 'seçiləni kopyala / kəs / yapışdır'],
-  ['Ctrl + D', 'seçiləni dublikat et'],
-  ['Oxlar / Shift + oxlar', 'seçiləni 1 px / 10 px tərpət'],
+  [L('Təkər', 'Wheel'), L('lövhəni sürüşdür', 'scroll the board')],
+  [L('Ctrl + təkər', 'Ctrl + wheel'), 'zoom'],
+  [L('Boş yerdən sürüklə', 'Drag on empty board'), L('lövhəni tərpət', 'move the board')],
+  [L('Shift + sürüklə', 'Shift + drag'), L('bir neçə kartı seç', 'pick several cards')],
+  [L('Shift + klik', 'Shift + click'), L('bir neçə kart qoy', 'place several cards')],
+  ['Esc', L('yerləşdirməni ləğv et', 'cancel placing')],
+  ['Ctrl + Shift + C / V', L('terminalda kopyala / yapışdır', 'copy / paste in a terminal')],
+  [L('Ad üzərində iki klik / F2', 'Double-click a name / F2'), L('adı dəyiş', 'rename')],
+  ['Delete', L('seçiləni sil (canlı terminal: iki dəfə)', 'delete the picked (a live terminal: twice)')],
+  ['Ctrl + A', L('hamısını seç', 'pick all')],
+  ['Ctrl + Z / Ctrl + Shift + Z', L('geri al / təkrarla', 'undo / redo')],
+  ['Ctrl + G', L('seçilmiş kartları qrupla', 'group the picked cards')],
+  ['N', L('növbəti səni gözləyən konsola keç', 'go to the next console waiting for you')],
+  ['V · T · P · E', L('seçim · son agent · qələm · pozan', 'select · last agent · pen · eraser')],
+  ['X', L('Missiya xəritəsini aç / bağla', 'open / close the mission map')],
+  ['Ctrl + C / X / V', L('seçiləni kopyala / kəs / yapışdır', 'copy / cut / paste the picked')],
+  ['Ctrl + D', L('seçiləni dublikat et', 'duplicate the picked')],
+  [L('Oxlar / Shift + oxlar', 'Arrows / Shift + arrows'), L('seçiləni 1 px / 10 px tərpət', 'move the picked 1 px / 10 px')],
 ]
 
 type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs'
@@ -85,12 +86,12 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
   }, [help])
 
   return (
-    <div className="toolbar" ref={ref} aria-label="Alətlər">
+    <div className="toolbar" ref={ref} aria-label={L('Alətlər', 'Tools')}>
       <button
         type="button"
         className={`icon-button${side === 'layers' ? ' is-on' : ''}`}
-        title="Laylar"
-        aria-label="Laylar"
+        title={L('Laylar', 'Layers')}
+        aria-label={L('Laylar', 'Layers')}
         aria-pressed={side === 'layers'}
         onClick={() => onSide('layers')}
         data-testid="layers-toggle"
@@ -100,8 +101,8 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
       <button
         type="button"
         className={`icon-button${side === 'files' ? ' is-on' : ''}`}
-        title="Fayllar"
-        aria-label="Fayllar"
+        title={L('Fayllar', 'Files')}
+        aria-label={L('Fayllar', 'Files')}
         aria-pressed={side === 'files'}
         onClick={() => onSide('files')}
         data-testid="files-toggle"
@@ -111,8 +112,8 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
       <button
         type="button"
         className={`icon-button${side === 'docs' ? ' is-on' : ''}`}
-        title="Sənədlər"
-        aria-label="Sənədlər"
+        title={L('Sənədlər', 'Notes')}
+        aria-label={L('Sənədlər', 'Notes')}
         aria-pressed={side === 'docs'}
         onClick={() => onSide('docs')}
         data-testid="docs-toggle"
@@ -122,8 +123,8 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
       <button
         type="button"
         className={`icon-button${side === 'tasks' ? ' is-on' : ''}`}
-        title={review ? `Tapşırıqlar · ${review} review gözləyir` : 'Tapşırıqlar'}
-        aria-label="Tapşırıqlar"
+        title={review ? L(`Tapşırıqlar · ${review} review gözləyir`, `Tasks · ${review} waiting for review`) : L('Tapşırıqlar', 'Tasks')}
+        aria-label={L('Tapşırıqlar', 'Tasks')}
         aria-pressed={side === 'tasks'}
         onClick={() => onSide('tasks')}
         data-testid="tasks-toggle"
@@ -134,8 +135,8 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
       <button
         type="button"
         className={`icon-button${side === 'mission' ? ' is-on' : ''}`}
-        title="Missiya xəritəsi"
-        aria-label="Missiya xəritəsi"
+        title={L('Missiya xəritəsi', 'Mission map')}
+        aria-label={L('Missiya xəritəsi', 'Mission map')}
         aria-pressed={side === 'mission'}
         onClick={() => onSide('mission')}
         data-testid="mission-toggle"
@@ -144,17 +145,17 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
         <WaitingBadge tab={tab} />
       </button>
       <span className="toolbar-sep" />
-      <button type="button" className="icon-button" title="Hamısını göstər" aria-label="Hamısını göstər" onClick={onFit}>
+      <button type="button" className="icon-button" title={L('Hamısını göstər', 'Show everything')} aria-label={L('Hamısını göstər', 'Show everything')} onClick={onFit}>
         <Maximize size={16} />
       </button>
-      <button type="button" className="icon-button" title="Səliqəyə sal: kartları şəbəkəyə düz" aria-label="Səliqəyə sal" onClick={onTidy} data-testid="tidy">
+      <button type="button" className="icon-button" title={L('Səliqəyə sal: kartları şəbəkəyə düz', 'Tidy: lay the cards out on a grid')} aria-label={L('Səliqəyə sal', 'Tidy')} onClick={onTidy} data-testid="tidy">
         <LayoutGrid size={16} />
       </button>
       <button
         type="button"
         className={`icon-button clear-button${clearArmed ? ' is-armed' : ''}`}
-        title={clearArmed ? 'Bir də bas: bu workspace təmizlənəcək' : 'Lövhəni təmizlə (iki klik; Ctrl+Z qaytarır)'}
-        aria-label="Lövhəni təmizlə"
+        title={clearArmed ? L('Bir də bas: bu workspace təmizlənəcək', 'Press again: this workspace is cleared') : L('Lövhəni təmizlə (iki klik; Ctrl+Z qaytarır)', 'Clear the board (two clicks; Ctrl+Z brings it back)')}
+        aria-label={L('Lövhəni təmizlə', 'Clear the board')}
         onClick={() => {
           if (clearArmed) {
             setClearArmed(false)
@@ -169,8 +170,8 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
       <button
         type="button"
         className={`icon-button${minimap ? ' is-on' : ''}`}
-        title="Mini xəritə"
-        aria-label="Mini xəritə"
+        title={L('Mini xəritə', 'Minimap')}
+        aria-label={L('Mini xəritə', 'Minimap')}
         aria-pressed={minimap}
         onClick={onMinimap}
       >
@@ -179,8 +180,8 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
       <button
         type="button"
         className={`icon-button${help ? ' is-on' : ''}`}
-        title="Qısayollar"
-        aria-label="Qısayollar"
+        title={L('Qısayollar', 'Shortcuts')}
+        aria-label={L('Qısayollar', 'Shortcuts')}
         aria-expanded={help}
         onClick={() => setHelp(!help)}
       >
@@ -190,11 +191,11 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
         <div
           className="popover shortcuts"
           role="dialog"
-          aria-label="Qısayollar"
+          aria-label={L('Qısayollar', 'Shortcuts')}
           // Centred on the toolbar and never taller than the screen between the top bar and the command bar (T-081).
           style={{ top: '50%', transform: 'translateY(-50%)', maxHeight: 'calc(100vh - 300px)', overflowY: 'auto' }}
         >
-          <h3>Qısayollar</h3>
+          <h3>{L('Qısayollar', 'Shortcuts')}</h3>
           <dl>
             {SHORTCUTS.map(([keys, what]) => (
               <div key={keys}>
@@ -212,8 +213,8 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
 export function EmptyState({ onQuick }: { onQuick: (agent: AgentId) => void }) {
   return (
     <div className="empty" data-testid="empty">
-      <h2>Bu workspace boşdur</h2>
-      <p>Soldan agent seç və lövhəyə klik et, ya da dərhal əlavə et:</p>
+      <h2>{L('Bu workspace boşdur', 'This workspace is empty')}</h2>
+      <p>{L('Soldan agent seç və lövhəyə klik et, ya da dərhal əlavə et:', 'Pick an agent on the left and click the board, or add one now:')}</p>
       <div className="empty-actions">
         {AGENTS.map((agent) => (
           <button key={agent.id} type="button" className="button" onClick={() => onQuick(agent.id)}>
@@ -237,7 +238,7 @@ export function Toasts({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id:
       {toasts.map((toast) => (
         <div key={toast.id} className={`toast toast-${toast.kind}${toast.leaving ? ' is-leaving' : ''}`} data-testid="toast">
           <span>{toast.text}</span>
-          <button type="button" className="icon-button" aria-label="Bağla" onClick={() => onDismiss(toast.id)}>
+          <button type="button" className="icon-button" aria-label={L('Bağla', 'Close')} onClick={() => onDismiss(toast.id)}>
             ×
           </button>
         </div>

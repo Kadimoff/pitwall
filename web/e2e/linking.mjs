@@ -1,5 +1,6 @@
 // Browser check of wiring made easy (T-017): the orchestrator's «Bağla» mode,
-// dots that stay catchable when zoomed out, and wires dropped on a card.
+// dots that stay catchable when zoomed out, and wires dropped on a card. In
+// a workspace with no consoles «Bağla» says so, in the board's one term (S-75).
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/linking.mjs
 
@@ -119,4 +120,17 @@ await scenario('linking', Number(process.env.ORCH_E2E_PORT ?? 7788), async ({ pa
   await until('wired to the new orchestrator', async () => (await second.getByTestId('orch-member').count()) === 1)
   await shot('4-spawned.png')
   step('«Agent yarat» in an empty orchestrator starts a card wired to it')
+
+  // S-75 (T-117): a workspace with no consoles; «Bağla» says so as «workspace».
+  await page.locator('.tab-add').click()
+  await page.getByTestId('empty').waitFor()
+  await quick('orchestrator')
+  await until('an orchestrator alone', async () => (await orchestrators.count()) === 1 && (await cards.count()) === 0)
+  await orchestrators.first().getByTestId('orch-link').click()
+  const none = orchestrators.first().locator('.orch-link-none')
+  await none.waitFor()
+  if ((await none.innerText()) !== 'Bu workspace-də konsol yoxdur. «+» ilə yarat.') fail(`no consoles is said as «${await none.innerText()}»`)
+  await sleep(200)
+  await shot('5-no-consoles.png')
+  step('in a workspace with no consoles «Bağla» says «Bu workspace-də konsol yoxdur», the board’s one term')
 })

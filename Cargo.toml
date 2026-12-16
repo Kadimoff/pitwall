@@ -9,7 +9,6 @@ rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 authors = ["Gadim Gadimov"]
 repository = "https://github.com/Kadimoff/pitwall"
-homepage = "https://github.com/Kadimoff/pitwall"
 keywords = ["ai-agents", "claude-code", "codex", "mcp", "terminal"]
 categories = ["command-line-utilities", "development-tools"]
 

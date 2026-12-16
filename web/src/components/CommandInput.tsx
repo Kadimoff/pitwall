@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { ArrowUp, ChevronUp, Mic, MicOff } from 'lucide-react'
 import { suggestions } from '../commands'
-import { SPEECH_LANGS, speechSupported, useSpeech } from '../speech'
+import { SPEECH_LANGS, useSpeech } from '../speech'
+import { L } from '../i18n'
 
 type Props = {
   placeholder: string
@@ -10,6 +11,8 @@ type Props = {
   /** Runs the command; the field clears when it resolves to true. */
   onSubmit: (text: string) => Promise<boolean>
   testId?: string
+  /** Sees each key first; true: handled, the field does nothing more with it. */
+  onKey?: (event: ReactKeyboardEvent<HTMLInputElement>) => boolean
   /** Where the suggestions open. */
   above?: boolean
   /** The text, when the parent owns it (to fill it from outside). */
@@ -19,6 +22,8 @@ type Props = {
   historyKey?: string
   /** Shows the bar's orb on the left. */
   orb?: boolean
+  /** Comes right after the orb, before the field (the Main picker, T-108). */
+  lead?: ReactNode
   /** Shown by the history button instead of the plain list; `pick` fills the field. */
   panel?: (pick: (text: string) => void) => ReactNode
   /** Offers a microphone: the spoken words fill the field (not sent). */
@@ -37,7 +42,7 @@ function loadHistory(key: string | undefined): string[] {
   }
 }
 
-export function CommandInput({ placeholder, handles, onSubmit, testId, above = true, value: given, onValueChange, historyKey, orb, panel, speech }: Props) {
+export function CommandInput({ placeholder, handles, onSubmit, testId, onKey, above = true, value: given, onValueChange, historyKey, orb, lead, panel, speech }: Props) {
   const [own, setOwn] = useState('')
   const value = given ?? own
   const setValue = onValueChange ?? setOwn
@@ -46,7 +51,15 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
   latest.current = value
   const [cursor, setCursor] = useState(0)
   const [busy, setBusy] = useState(false)
-  const options = suggestions(value, handles)
+  // The same, for a submit that runs before the next render.
+  const sending = useRef(false)
+  // A command sent while the one before is still on its way: it goes next
+  // (S-118: it used to be dropped without a word, the text left in the field).
+  const [queued, setQueued] = useState<string | null>(null)
+  const queuedRef = useRef<string | null>(null)
+  // Where the cursor is, for the text it was in; a value set from outside puts it at the end.
+  const [caret, setCaret] = useState<{ value: string; at: number } | null>(null)
+  const options = suggestions(value, handles, caret?.value === value ? caret.at : value.length)
   const picked = Math.min(cursor, Math.max(0, options.length - 1))
 
   // Sent commands, oldest first; `back` counts steps back from the newest (-1: not browsing).
@@ -55,6 +68,21 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
   const [listOpen, setListOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  // A cursor put there by code (setSelectionRange) makes no React select event:
+  // the browser's own selectionchange is heard too.
+  useEffect(() => {
+    const input = inputRef.current
+    if (!input) return
+    const seen = () => {
+      if (document.activeElement === input) setCaret({ value: input.value, at: input.selectionStart ?? input.value.length })
+    }
+    input.addEventListener('selectionchange', seen)
+    document.addEventListener('selectionchange', seen)
+    return () => {
+      input.removeEventListener('selectionchange', seen)
+      document.removeEventListener('selectionchange', seen)
+    }
+  }, [])
 
   // Speech: the words join what was in the field when listening began.
   const spokenBase = useRef('')
@@ -63,8 +91,9 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
     setValue([spokenBase.current, said].filter(Boolean).join(' '))
     setBack(-1)
   })
-  const canListen = speech && speechSupported()
+  const canListen = speech && voice.engine !== null
   const listen = () => {
+    if (voice.reading) return
     if (voice.listening) {
       voice.stop()
       return
@@ -91,14 +120,26 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
     window.localStorage.setItem(historyKey, JSON.stringify(next))
   }
 
+  // The picked name takes the place of the first word; the rest of the command stays.
   const complete = (option: string) => {
-    setValue(`@${option} `)
+    const rest = value.replace(/^@\S*/, '')
+    setValue(`@${option}${rest || ' '}`)
     setCursor(0)
   }
 
-  const submit = async () => {
-    const text = value.trim()
-    if (!text || busy) return
+  const queue = (text: string | null) => {
+    queuedRef.current = text
+    setQueued(text)
+  }
+
+  const submit = async (given?: string) => {
+    const text = (given ?? latest.current).trim()
+    if (!text) return
+    if (sending.current) {
+      queue(text)
+      return
+    }
+    sending.current = true
     setBusy(true)
     try {
       if (await onSubmit(text)) {
@@ -108,7 +149,12 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
         setBack(-1)
       }
     } finally {
+      sending.current = false
       setBusy(false)
+      // The one waiting goes now, unless the field was changed since.
+      const next = queuedRef.current
+      queue(null)
+      if (next && latest.current.trim() === next) void submit(next)
     }
   }
 
@@ -119,6 +165,7 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
   }
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (onKey?.(event)) return
     if (options.length > 0) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
@@ -190,8 +237,8 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
           setListOpen(false)
         })}
       {listOpen && !panel && (
-        <ul className="history" data-testid="history-list" aria-label="Son əmrlər">
-          {recent.length === 0 && <li className="history-empty">Hələ əmr göndərilməyib</li>}
+        <ul className="history" data-testid="history-list" aria-label={L('Son əmrlər', 'Recent commands')}>
+          {recent.length === 0 && <li className="history-empty">{L('Hələ əmr göndərilməyib', 'No commands sent yet')}</li>}
           {recent.map((text) => (
             <li key={text}>
               <button
@@ -208,7 +255,8 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
           ))}
         </ul>
       )}
-      {orb && <span className={`orb${busy || voice.listening ? ' is-busy' : ''}`} aria-hidden="true" data-testid="orb" />}
+      {orb && <span className={`orb${busy || voice.listening || voice.reading ? ' is-busy' : ''}`} aria-hidden="true" data-testid="orb" />}
+      {lead}
       <input
         ref={inputRef}
         value={value}
@@ -217,14 +265,18 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
         autoComplete="off"
         onChange={(event) => {
           setValue(event.target.value)
+          setCaret({ value: event.target.value, at: event.target.selectionStart ?? event.target.value.length })
           setCursor(0)
           setBack(-1)
+          // Changed while waiting its turn: the person is not done with it.
+          if (queuedRef.current !== null && event.target.value.trim() !== queuedRef.current) queue(null)
         }}
         onKeyDown={onKeyDown}
+        onSelect={(event) => setCaret({ value: event.currentTarget.value, at: event.currentTarget.selectionStart ?? event.currentTarget.value.length })}
         data-testid={testId}
         aria-label={placeholder}
       />
-      {speech && (voice.listening || voice.error) && (
+      {speech && (voice.listening || voice.reading || voice.error) && (
         <div className={`speech-note${voice.error ? ' is-error' : ''}`} role="status" data-testid="speech-note">
           {voice.error ?? (
             <>
@@ -233,7 +285,9 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
                 <i />
                 <i />
               </span>
-              Dinləyirəm · {langName}
+              {voice.reading
+                ? L('Mətnə çevrilir…', 'Turning it into text…')
+                : `${L('Dinləyirəm', 'Listening')} · ${langName}${voice.engine === 'whisper' ? ' · Whisper' : ''}`}
             </>
           )}
         </div>
@@ -242,8 +296,8 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
         <button
           type="button"
           className={`history-button${listOpen ? ' is-on' : ''}`}
-          title={panel ? 'Thread: əmrlər və hesabatlar' : 'Son əmrlər (↑)'}
-          aria-label={panel ? 'Thread' : 'Son əmrlər'}
+          title={panel ? L('Thread: əmrlər və hesabatlar', 'Thread: commands and reports') : L('Son əmrlər (↑)', 'Recent commands (↑)')}
+          aria-label={panel ? 'Thread' : L('Son əmrlər', 'Recent commands')}
           aria-expanded={listOpen}
           onClick={() => setListOpen(!listOpen)}
           data-testid="history-button"
@@ -255,12 +309,21 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
       {speech && (
         <button
           type="button"
-          className={`mic-button${voice.listening ? ' is-listening' : ''}`}
-          title={canListen ? (voice.listening ? 'Dinləməni dayandır' : `Səslə yaz (${langName})`) : 'Bu brauzer səsli yazmanı bilmir: Chrome və ya Edge-də aç'}
-          aria-label={voice.listening ? 'Dinləməni dayandır' : 'Səslə yaz'}
+          className={`mic-button${voice.listening ? ' is-listening' : ''}${voice.reading ? ' is-reading' : ''}`}
+          title={
+            canListen
+              ? voice.reading
+                ? L('Mətnə çevrilir…', 'Turning it into text…')
+                : voice.listening
+                  ? L('Dinləməni dayandır', 'Stop listening')
+                  : L(`Səslə yaz (${langName}${voice.engine === 'whisper' ? ' · Whisper' : ''})`, `Type by voice (${langName}${voice.engine === 'whisper' ? ' · Whisper' : ''})`)
+              : voice.why
+          }
+          aria-label={voice.listening ? L('Dinləməni dayandır', 'Stop listening') : L('Səslə yaz', 'Type by voice')}
           aria-pressed={voice.listening}
-          disabled={!canListen}
+          disabled={!canListen || voice.reading}
           onClick={listen}
+          data-engine={voice.engine ?? 'none'}
           data-testid="mic"
         >
           {canListen ? <Mic size={15} strokeWidth={2.1} /> : <MicOff size={15} strokeWidth={2.1} />}
@@ -268,11 +331,13 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, above = t
       )}
       <button
         type="button"
-        className="send"
-        title="Göndər (Enter)"
-        aria-label="Göndər"
-        disabled={!value.trim() || busy}
+        className={`send${queued !== null ? ' is-queued' : ''}`}
+        title={queued !== null ? L('Növbədə: əvvəlki əmr gedən kimi göndəriləcək', 'Queued: goes as soon as the one before is sent') : L('Göndər (Enter)', 'Send (Enter)')}
+        aria-label={queued !== null ? L('Növbədə', 'Queued') : L('Göndər', 'Send')}
+        aria-busy={busy}
+        disabled={!value.trim()}
         onClick={() => void submit()}
+        data-testid={testId ? `${testId}-send` : undefined}
       >
         <ArrowUp size={14} strokeWidth={2.4} />
       </button>

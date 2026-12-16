@@ -1,6 +1,7 @@
 //! The `pitwall` command; `orch`, its old name, runs the same code (D-012).
 
 mod connect;
+mod init;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,15 @@ enum Command {
     Connect(ConnectArgs),
     /// Print an agent's token, for `export PITWALL_TOKEN="$(pitwall token <agent>)"`
     Token(TokenArgs),
+    /// Make the task folders and notes in a project, so `pitwall serve` there has task tools
+    Init(InitArgs),
+}
+
+#[derive(Args)]
+struct InitArgs {
+    /// The project's folder
+    #[arg(default_value = ".")]
+    dir: PathBuf,
 }
 
 #[derive(Args)]
@@ -38,16 +48,16 @@ struct ServeArgs {
     #[arg(long, default_value_t = pitwall_server::DEFAULT_PORT)]
     port: u16,
 
-    /// Built web UI to serve at /
+    /// Built web UI to serve at /; when the folder is not there, the board built into this binary
     #[arg(long, default_value = "web/dist")]
     web_dir: PathBuf,
 
     /// Task folder for the MCP task tools at /mcp
-    #[arg(long, default_value = "obsidian/Tapşırıqlar")]
+    #[arg(long, default_value = init::TASKS)]
     tasks: PathBuf,
 
     /// Journal folder: each task transition is noted in the day's file
-    #[arg(long, default_value = "obsidian/Jurnal")]
+    #[arg(long, default_value = init::JOURNAL)]
     journal: PathBuf,
 
     /// Board layout (JSON Canvas), kept across page reloads
@@ -118,7 +128,33 @@ pub async fn run(old_name: bool) -> ExitCode {
         }
         Command::Connect(args) => connect(args),
         Command::Token(args) => token(args),
+        Command::Init(args) => make_folders(&args.dir),
     }
+}
+
+fn make_folders(dir: &Path) -> ExitCode {
+    let made = match init::init(dir) {
+        Ok(made) => made,
+        Err(err) => {
+            eprintln!("pitwall: cannot make the task folders in {}: {err}", dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("pitwall init: {}", dir.display());
+    for path in &made.created {
+        println!("  created  {}", path.display());
+    }
+    for path in &made.kept {
+        println!("  kept     {}", path.display());
+    }
+    println!();
+    println!("Next, in {}:", dir.display());
+    println!("  pitwall serve --local              # the board: http://127.0.0.1:{}", pitwall_server::DEFAULT_PORT);
+    println!("  pitwall connect claude --apply     # once per agent CLI: claude, codex, agy");
+    println!();
+    println!("Point your agents at the rules, e.g. in AGENTS.md or CLAUDE.md:");
+    println!("  Manage tasks with the `tasks` MCP tools; the rules are in obsidian/Proses/Agent protokolu.md.");
+    ExitCode::SUCCESS
 }
 
 fn connect(args: ConnectArgs) -> ExitCode {
@@ -184,10 +220,18 @@ async fn serve(args: ServeArgs) -> ExitCode {
     };
     let web_dir = if args.web_dir.is_dir() {
         Some(args.web_dir)
+    } else if pitwall_server::web::built_in() {
+        tracing::info!(
+            path = %args.web_dir.display(),
+            files = pitwall_server::web::file_count(),
+            "no web UI folder here; serving the board built into this binary"
+        );
+        Some(args.web_dir)
     } else {
         tracing::warn!(
             path = %args.web_dir.display(),
-            "web UI not found; build it with `npm --prefix web run build`. Serving terminals only."
+            "web UI not found, and this binary has no board built in: run `npm --prefix web run build`, \
+             then build pitwall again (or pass --web-dir). Serving terminals only."
         );
         None
     };
@@ -238,7 +282,10 @@ async fn serve(args: ServeArgs) -> ExitCode {
 /// turns the tools off; a broken tokens file stops the server.
 fn mcp_config(tasks: &Path, journal: &Path, agents: Option<&Path>) -> Result<Option<pitwall_mcp::McpConfig>, String> {
     if !tasks.is_dir() {
-        tracing::warn!(path = %tasks.display(), "task folder not found; the MCP task tools are off");
+        tracing::warn!(
+            path = %tasks.display(),
+            "task folder not found; the MCP task tools are off. Run `pitwall init` in the project to make it, then start again."
+        );
         return Ok(None);
     }
     let mut vault = pitwall_core::Vault::open(tasks).map_err(|err| err.to_string())?;

@@ -1,19 +1,20 @@
 // The task board as the kanban shows it (T-014).
 
 import type { TaskMeta, TaskStatus } from './api'
+import { L } from './i18n'
 
 export const COLUMNS: { status: TaskStatus; label: string }[] = [
-  { status: 'todo', label: 'Görüləcək' },
-  { status: 'in_progress', label: 'İşdə' },
+  { status: 'todo', label: L('Görüləcək', 'To do') },
+  { status: 'in_progress', label: L('İşdə', 'In progress') },
   { status: 'review', label: 'Review' },
-  { status: 'done', label: 'Bitib' },
+  { status: 'done', label: L('Bitib', 'Done') },
 ]
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
-  todo: 'görüləcək',
-  in_progress: 'işdə',
+  todo: L('görüləcək', 'to do'),
+  in_progress: L('işdə', 'in progress'),
   review: 'review',
-  done: 'bitib',
+  done: L('bitib', 'done'),
 }
 
 /**
@@ -32,9 +33,9 @@ export function accusative(id: string): string {
   return n ? 'i' : 'ı'
 }
 
-/** What an agent is told to take a task: «T-013-ü götür» (see AGENTS.md). */
+/** What an agent is told to take a task: «T-013-ü götür» (see AGENTS.md), «take T-013» in English. */
 export function takeCommand(id: string): string {
-  return `${id}-${accusative(id)} götür`
+  return L(`${id}-${accusative(id)} götür`, `take ${id}`)
 }
 
 /** Tasks a task waits on that are not done yet. */

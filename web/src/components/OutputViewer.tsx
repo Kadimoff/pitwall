@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Copy, CornerDownLeft, Download, X } from 'lucide-react'
 import { asMarkdown, fileName } from '../output'
+import { L } from '../i18n'
 
 /**
  * The output viewer (T-075): an agent's last answer as plain text, to read
@@ -58,25 +59,25 @@ export function OutputViewer(props: { name: string; text: string; onReply: (text
         if (event.target === event.currentTarget) props.onClose()
       }}
     >
-      <div ref={panel} className="output-viewer" role="dialog" aria-label={`${props.name}: çıxış`} tabIndex={-1} data-testid="output-viewer">
+      <div ref={panel} className="output-viewer" role="dialog" aria-label={L(`${props.name}: çıxış`, `${props.name}: output`)} tabIndex={-1} data-testid="output-viewer">
         <header className="output-head">
           <div className="output-title">
             <strong>{props.name}</strong>
             <span>
-              çıxış · {lines} sətir
+              {L(`çıxış · ${lines} sətir`, `output · ${lines} lines`)}
             </span>
           </div>
-          <button type="button" className="icon-button" onClick={props.onClose} aria-label="Bağla" title="Bağla (Esc)">
+          <button type="button" className="icon-button" onClick={props.onClose} aria-label={L('Bağla', 'Close')} title={L('Bağla (Esc)', 'Close (Esc)')}>
             <X size={15} />
           </button>
         </header>
         <pre className="output-text" data-testid="output-text">
-          {props.text || 'Son göndərişdən sonra çıxış yoxdur.'}
+          {props.text || L('Son göndərişdən sonra çıxış yoxdur.', 'No output since the last send.')}
         </pre>
         <footer className="output-foot">
           <div className="output-actions">
             <button type="button" className="button" onClick={copy} data-testid="output-copy">
-              {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Kopyalandı' : 'Kopyala'}
+              {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? L('Kopyalandı', 'Copied') : L('Kopyala', 'Copy')}
             </button>
             <button type="button" className="button" onClick={save} data-testid="output-save">
               <Download size={13} /> .md saxla
@@ -92,12 +93,12 @@ export function OutputViewer(props: { name: string; text: string; onReply: (text
                   send()
                 }
               }}
-              placeholder={`${props.name}-ə cavab yaz…`}
+              placeholder={L(`${props.name}-ə cavab yaz…`, `Reply to ${props.name}…`)}
               rows={2}
               data-testid="output-reply"
             />
-            <button type="button" className="button button-accent" onClick={send} disabled={!reply.trim()} data-testid="output-send" title="Göndər (Ctrl+Enter)">
-              <CornerDownLeft size={13} /> Cavab ver
+            <button type="button" className="button button-accent" onClick={send} disabled={!reply.trim()} data-testid="output-send" title={L('Göndər (Ctrl+Enter)', 'Send (Ctrl+Enter)')}>
+              <CornerDownLeft size={13} /> {L('Cavab ver', 'Reply')}
             </button>
           </div>
         </footer>

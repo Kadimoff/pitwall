@@ -4,6 +4,7 @@ import { ImageOff, Lock } from 'lucide-react'
 import { imageUrl, type ImageNode } from '../board'
 import { useBoardApi } from '../boardApi'
 import { useRenameRequest } from '../rename'
+import { L } from '../i18n'
 
 /**
  * A picture on the board. It keeps its proportions when resized; two clicks
@@ -33,7 +34,7 @@ export function ImageCard({ id, data, selected }: NodeProps<ImageNode>) {
       >
         <img
           src={imageUrl(data.file)}
-          alt={data.caption ?? 'Şəkil'}
+          alt={data.caption ?? L('Şəkil', 'Image')}
           draggable={false}
           onLoad={() => setState('ready')}
           onError={() => setState('missing')}
@@ -41,11 +42,11 @@ export function ImageCard({ id, data, selected }: NodeProps<ImageNode>) {
         {state === 'missing' && (
           <span className="picture-missing">
             <ImageOff size={18} />
-            Şəkil tapılmadı: {data.file}
+            {L('Şəkil tapılmadı', 'Image not found')}: {data.file}
           </span>
         )}
         {data.locked && (
-          <span className="locked-mark note-lock" title="Kilidlidir: Laylar panelindən aç" data-testid="locked-mark">
+          <span className="locked-mark note-lock" title={L('Kilidlidir: Laylar panelindən aç', 'Locked: unlock it in the Layers panel')} data-testid="locked-mark">
             <Lock size={11} />
           </span>
         )}
@@ -55,7 +56,7 @@ export function ImageCard({ id, data, selected }: NodeProps<ImageNode>) {
             defaultValue={data.caption ?? ''}
             autoFocus
             maxLength={120}
-            placeholder="Şəkil haqqında qeyd…"
+            placeholder={L('Şəkil haqqında qeyd…', 'A note about the image…')}
             onBlur={(event) => commit(event.currentTarget.value)}
             onKeyDown={(event) => {
               event.stopPropagation()

@@ -74,7 +74,7 @@ import {
 } from './board'
 import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
 import { assign, glide, liveOf, pulse, useLives } from './motion'
-import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, START_MS, take, useHeld } from './held'
+import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, isHeld, START_MS, take, useHeld } from './held'
 import { asksPerson } from './status'
 import { addToThread, openThread } from './thread'
 import { ThreadWatcher } from './components/ThreadWatcher'
@@ -92,6 +92,7 @@ import { ImageCard } from './components/ImageCard'
 import { requestRename } from './rename'
 import { useTheme } from './theme'
 import { Refused, useDesk } from './desk'
+import { mainAgent, setMainAgent } from './mainAgent'
 import { cardNamed, describeBoard, hubsOf, mainBrief, mayTalk, stateOf, TEAM_GAP, teamLayout, tidyTeams, type Layout } from './team'
 import { CodeCard } from './components/CodeCard'
 import { FilesPanel } from './components/FilesPanel'
@@ -111,6 +112,11 @@ import { OrchMark, TopBar } from './components/TopBar'
 import { WireEdge } from './components/WireEdge'
 import { signature as taskSignature } from './tasks'
 import { setBoardZoom } from './zoomFix'
+import { L, lang } from './i18n'
+
+/** Default names of new nodes, in the interface's language. */
+const GROUP_NAME = L('Qrup', 'Group')
+const ORCH_NAME = L('Orkestrator', 'Orchestrator')
 
 const nodeTypes = { terminal: TerminalCard, orchestrator: OrchestratorCard, group: GroupFrame, note: NoteCard, ink: InkCard, image: ImageCard, web: WebCard, code: CodeCard }
 const edgeTypes = { wire: WireEdge, arrow: ArrowEdge }
@@ -234,8 +240,6 @@ const KILL_CONFIRM_MS = 6000
 const LEAVING = 'is-leaving'
 /** Put on the system clipboard by Ctrl+C on the board (T-069). */
 const CLIP_MARK = 'orch:nodes'
-/** The CLI the main agent runs (T-072). */
-const MAIN_AGENT: AgentId = 'claude'
 const LEAVE_MS = 180
 
 export function App() {
@@ -393,7 +397,7 @@ function BoardScreen() {
       setBoard(loaded)
       // A restored board is not on the server yet: an empty «saved» makes the save effect send it.
       lastSaved.current = restored ? '' : JSON.stringify(toCanvas(loaded))
-      if (restored) toast('Son dəyişiklik bərpa olundu: yeniləmədən əvvəl saxlanmamışdı', 'info')
+      if (restored) toast(L('Son dəyişiklik bərpa olundu: yeniləmədən əvvəl saxlanmamışdı', 'Your last change was restored: it had not been saved before the reload'), 'info')
       setPhase('ready')
     } catch (error) {
       setLoadError(describe(error))
@@ -433,14 +437,14 @@ function BoardScreen() {
         }
         if (error instanceof ApiError && error.status === 409) {
           // Another repo was opened (another tab): this page's board is not the open one any more.
-          toast('Başqa layihə açılıb: səhifə yenilənir')
+          toast(L('Başqa layihə açılıb: səhifə yenilənir', 'Another project is open: the page reloads'))
           window.setTimeout(() => window.location.reload(), 800)
           return
         }
         if (pending.current === null) pending.current = text
         if (Date.now() - lastSaveError.current > 10_000) {
           lastSaveError.current = Date.now()
-          toast(`Lövhə saxlanmadı: ${describe(error)}`)
+          toast(L(`Lövhə saxlanmadı: ${describe(error)}`, `The board was not saved: ${describe(error)}`))
         }
       }
     },
@@ -494,7 +498,7 @@ function BoardScreen() {
       setConflict(false)
       channelRef.current?.postMessage({ project: projectRef.current, version })
     } catch (error) {
-      toast(`Lövhə saxlanmadı: ${describe(error)}`)
+      toast(L(`Lövhə saxlanmadı: ${describe(error)}`, `The board was not saved: ${describe(error)}`))
     }
   }, [toast])
 
@@ -528,7 +532,7 @@ function BoardScreen() {
   const closeRepo = useCallback(
     async (project: ProjectInfo) => {
       const { ended } = await api.closeProject(project.path)
-      if (ended > 0) toast(`${project.name} bağlandı: ${ended} terminal bitdi`)
+      if (ended > 0) toast(L(`${project.name} bağlandı: ${ended} terminal bitdi`, `${project.name} closed: ${ended} ${ended === 1 ? 'terminal' : 'terminals'} ended`))
       if (project.path === repos?.current.path) {
         window.location.reload()
         return
@@ -702,7 +706,8 @@ function BoardScreen() {
         const wiring = shape.wired.get(o.id)
         return wiring ? [...wiring.direct, ...wiring.groups.flatMap((g) => g.members)] : []
       })
-    const task = (list: TerminalNode[]) => (list.some((card) => card.data.agent !== 'shell') ? 'növbəti tapşırığını götür' : 'git status')
+    const task = (list: TerminalNode[]) =>
+      list.some((card) => card.data.agent !== 'shell') ? L('növbəti tapşırığını götür', 'take your next task') : 'git status'
     if (wired.length) return task(wired)
     const agent = cards.find((card) => card.data.agent !== 'shell') ?? cards[0]
     return `@${handle(agent.data.name)} ${task([agent])}`
@@ -882,10 +887,10 @@ function BoardScreen() {
     async (agent: AgentId, grid: { cols: number; rows: number }, resume = false, yolo = yoloRef.current) => {
       const known = agentOf(agent)
       const wantYolo = yolo && known.yolo
-      if (yolo && !known.yolo && agent !== 'shell') toast(`${known.label} üçün yolo bayrağı yoxdur: adi rejimdə başlayır.`, 'info')
+      if (yolo && !known.yolo && agent !== 'shell') toast(L(`${known.label} üçün yolo bayrağı yoxdur: adi rejimdə başlayır.`, `${known.label} has no yolo flag: it starts in normal mode.`), 'info')
       const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume })
-      if (wantYolo && !info.yolo) toast('Server yolo-nu tanımır: agent adi rejimdə başladı. `orch serve`-i yenidən başlat.')
-      if (resume && !info.resumed) toast('Server «davam et»-i tanımır: agent yeni söhbətlə başladı. `orch serve`-i yenidən başlat.')
+      if (wantYolo && !info.yolo) toast(L('Server yolo-nu tanımır: agent adi rejimdə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know yolo: the agent started in normal mode. Restart `pitwall serve`.'))
+      if (resume && !info.resumed) toast(L('Server «davam et»-i tanımır: agent yeni söhbətlə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know «continue»: the agent started a new conversation. Restart `pitwall serve`.'))
       return info
     },
     [toast],
@@ -906,7 +911,7 @@ function BoardScreen() {
       } catch (error) {
         // The board tools want the reason, not a toast.
         if (opts.quiet) throw error
-        toast(`${agentOf(agent).label} başlamadı: ${describe(error)}`)
+        toast(L(`${agentOf(agent).label} başlamadı: ${describe(error)}`, `${agentOf(agent).label} did not start: ${describe(error)}`))
         return null
       }
       markFresh(info.id)
@@ -950,7 +955,7 @@ function BoardScreen() {
         data: {
           kind: 'orchestrator',
           tab,
-          name: name ?? (b.nodes.some((n) => n.data.name === 'Orkestrator') ? nextName(b.nodes, 'Orkestrator') : 'Orkestrator'),
+          name: name ?? (b.nodes.some((n) => n.data.name === ORCH_NAME) ? nextName(b.nodes, ORCH_NAME) : ORCH_NAME),
         },
         hidden: tab !== b.meta.active,
       }
@@ -961,7 +966,7 @@ function BoardScreen() {
   )
 
   const addNote = useCallback(
-    (variant: NoteKind, at?: { x: number; y: number }): NoteNode => {
+    (variant: NoteKind, at?: { x: number; y: number }, text = ''): NoteNode => {
       const b = boardRef.current
       const tab = b.meta.active
       const { w, h, name } = NOTE_DEFAULTS[variant]
@@ -971,9 +976,10 @@ function BoardScreen() {
         position: at ?? freeSlot(blocks(b.nodes, tab), w, h),
         width: w,
         height: h,
-        data: { kind: 'note', tab, variant, text: '', name },
+        data: { kind: 'note', tab, variant, text, name: text ? noteName(variant, text) : name },
       }
-      editOnMount(node.id)
+      // A note made with its text (pasted, S-39) is done; an empty one opens to be written.
+      if (!text) editOnMount(node.id)
       update((x) => ({ ...x, nodes: [...x.nodes, node] }))
       return node
     },
@@ -1015,7 +1021,7 @@ function BoardScreen() {
         ...b,
         nodes: b.nodes.map((n) => {
           if (n.id !== nodeId || !isImage(n)) return n
-          const data = { ...n.data, name: caption ? caption.slice(0, 40) : 'Şəkil' }
+          const data = { ...n.data, name: caption ? caption.slice(0, 40) : L('Şəkil', 'Image') }
           if (caption) data.caption = caption
           else delete data.caption
           return { ...n, data }
@@ -1094,7 +1100,7 @@ function BoardScreen() {
         remember(info)
         patchData(nodeId, { session: info.id })
       } catch (error) {
-        toast(`${node.data.name} başlamadı: ${describe(error)}`)
+        toast(L(`${node.data.name} başlamadı: ${describe(error)}`, `${node.data.name} did not start: ${describe(error)}`))
       }
       poll.current()
     },
@@ -1106,7 +1112,7 @@ function BoardScreen() {
       const node = boardRef.current.nodes.find((n) => n.id === nodeId)
       if (!node || node.className === LEAVING) return
       if (node.data.locked) {
-        toast(`«${node.data.name}» kilidlidir: əvvəl Laylar panelindən kilidi aç.`)
+        toast(L(`«${node.data.name}» kilidlidir: əvvəl Laylar panelindən kilidi aç.`, `«${node.data.name}» is locked: unlock it in the Layers panel first.`))
         return
       }
       // The card fades out (styles.css `.is-leaving`), then leaves the board.
@@ -1118,7 +1124,7 @@ function BoardScreen() {
       const session = node.data.session
       unpause(session)
       if (session && sessionsRef.current.has(session)) {
-        await api.close(session).catch((error) => toast(`${node.data.name} dayanmadı: ${describe(error)}`))
+        await api.close(session).catch((error) => toast(L(`${node.data.name} dayanmadı: ${describe(error)}`, `${node.data.name} did not stop: ${describe(error)}`)))
       }
       poll.current()
     },
@@ -1225,10 +1231,10 @@ function BoardScreen() {
     const b = boardRef.current
     const ids = b.nodes.filter((n) => isTerminal(n) && n.selected && n.data.tab === b.meta.active).map((n) => n.id)
     if (ids.length === 0) {
-      toast('Əvvəlcə kartları seç: Shift + sürüklə və ya Ctrl + klik', 'info')
+      toast(L('Əvvəlcə kartları seç: Shift + sürüklə və ya Ctrl + klik', 'Select cards first: Shift + drag or Ctrl + click'), 'info')
       return
     }
-    const made = makeGroup(b.nodes, ids, b.meta.active, nextName(b.nodes, 'Qrup'))
+    const made = makeGroup(b.nodes, ids, b.meta.active, nextName(b.nodes, GROUP_NAME))
     update((x) => ({ ...x, nodes: made.nodes }))
   }, [toast, update])
 
@@ -1273,7 +1279,7 @@ function BoardScreen() {
       const flipped = !isOrchestrator(a)
       const [hub, card] = flipped ? [z, a] : [a, z]
       if (!isOrchestrator(hub) || isOrchestrator(card)) {
-        toast('Xətt agentdən və ya qrupdan orkestratora çəkilir', 'info')
+        toast(L('Xətt agentdən və ya qrupdan orkestratora çəkilir', 'A wire goes from an agent or a group to an orchestrator'), 'info')
         return
       }
       const wire: Wire = {
@@ -1325,13 +1331,13 @@ function BoardScreen() {
         made.push(card.id)
       }
       if (made.length === 0) return
-      addToThread({ kind: 'command', who: 'Sən', text: `${mode === 'group' ? 'qrup' : 'spawn'}: ${describeSet(agents.slice(0, made.length))}` })
+      addToThread({ kind: 'command', who: L('Sən', 'You'), text: `${mode === 'group' ? L('qrup', 'group') : 'spawn'}: ${describeSet(agents.slice(0, made.length))}` })
       if (mode === 'spawn') {
         reveal(made.at(-1)!, made)
         return
       }
       const b = boardRef.current
-      const group = makeGroup(b.nodes, made, b.meta.active, nextName(b.nodes, 'Qrup'))
+      const group = makeGroup(b.nodes, made, b.meta.active, nextName(b.nodes, GROUP_NAME))
       update((x) => ({ ...x, nodes: group.nodes }))
       if (!withHub) {
         reveal(group.id)
@@ -1443,6 +1449,23 @@ function BoardScreen() {
   const oneUndoStep = useCallback((ms = 1500) => {
     undoGroup.current = { until: Date.now() + ms, pushed: false }
   }, [])
+  // The person's next press ends the group (S-126): what they do next is a step
+  // of its own, even inside the time. Capture comes before the handler, so a
+  // command opens its group after the press that started it has closed the last.
+  // Arrows leave it: a run of them is one step (nudge keeps its own); so do the
+  // modifier keys alone, the first half of a shortcut.
+  useEffect(() => {
+    const end = (event: Event) => {
+      if (event instanceof KeyboardEvent && (/^Arrow|^(Shift|Control|Alt|Meta)$/.test(event.key) || event.repeat)) return
+      undoGroup.current.until = 0
+    }
+    window.addEventListener('pointerdown', end, true)
+    window.addEventListener('keydown', end, true)
+    return () => {
+      window.removeEventListener('pointerdown', end, true)
+      window.removeEventListener('keydown', end, true)
+    }
+  }, [])
   const undoSig = useMemo(() => (phase === 'ready' ? undoSignature(board) : null), [board, phase])
   useEffect(() => {
     if (!undoSig) return
@@ -1503,19 +1526,26 @@ function BoardScreen() {
       restoring.current = true
       undoGroup.current = { until: 0, pushed: false }
       update(() => next)
-      if (kept.length) toast(`${kept.map((n) => n.data.name).join(', ')} işləyir: canlı terminal geri alınmır, bağlamaq üçün ×.`, 'info', 4500)
+      if (kept.length) toast(
+          L(
+            `${kept.map((n) => n.data.name).join(', ')} işləyir: canlı terminal geri alınmır, bağlamaq üçün ×.`,
+            `${kept.map((n) => n.data.name).join(', ')} still running: a live terminal is not undone, close it with ×.`,
+          ),
+          'info',
+          4500,
+        )
     },
     [isLive, toast, update],
   )
   const undo = useCallback(() => {
     const previous = undoStack.current.pop()
-    if (!previous) return toast('Geri alınacaq addım yoxdur.', 'info')
+    if (!previous) return toast(L('Geri alınacaq addım yoxdur.', 'Nothing to undo.'), 'info')
     redoStack.current.push(boardRef.current)
     restore(previous)
   }, [restore, toast])
   const redo = useCallback(() => {
     const next = redoStack.current.pop()
-    if (!next) return toast('Təkrarlanacaq addım yoxdur.', 'info')
+    if (!next) return toast(L('Təkrarlanacaq addım yoxdur.', 'Nothing to redo.'), 'info')
     undoStack.current.push(boardRef.current)
     restore(next)
   }, [restore, toast])
@@ -1533,7 +1563,14 @@ function BoardScreen() {
     const live = free.filter((n) => isTerminal(n) && isLive(n.data.session))
     if (live.length > 0 && Date.now() - deleteArmed.current > ARMED_MS) {
       deleteArmed.current = Date.now()
-      toast(`Bir də ${key} bas: ${live.map((n) => n.data.name).join(', ')} bağlanacaq (proses bitəcək).`, 'info', ARMED_MS)
+      toast(
+        L(
+          `Bir də ${key} bas: ${live.map((n) => n.data.name).join(', ')} bağlanacaq (proses bitəcək).`,
+          `Press ${key} again: ${live.map((n) => n.data.name).join(', ')} will close (the process ends).`,
+        ),
+        'info',
+        ARMED_MS,
+      )
       return true
     }
     deleteArmed.current = 0
@@ -1544,7 +1581,7 @@ function BoardScreen() {
       if (isGroup(node)) ungroup(node.id)
       else void close(node.id)
     }
-    if (locked.length) toast(`${locked.length} kilidli element silinmədi: əvvəl Laylar panelindən kilidi aç.`, 'info')
+    if (locked.length) toast(L(`${locked.length} kilidli element silinmədi: əvvəl Laylar panelindən kilidi aç.`, `${locked.length} locked ${locked.length === 1 ? 'item was' : 'items were'} not deleted: unlock in the Layers panel first.`), 'info')
     return true
   }, [close, isLive, oneUndoStep, removeWire, toast, ungroup])
 
@@ -1608,7 +1645,7 @@ function BoardScreen() {
             remember(info)
             started.set(card.id, info)
           } catch (error) {
-            toast(`${card.data.name} başlamadı: ${describe(error)}`)
+            toast(L(`${card.data.name} başlamadı: ${describe(error)}`, `${card.data.name} did not start: ${describe(error)}`))
           }
         }),
       )
@@ -1658,7 +1695,7 @@ function BoardScreen() {
     clip.current = taken
     // A mark on the system clipboard, so a picture copied later is pasted as one.
     void navigator.clipboard?.writeText(CLIP_MARK).catch(() => {})
-    toast(`${taken.nodes.length} element kopyalandı · Ctrl+V`, 'info', 1600)
+    toast(L(`${taken.nodes.length} element kopyalandı · Ctrl+V`, `${taken.nodes.length} ${taken.nodes.length === 1 ? 'item' : 'items'} copied · Ctrl+V`), 'info', 1600)
     return true
   }, [clipOf, toast])
 
@@ -1763,12 +1800,15 @@ function BoardScreen() {
     const b = boardRef.current
     const all = b.nodes.filter((n) => n.data.tab === b.meta.active && !n.data.locked)
     if (all.length === 0) {
-      toast('Bu workspace onsuz da boşdur.', 'info')
+      toast(L('Bu workspace onsuz da boşdur.', 'This workspace is already empty.'), 'info')
       return false
     }
     const live = all.filter((n) => isTerminal(n) && isLive(n.data.session)).length
     toast(
-      `Bir də bas: ${all.length} element silinəcək${live ? `, ${live} canlı terminal bağlanacaq` : ''}. Ctrl+Z qalanını qaytarır.`,
+      L(
+        `Bir də bas: ${all.length} element silinəcək${live ? `, ${live} canlı terminal bağlanacaq` : ''}. Ctrl+Z qalanını qaytarır.`,
+        `Press again: ${all.length} ${all.length === 1 ? 'item' : 'items'} will be deleted${live ? `, ${live} live ${live === 1 ? 'terminal' : 'terminals'} closed` : ''}. Ctrl+Z brings the rest back.`,
+      ),
       'info',
       ARMED_MS,
     )
@@ -1783,7 +1823,7 @@ function BoardScreen() {
     for (const group of all.filter((n) => isGroup(n) && !n.data.locked)) ungroup(group.id)
     for (const node of all.filter((n) => !isGroup(n) && !n.data.locked)) void close(node.id)
     const locked = all.filter((n) => n.data.locked).length
-    if (locked) toast(`${locked} kilidli element qaldı.`, 'info')
+    if (locked) toast(L(`${locked} kilidli element qaldı.`, `${locked} locked ${locked === 1 ? 'item stays' : 'items stay'}.`), 'info')
   }, [close, oneUndoStep, toast, ungroup])
 
   // ── commands ─────────────────────────────────────────────────
@@ -1798,20 +1838,31 @@ function BoardScreen() {
   }, [])
 
   const send = useCallback(
-    async (targets: TerminalNode[], text: string, hubId?: string): Promise<boolean> => {
-      // A terminal still starting is waited for, up to START_MS (P-43).
+    async (given: TerminalNode[], text: string, hubId?: string): Promise<boolean> => {
+      let targets = given
+      // A terminal still starting is waited for, up to START_MS (P-43). Its card
+      // says so meanwhile, and its «Ləğv et» keeps the command from it (S-120).
       const starting = targets.filter((card) => isStarting(card.data.session))
       if (starting.length) {
-        toast(`${starting.map((card) => card.data.name).join(', ')} başlayır: əmr hazır olanda gedəcək`, 'info')
+        toast(L(`${starting.map((card) => card.data.name).join(', ')} başlayır: əmr hazır olanda gedəcək`, `${starting.map((card) => card.data.name).join(', ')} starting: the command goes once ready`), 'info')
+        const waiting = starting.map((card) => hold(card.data.session as string, card.data.name, text, 'start'))
         const until = Date.now() + START_MS
-        while (Date.now() < until && starting.some((card) => isStarting(card.data.session))) {
+        while (Date.now() < until && starting.some((card, i) => isHeld(waiting[i]) && isStarting(card.data.session))) {
           await sleep(250)
           poll.current()
+        }
+        const mine = new Set(waiting.map((item) => item.id))
+        const kept = new Set(take((item) => !mine.has(item.id)).map((item) => item.session))
+        const dropped = starting.filter((card) => !kept.has(card.data.session as string))
+        if (dropped.length) {
+          targets = targets.filter((card) => !dropped.includes(card))
+          toast(L(`${dropped.map((card) => card.data.name).join(', ')}: əmr ləğv olundu`, `${dropped.map((card) => card.data.name).join(', ')}: the command was cancelled`), 'info')
+          if (targets.length === 0) return false
         }
       }
       const reached = targets.filter((card) => isLive(card.data.session))
       if (reached.length === 0) {
-        toast('Göndərmək üçün işləyən agent yoxdur')
+        toast(L('Göndərmək üçün işləyən agent yoxdur', 'No running agent to send to'))
         return false
       }
       // One asking the person a question gets it once the question is over (P-43).
@@ -1821,7 +1872,10 @@ function BoardScreen() {
       if (asking.length) {
         const minutes = Math.max(1, Math.round(holdMs() / 60_000))
         toast(
-          `${asking.map((card) => card.data.name).join(', ')} sual verir: əmr cavabdan sonra gedəcək (${minutes} dəqiqəyə qədər gözləyir)`,
+          L(
+            `${asking.map((card) => card.data.name).join(', ')} sual verir: əmr cavabdan sonra gedəcək (${minutes} dəqiqəyə qədər gözləyir)`,
+            `${asking.map((card) => card.data.name).join(', ')} is asking: the command goes after the answer (waits up to ${minutes} min)`,
+          ),
           'info',
           5000,
         )
@@ -1850,8 +1904,14 @@ function BoardScreen() {
       )
       const failed = results.filter((r) => r.status === 'rejected').length
       const skipped = targets.length - reached.length
-      const who = live.length === 1 ? `${live[0].data.name}-ə` : `${live.length - failed} agentə`
-      toast(`${who} göndərildi${skipped ? ` · ${skipped} işləmir` : ''}${failed ? ` · ${failed} xəta` : ''}`, failed ? 'error' : 'info')
+      const who = live.length === 1 ? live[0].data.name : L(`${live.length - failed} agent`, `${live.length - failed} agents`)
+      toast(
+        L(
+          `${live.length === 1 ? `${who}-ə` : `${who}ə`} göndərildi${skipped ? ` · ${skipped} işləmir` : ''}${failed ? ` · ${failed} xəta` : ''}`,
+          `Sent to ${who}${skipped ? ` · ${skipped} not running` : ''}${failed ? ` · ${failed} failed` : ''}`,
+        ),
+        failed ? 'error' : 'info',
+      )
       return failed < live.length
     },
     [isLive, isStarting, toast],
@@ -1861,8 +1921,8 @@ function BoardScreen() {
   const pushFacts = useCallback(async (text: string): Promise<string> => {
     const b = boardRef.current
     const picked = b.nodes.filter(isTerminal).filter((n) => n.selected && n.data.tab === b.meta.active)
-    if (picked.length === 0) return 'Əvvəl lövhədə göndəriləcək konsolları seç (bir neçəsi üçün Shift ilə).'
-    return (await send(picked, text)) ? '' : 'Seçilmiş konsollardan heç biri işləmir.'
+    if (picked.length === 0) return L('Əvvəl lövhədə göndəriləcək konsolları seç (bir neçəsi üçün Shift ilə).', 'Select the consoles to send to on the board first (Shift for several).')
+    return (await send(picked, text)) ? '' : L('Seçilmiş konsollardan heç biri işləmir.', 'None of the selected consoles is running.')
   }, [send])
 
   const signalAll = useCallback(
@@ -1874,7 +1934,7 @@ function BoardScreen() {
         .map((n) => n.data.session)
         .filter(isLive)
       if (here.length === 0) {
-        toast('Bu workspace-də işləyən proses yoxdur', 'info')
+        toast(L('Bu workspace-də işləyən proses yoxdur', 'No running process in this workspace'), 'info')
         return
       }
       const results = await Promise.allSettled(here.map((session) => api.signal(session, signal)))
@@ -1886,7 +1946,7 @@ function BoardScreen() {
           paused: signal === 'STOP' ? [...new Set([...x.meta.paused, ...done])] : x.meta.paused.filter((s) => !done.includes(s)),
         },
       }))
-      toast(signal === 'STOP' ? `${done.length} proses dayandırıldı` : `${done.length} proses davam edir`, 'info')
+      toast(signal === 'STOP' ? L(`${done.length} proses dayandırıldı`, `${done.length} paused`) : L(`${done.length} proses davam edir`, `${done.length} resumed`), 'info')
     },
     [isLive, toast, update],
   )
@@ -1896,7 +1956,7 @@ function BoardScreen() {
     const b = boardRef.current
     const here = b.nodes.filter(isTerminal).filter((n) => n.data.tab === b.meta.active && isLive(n.data.session))
     if (here.length === 0) {
-      toast('Bu workspace-də işləyən proses yoxdur', 'info')
+      toast(L('Bu workspace-də işləyən proses yoxdur', 'No running process in this workspace'), 'info')
       return
     }
     await Promise.allSettled(here.map((card) => api.close(card.data.session as string)))
@@ -1907,7 +1967,7 @@ function BoardScreen() {
       nodes: x.nodes.map((n) => (isTerminal(n) && ended.has(n.data.session) ? { ...n, data: { ...n.data, session: null } } : n)),
     }))
     poll.current()
-    toast(`${here.length} proses bitirildi`, 'info')
+    toast(L(`${here.length} proses bitirildi`, `${here.length} ended`), 'info')
   }, [isLive, toast, update])
 
   // `@ad handoff …` is carried out further down, where its helpers are.
@@ -1927,7 +1987,7 @@ function BoardScreen() {
         case 'guess':
           // The orchestrator card has no place for the question: it says it.
           if (orchestratorId) toast(command.message)
-          else setGuess({ said: command.said, name: handle(command.target.data.name), fixed: command.fixed, text: text.trim(), bare: command.bare })
+          else setGuess({ said: command.said, choices: command.choices.map(({ name, fixed }) => ({ name, fixed })), text: text.trim(), bare: command.bare })
           return false
         case 'spawn': {
           const made: string[] = []
@@ -1956,7 +2016,7 @@ function BoardScreen() {
         case 'resume': {
           const { session, name } = command.target.data
           if (!isLive(session)) {
-            toast(`${name} işləmir`)
+            toast(L(`${name} işləmir`, `${name} is not running`))
             return false
           }
           const stop = command.kind === 'pause'
@@ -1970,7 +2030,7 @@ function BoardScreen() {
             ...x,
             meta: { ...x.meta, paused: stop ? [...new Set([...x.meta.paused, session])] : x.meta.paused.filter((p) => p !== session) },
           }))
-          toast(stop ? `${name} dayandırıldı` : `${name} davam edir`, 'info')
+          toast(stop ? L(`${name} dayandırıldı`, `${name} paused`) : L(`${name} davam edir`, `${name} resumed`), 'info')
           return true
         }
         case 'kill': {
@@ -1979,7 +2039,7 @@ function BoardScreen() {
           // The first Enter only asks; the text stays in the field for the second.
           if (!armed || armed.id !== card.id || performance.now() > armed.until) {
             killArmed.current = { id: card.id, until: performance.now() + KILL_CONFIRM_MS }
-            toast(`«${card.data.name}» prosesi bitəcək. Təsdiq üçün yenidən Enter bas`, 'info', KILL_CONFIRM_MS)
+            toast(L(`«${card.data.name}» prosesi bitəcək. Təsdiq üçün yenidən Enter bas`, `«${card.data.name}» will end. Press Enter again to confirm`), 'info', KILL_CONFIRM_MS)
             return false
           }
           killArmed.current = null
@@ -1988,7 +2048,7 @@ function BoardScreen() {
           unpause(session)
           patchData(card.id, { session: null })
           poll.current()
-          toast(`${card.data.name} dayandırıldı`, 'info')
+          toast(L(`${card.data.name} dayandırıldı`, `${card.data.name} stopped`), 'info')
           return true
         }
         case 'pauseAll':
@@ -1999,7 +2059,7 @@ function BoardScreen() {
           const armed = killArmed.current
           if (!armed || armed.id !== '*' || performance.now() > armed.until) {
             killArmed.current = { id: '*', until: performance.now() + KILL_CONFIRM_MS }
-            toast('Bu workspace-dəki bütün proseslər bitəcək. Təsdiq üçün yenidən Enter bas', 'info', KILL_CONFIRM_MS)
+            toast(L('Bu workspace-dəki bütün proseslər bitəcək. Təsdiq üçün yenidən Enter bas', 'Every process in this workspace will end. Press Enter again to confirm'), 'info', KILL_CONFIRM_MS)
             return false
           }
           killArmed.current = null
@@ -2017,16 +2077,16 @@ function BoardScreen() {
               return { card, phase: withLive(sessionPhase(session, known), session ? liveOf(session) : null) }
             })
           if (cards.length === 0) {
-            toast('Bu workspace-də kart yoxdur', 'info')
+            toast(L('Bu workspace-də kart yoxdur', 'No cards in this workspace'), 'info')
             return true
           }
           const named = (phase: Phase) => cards.filter((c) => c.phase === phase).map((c) => c.card.data.name)
           if (command.kind === 'status') {
             const parts = (['waiting', 'running', 'ready', 'paused', 'exited', 'gone'] as const).flatMap((phase) => {
               const names = named(phase)
-              return names.length ? [`${phaseLabel(phase).toLocaleLowerCase('az')}: ${names.join(', ')}`] : []
+              return names.length ? [`${phaseLabel(phase).toLocaleLowerCase(lang)}: ${names.join(', ')}`] : []
             })
-            toast(`${cards.length} kart · ${parts.join(' · ')}`, 'info', 8000)
+            toast(`${L(`${cards.length} kart`, `${cards.length} ${cards.length === 1 ? 'card' : 'cards'}`)} · ${parts.join(' · ')}`, 'info', 8000)
             return true
           }
           const ready = named('ready')
@@ -2034,13 +2094,13 @@ function BoardScreen() {
             .filter((c) => c.phase === 'exited')
             .map((c) => {
               const code = c.card.data.session ? sessionsRef.current.get(c.card.data.session)?.exit_code : null
-              return code === null || code === undefined ? c.card.data.name : `${c.card.data.name} (kod ${code})`
+              return code === null || code === undefined ? c.card.data.name : L(`${c.card.data.name} (kod ${code})`, `${c.card.data.name} (code ${code})`)
             })
           const busy = named('running').length + named('waiting').length
-          const said = [ready.length ? `Hazır: ${ready.join(', ')}` : '', ended.length ? `Bitib: ${ended.join(', ')}` : '']
+          const said = [ready.length ? `${L('Hazır', 'Ready')}: ${ready.join(', ')}` : '', ended.length ? `${L('Bitib', 'Ended')}: ${ended.join(', ')}` : '']
             .filter(Boolean)
             .join(' · ')
-          toast(said || `Hələ heç kim bitirməyib${busy ? ` · ${busy} işləyir` : ''}`, 'info', 8000)
+          toast(said || L(`Hələ heç kim bitirməyib${busy ? ` · ${busy} işləyir` : ''}`, `Nobody has finished yet${busy ? ` · ${busy} working` : ''}`), 'info', 8000)
           return true
         }
         case 'broadcast': {
@@ -2060,7 +2120,7 @@ function BoardScreen() {
             if (selected.length) targets = selected
             else if (main) {
               if (!isLive(main.data.session)) {
-                toast(`«${main.data.name}» işləmir: kartında «Yenidən başlat» bas, sonra yenə yaz`, 'info')
+                toast(L(`«${main.data.name}» işləmir: kartında «Yenidən başlat» bas, sonra yenə yaz`, `«${main.data.name}» is not running: press «Restart» on its card, then write again`), 'info')
                 reveal(main.id)
                 return false
               }
@@ -2069,7 +2129,7 @@ function BoardScreen() {
             else return startMainRef.current(command.text)
           }
           if (targets.length === 0) {
-            toast(orchestratorId ? 'Bu orkestratora heç bir agent bağlı deyil' : 'Kimə? Kart seç, orkestratora bağla və ya @ad yaz', 'info')
+            toast(orchestratorId ? L('Bu orkestratora heç bir agent bağlı deyil', 'No agent is wired to this orchestrator') : L('Kimə? Kart seç, orkestratora bağla və ya @ad yaz', 'To whom? Select a card, wire one to an orchestrator or write @name'), 'info')
             return false
           }
           return send(targets, command.text, orchestratorId)
@@ -2086,7 +2146,7 @@ function BoardScreen() {
       const ok = await execute(text, orchestratorId, asWritten)
       if (ok) {
         const hub = orchestratorId ? boardRef.current.nodes.find((n) => n.id === orchestratorId) : undefined
-        addToThread({ kind: 'command', who: hub ? hub.data.name : 'Sən', text: text.trim() })
+        addToThread({ kind: 'command', who: hub ? hub.data.name : L('Sən', 'You'), text: text.trim() })
       }
       return ok
     },
@@ -2196,7 +2256,9 @@ function BoardScreen() {
 
   const addTab = useCallback(() => {
     const numbers = boardRef.current.meta.tabs.map((t) => Number(/(\d+)$/.exec(t.name)?.[1] ?? 0))
-    const tab = { id: newId('w'), name: `Workspace ${Math.max(0, ...numbers) + 1}` }
+    // Its own camera at 100%: without one, switchTab fitted nothing (the tab
+    // is empty) and the new workspace kept the zoom of the last one (S-113).
+    const tab = { id: newId('w'), name: `Workspace ${Math.max(0, ...numbers) + 1}`, viewport: { x: 0, y: 0, zoom: 1 } }
     update((b) => ({ ...b, meta: { ...b.meta, tabs: [...b.meta.tabs, tab] } }))
     switchTab(tab.id)
   }, [switchTab, update])
@@ -2265,7 +2327,14 @@ function BoardScreen() {
         meta: { ...x.meta, tabs: x.meta.tabs.filter((t) => t.id !== from) },
       }))
       switchTab(into)
-      toast(`«${source.name}» «${target.name}» ilə birləşdi${moving.length ? `: ${moving.length} element köçdü` : ''}. Ctrl+Z geri qaytarır.`, 'info', 4000)
+      toast(
+        L(
+          `«${source.name}» «${target.name}» ilə birləşdi${moving.length ? `: ${moving.length} element köçdü` : ''}. Ctrl+Z geri qaytarır.`,
+          `«${source.name}» merged into «${target.name}»${moving.length ? `: ${moving.length} ${moving.length === 1 ? 'item' : 'items'} moved` : ''}. Ctrl+Z undoes it.`,
+        ),
+        'info',
+        4000,
+      )
       // After the switch has glided to the saved view of `into`.
       if (moving.length) window.setTimeout(fitAll, 360)
     },
@@ -2290,7 +2359,7 @@ function BoardScreen() {
     async (files: File[], at?: { x: number; y: number }) => {
       const pictures = files.filter((file) => file.type.startsWith('image/'))
       if (pictures.length === 0) {
-        if (files.length) toast('Yalnız şəkil faylları (PNG, JPEG, GIF, WebP) lövhəyə qoyulur.')
+        if (files.length) toast(L('Yalnız şəkil faylları (PNG, JPEG, GIF, WebP) lövhəyə qoyulur.', 'Only image files (PNG, JPEG, GIF, WebP) go on the board.'))
         return
       }
       let y = at?.y ?? 0
@@ -2315,13 +2384,13 @@ function BoardScreen() {
             position: at ? { x: at.x, y } : freeSlot(blocks(b.nodes, tab), w, h),
             width: w,
             height: h,
-            data: { kind: 'image', tab, name: 'Şəkil', file },
+            data: { kind: 'image', tab, name: L('Şəkil', 'Image'), file },
           }
           y += h + 24
           update((x) => ({ ...x, nodes: [...x.nodes, node] }))
           placed.push(node.id)
         } catch (error) {
-          toast(`${picture.name} lövhəyə qoyulmadı: ${describe(error)}`)
+          toast(L(`${picture.name} lövhəyə qoyulmadı: ${describe(error)}`, `${picture.name} did not go on the board: ${describe(error)}`))
         }
       }
       const last = placed.pop()
@@ -2330,12 +2399,30 @@ function BoardScreen() {
     [update, toast, reveal],
   )
 
-  // Pictures pasted with Ctrl+V go to the middle of the screen.
+  // Pictures, text and links pasted with Ctrl+V go to the middle of the screen.
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       if ((event.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable], .xterm')) return
       const files = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith('image/'))
       window.clearTimeout(pasteTimer.current)
+      const middle = flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
+      const text = (event.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n').trim()
+      if (files.length === 0 && text && text !== CLIP_MARK) {
+        // Text copied elsewhere is newer than any nodes copied here (S-39):
+        // a link opens as a web card, other text is a note, in the middle of the screen.
+        event.preventDefault()
+        // Its own undo step, even right after a command that groups its changes (a paste of nodes).
+        oneUndoStep()
+        const link = /^https?:\/\/\S+$/i.test(text) ? URL.parse(text) : null
+        if (link) {
+          addWeb({ x: snap(middle.x - WEB_DEFAULT.w / 2), y: snap(middle.y - WEB_DEFAULT.h / 2) }, { url: text, name: link.host })
+          return
+        }
+        const variant: NoteKind = text.length > 240 || text.split('\n').length > 6 ? 'text' : 'sticky'
+        const { w, h } = NOTE_DEFAULTS[variant]
+        addNote(variant, { x: snap(middle.x - w / 2), y: snap(middle.y - h / 2) }, text)
+        return
+      }
       if (files.length === 0) {
         // No picture: the nodes copied on the board, if any (T-069).
         if (clip.current) {
@@ -2345,12 +2432,11 @@ function BoardScreen() {
         return
       }
       event.preventDefault()
-      const middle = flow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
       void addImages(files, { x: snap(middle.x - 160), y: snap(middle.y - 100) })
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [addImages, flow, pasteClip])
+  }, [addImages, addNote, addWeb, flow, oneUndoStep, pasteClip])
 
   // The pen draws strokes; the eraser rubs them out.
   const [pen, setPen] = useState<Pen>(storedPen)
@@ -2365,7 +2451,7 @@ function BoardScreen() {
         position: { x: ink.x, y: ink.y },
         width: ink.w,
         height: ink.h,
-        data: { kind: 'ink', tab, name: 'Qələm', points: ink.points, box: [ink.w, ink.h], tint: with_.tint, stroke: with_.stroke },
+        data: { kind: 'ink', tab, name: L('Qələm', 'Pen'), points: ink.points, box: [ink.w, ink.h], tint: with_.tint, stroke: with_.stroke },
       }
       update((b) => ({ ...b, nodes: [...b.nodes, node] }))
     },
@@ -2505,7 +2591,7 @@ function BoardScreen() {
           return { ...n, data }
         }),
       }))
-      toast(`«${card.data.name}» indi Main-dir: əmr sətrinə yazılan tapşırıqlar ona gedir`, 'info')
+      toast(L(`«${card.data.name}» indi Main-dir: əmr sətrinə yazılan tapşırıqlar ona gedir`, `«${card.data.name}» is now Main: tasks typed in the command bar go to it`), 'info')
     },
     [toast, update],
   )
@@ -2636,11 +2722,12 @@ function BoardScreen() {
     const timer = window.setInterval(() => {
       const now = Date.now()
       const wait = holdMs()
-      const gone = take((item) => isLive(item.session))
-      for (const item of gone) toast(`${item.name} bağlandı: gözləyən əmr ləğv olundu («${item.text}»)`, 'info')
-      const late = take((item) => now - item.at <= wait)
-      for (const item of late) toast(`${item.name}: sual vaxtında bitmədi, gözləyən əmr ləğv olundu («${item.text}»)`, 'error', 6000)
-      for (const session of new Set(allHeld().map((item) => item.session))) {
+      // A card's start is waited for by `send` itself (S-120): not here.
+      const gone = take((item) => item.why === 'start' || isLive(item.session))
+      for (const item of gone) toast(L(`${item.name} bağlandı: gözləyən əmr ləğv olundu («${item.text}»)`, `${item.name} closed: the waiting command was dropped («${item.text}»)`), 'info')
+      const late = take((item) => item.why === 'start' || now - item.at <= wait)
+      for (const item of late) toast(L(`${item.name}: sual vaxtında bitmədi, gözləyən əmr ləğv olundu («${item.text}»)`, `${item.name}: the question was not answered in time, the waiting command was dropped («${item.text}»)`), 'error', 6000)
+      for (const session of new Set(allHeld().filter((item) => item.why !== 'start').map((item) => item.session))) {
         const state = liveOf(session)
         if (state === 'waiting' || state === null) {
           clearSince.delete(session)
@@ -2650,11 +2737,11 @@ function BoardScreen() {
         if (since === undefined) clearSince.set(session, now)
         else if (now - since >= CLEAR_MS) {
           clearSince.delete(session)
-          const due = take((item) => item.session !== session)
+          const due = take((item) => item.session !== session || item.why === 'start')
           void (async () => {
             for (const item of due) await typeInto(session, item.text).catch(() => undefined)
             const name = due[0]?.name ?? ''
-            toast(`${name}-ə gözləyən ${due.length > 1 ? `${due.length} əmr` : 'əmr'} göndərildi`, 'info')
+            toast(L(`${name}-ə gözləyən ${due.length > 1 ? `${due.length} əmr` : 'əmr'} göndərildi`, `${due.length > 1 ? `${due.length} waiting commands` : 'The waiting command'} sent to ${name}`), 'info')
           })()
         }
       }
@@ -2668,17 +2755,17 @@ function BoardScreen() {
       if (!question) return
       const card = boardRef.current.nodes.find((n) => n.id === question.card)
       if (!card || !isTerminal(card) || !isLive(card.data.session)) {
-        toast(`«${question.name}» artıq işləmir: cavab çatmadı.`)
+        toast(L(`«${question.name}» artıq işləmir: cavab çatmadı.`, `«${question.name}» is no longer running: the answer did not reach it.`))
         return
       }
       try {
         await typeInto(card.data.session as string, `[insan]: ${answer.replace(/\s*\n\s*/g, ' ⏎ ')}`)
       } catch (error) {
-        toast(`Cavab göndərilmədi: ${describe(error)}`)
+        toast(L(`Cavab göndərilmədi: ${describe(error)}`, `The answer was not sent: ${describe(error)}`))
         return
       }
       setQuestions((all) => all.filter((q) => q.id !== id))
-      addToThread({ kind: 'command', who: 'Sən', text: `→ ${card.data.name}: ${answer}` })
+      addToThread({ kind: 'command', who: L('Sən', 'You'), text: `→ ${card.data.name}: ${answer}` })
     },
     [isLive, questions, toast, typeInto],
   )
@@ -2702,27 +2789,66 @@ function BoardScreen() {
     [typeInto],
   )
 
-  // The main agent (T-072): Claude Code without permission prompts, so it and
-  // the agents it starts go on without asking; the person's task goes to it.
+  // The main agent (T-072): the CLI picked in the command bar (T-108, Claude
+  // Code at first) without permission prompts, so it and the agents it starts
+  // go on without asking; the person's task goes to it.
   const startMain = useCallback(
     async (task: string): Promise<boolean> => {
-      const entry = agentOf(MAIN_AGENT)
+      const id = mainAgent()
+      const entry = agentOf(id)
       if (!entry.found) {
-        toast(`${entry.label} quraşdırılmayıb, Main açıla bilmir: kart seç və ya @ad yaz`)
+        toast(
+          L(
+            `${entry.label} quraşdırılmayıb, Main açıla bilmir: əmr sətrinin solundakı «Main»dən başqa agent seç, kart seç və ya @ad yaz`,
+            `${entry.label} is not installed, Main cannot open: pick another agent under «Main» left of the command bar, select a card or write @name`,
+          ),
+        )
         return false
       }
-      toast('Main açılır: Claude Code, icazə soruşmadan. Tapşırığı hissələrə bölüb alt-agentlərə paylayacaq.', 'info', 6000)
-      const card = await spawn(MAIN_AGENT, undefined, { name: 'Main', yolo: true })
+      toast(
+        L(
+          `Main açılır: ${entry.label}${entry.yolo ? ', icazə soruşmadan' : ''}. Tapşırığı hissələrə bölüb alt-agentlərə paylayacaq.`,
+          `Main opens: ${entry.label}${entry.yolo ? ', without asking for permission' : ''}. It splits the task and hands the parts to sub-agents.`,
+        ),
+        'info',
+        6000,
+      )
+      const card = await spawn(id, undefined, { name: 'Main', yolo: true })
       if (!card?.data.session) return false
       patchData(card.id, { main: true })
       window.setTimeout(() => reveal(card.id), 80)
-      addToThread({ kind: 'command', who: 'Sən', text: `→ ${card.data.name}: ${task.trim()}` })
-      void typeWhenReady(card.data.session, mainBrief(task))
+      addToThread({ kind: 'command', who: L('Sən', 'You'), text: `→ ${card.data.name}: ${task.trim()}` })
+      void typeWhenReady(card.data.session, mainBrief(task, id))
       return true
     },
     [addToThread, patchData, reveal, spawn, toast, typeWhenReady],
   )
   startMainRef.current = startMain
+
+  /**
+   * A CLI picked for Main (T-108). A Main already in this workspace keeps its
+   * CLI and keeps getting the tasks; the pick is for the next one.
+   */
+  const pickMain = useCallback(
+    (id: AgentId) => {
+      setMainAgent(id)
+      const b = boardRef.current
+      const main = b.nodes.find((n): n is TerminalNode => isTerminal(n) && !!n.data.main && n.data.tab === b.meta.active)
+      if (!main || main.data.agent === id) return
+      const was = agentOf(main.data.agent).label
+      const now = agentOf(id).label
+      toast(
+        L(
+          `Bu workspace-in Main-i artıq var: «${main.data.name}» (${was}), tapşırıqlar ona getməyə davam edir. ${now} yeni Main açılanda işləyəcək: indikini bağla və ya başqa workspace-də yaz.`,
+          `This workspace already has a Main: «${main.data.name}» (${was}), and tasks keep going to it. ${now} is used when a new Main opens: close this one or write in another workspace.`,
+        ),
+        'info',
+        8000,
+      )
+    },
+    [toast],
+  )
+  const mainHere = board.nodes.find((n): n is TerminalNode => isTerminal(n) && !!n.data.main && n.data.tab === board.meta.active)
 
   /**
    * `@ad handoff <agent>`: the card is asked to write where its work stands
@@ -2732,21 +2858,24 @@ function BoardScreen() {
   const handoff = async (from: TerminalNode, agent: AgentId): Promise<boolean> => {
     const session = from.data.session
     if (!session || !isLive(session)) {
-      toast(`«${from.data.name}» işləmir: işi ötürmək üçün işləyən agent lazımdır`)
+      toast(L(`«${from.data.name}» işləmir: işi ötürmək üçün işləyən agent lazımdır`, `«${from.data.name}» is not running: a handoff needs a running agent`))
       return false
     }
     const entry = agentOf(agent)
     if (!entry.found) {
-      toast(`${entry.label} bu maşında quraşdırılmayıb`)
+      toast(L(`${entry.label} bu maşında quraşdırılmayıb`, `${entry.label} is not installed on this machine`))
       return false
     }
     const path = `${HANDOFF_DIR}/${handle(from.data.name)}-${Date.now().toString(36)}.md`
     await typeInto(
       session,
-      `[Pitwall]: İşi ${entry.label}-ə ötürürük. Vəziyyəti ${path} faylına yaz: məqsəd, nə edildi, nə qalıb, toxunduğun fayllar, necə yoxlanır, açıq suallar. Yazıb bitirəndə başqa heç nə etmə.`,
+      L(
+        `[Pitwall]: İşi ${entry.label}-ə ötürürük. Vəziyyəti ${path} faylına yaz: məqsəd, nə edildi, nə qalıb, toxunduğun fayllar, necə yoxlanır, açıq suallar. Yazıb bitirəndə başqa heç nə etmə.`,
+        `[Pitwall]: We are handing the work to ${entry.label}. Write the state to ${path}: the goal, what was done, what is left, the files you touched, how to check it, open questions. Do nothing else once it is written.`,
+      ),
     )
-    toast(`«${from.data.name}» vəziyyəti ${path}-ə yazır; yazan kimi ${entry.label} davam edəcək`, 'info')
-    addToThread({ kind: 'command', who: 'Sən', text: `handoff: ${from.data.name} → ${entry.label} (${path})` })
+    toast(L(`«${from.data.name}» vəziyyəti ${path}-ə yazır; yazan kimi ${entry.label} davam edəcək`, `«${from.data.name}» is writing the state to ${path}; ${entry.label} goes on as soon as it is written`), 'info')
+    addToThread({ kind: 'command', who: L('Sən', 'You'), text: `handoff: ${from.data.name} → ${entry.label} (${path})` })
     void (async () => {
       // The file is ready when two looks in a row find it the same size.
       const deadline = Date.now() + (Number(window.localStorage.getItem('orch.handoffWaitMs')) || HANDOFF_WAIT_MS)
@@ -2759,7 +2888,7 @@ function BoardScreen() {
         seen = size
       }
       if (!ready) {
-        toast(`«${from.data.name}» ${path} faylını yazmadı: handoff dayandı`)
+        toast(L(`«${from.data.name}» ${path} faylını yazmadı: handoff dayandı`, `«${from.data.name}» did not write ${path}: the handoff stopped`))
         return
       }
       const b = boardRef.current
@@ -2772,7 +2901,7 @@ function BoardScreen() {
       for (let n = 2; !name; n++) if (!taken.has(`${base} ${n}`)) name = `${base} ${n}`
       const card = await spawn(agent, undefined, { tab, name, lead: from.data.lead, quiet: true }).catch(() => null)
       if (!card) {
-        toast(`${entry.label} başlamadı: handoff faylı ${path}-dədir`)
+        toast(L(`${entry.label} başlamadı: handoff faylı ${path}-dədir`, `${entry.label} did not start: the handoff file is ${path}`))
         return
       }
       const hubs = hubsOf(from.id, boardRef.current.nodes, boardRef.current.edges)
@@ -2781,10 +2910,16 @@ function BoardScreen() {
       const now2 = boardRef.current
       const hubNow = hubs[0] && now2.nodes.find((n) => n.id === hubs[0].id)
       if (hubNow && isOrchestrator(hubNow)) applyLayout(teamLayout(hubNow, now2.nodes, now2.edges))
-      if (card.data.session) void typeWhenReady(card.data.session, `«${from.data.name}» işini sənə ötürdü. ${path} faylını oxu və işi oradan davam etdir.`)
+      if (card.data.session) void typeWhenReady(
+          card.data.session,
+          L(
+            `«${from.data.name}» işini sənə ötürdü. ${path} faylını oxu və işi oradan davam etdir.`,
+            `«${from.data.name}» handed its work to you. Read ${path} and go on from there.`,
+          ),
+        )
       if (tab === boardRef.current.meta.active) window.setTimeout(() => reveal(card.id, [from.id]), 80)
-      toast(`«${card.data.name}» işi «${from.data.name}»-dan götürdü`, 'info')
-      addToThread({ kind: 'report', who: card.data.name, text: `handoff götürüldü: ${path}` })
+      toast(L(`«${card.data.name}» işi «${from.data.name}»-dan götürdü`, `«${card.data.name}» took over from «${from.data.name}»`), 'info')
+      addToThread({ kind: 'report', who: card.data.name, text: L(`handoff götürüldü: ${path}`, `handoff taken: ${path}`) })
     })()
     return true
   }
@@ -2848,7 +2983,8 @@ function BoardScreen() {
           let hub = hubsOf(caller.id, b.nodes, b.edges)[0]
           if (!hub) {
             const at = rectOf(caller, b.nodes)
-            const name = b.nodes.some((n) => n.data.name === `${caller.data.name} komandası`) ? nextName(b.nodes, `${caller.data.name} komandası`) : `${caller.data.name} komandası`
+            const team = L(`${caller.data.name} komandası`, `${caller.data.name}'s team`)
+            const name = b.nodes.some((n) => n.data.name === team) ? nextName(b.nodes, team) : team
             hub = addOrchestrator({ x: snap(at.x + at.w + TEAM_GAP), y: snap(at.y + at.h / 2 - ORCH_H / 2) }, tab, name)
             addWire(hub.id, caller.id, 'l', 'r')
           }
@@ -2859,7 +2995,7 @@ function BoardScreen() {
           const hubNow = now.nodes.find((n) => n.id === hub.id)
           if (hubNow && isOrchestrator(hubNow)) applyLayout(teamLayout(hubNow, now.nodes, now.edges))
           if (tab === boardRef.current.meta.active) window.setTimeout(() => reveal(card.id, [hub.id, caller.id]), 80)
-          toast(`«${caller.data.name}» «${card.data.name}» agentini açdı${yolo ? ' · YOLO' : ''}`, 'info')
+          toast(L(`«${caller.data.name}» «${card.data.name}» agentini açdı${yolo ? ' · YOLO' : ''}`, `«${caller.data.name}» opened the agent «${card.data.name}»${yolo ? ' · YOLO' : ''}`), 'info')
           addToThread({ kind: 'command', who: caller.data.name, text: `spawn: ${card.data.name} (${entry.label}${yolo ? ', yolo' : ''})` })
           const prompt = text('prompt')
           if (prompt && card.data.session) void typeWhenReady(card.data.session, prompt)
@@ -2914,7 +3050,7 @@ function BoardScreen() {
           const raw: unknown[] = Array.isArray(args.options) ? args.options : []
           const options = raw.filter((o): o is string => typeof o === 'string' && !!o.trim()).map((o) => o.trim().slice(0, 80)).slice(0, 6)
           setQuestions((all) => [...all, { id: newId('q'), card: caller.id, name: caller.data.name, text: question, options, at: Date.now() }])
-          toast(`«${caller.data.name}» soruşur: ${question.slice(0, 120)}`, 'info', 6000)
+          toast(L(`«${caller.data.name}» soruşur: ${question.slice(0, 120)}`, `«${caller.data.name}» asks: ${question.slice(0, 120)}`), 'info', 6000)
           return 'The person sees your question under the bell; their answer is typed into your terminal as `[insan]: …`. Carry on with what does not depend on it.'
         }
 
@@ -2945,7 +3081,10 @@ function BoardScreen() {
         const name = JSON.stringify(card.data.name)
         void typeInto(
           lead.data.session as string,
-          `[Pitwall]: «${card.data.name}» səni gözləyir (sual və ya icazə). Ekranına bax: read_terminal {"name": ${name}}; cavab ver: send_message {"to": ${name}, "text": "…"}. Qərarı yalnız insan verə bilərsə ask_human.`,
+          L(
+            `[Pitwall]: «${card.data.name}» səni gözləyir (sual və ya icazə). Ekranına bax: read_terminal {"name": ${name}}; cavab ver: send_message {"to": ${name}, "text": "…"}. Qərarı yalnız insan verə bilərsə ask_human.`,
+            `[Pitwall]: «${card.data.name}» is waiting for you (a question or a permission). Look at its screen: read_terminal {"name": ${name}}; answer: send_message {"to": ${name}, "text": "…"}. If only a human can decide, ask_human.`,
+          ),
         ).catch(() => reported.current.delete(card.id))
       }
     }, 1500)
@@ -3028,7 +3167,7 @@ function BoardScreen() {
   goWaitingRef.current = () => {
     const list = waitingRef.current
     if (list.length === 0) {
-      toast('Səni gözləyən konsol yoxdur', 'info')
+      toast(L('Səni gözləyən konsol yoxdur', 'No console is waiting for you'), 'info')
       return
     }
     const b = boardRef.current
@@ -3079,15 +3218,17 @@ function BoardScreen() {
       <div className="splash">
         <OrchMark />
         {phase === 'loading' ? (
-          <p>Lövhə yüklənir…</p>
+          <p>{L('Lövhə yüklənir…', 'Loading the board…')}</p>
         ) : (
           <>
-            <p>Lövhəni oxumaq olmadı: {loadError}</p>
+            <p>
+              {L('Lövhəni oxumaq olmadı', 'Could not read the board')}: {loadError}
+            </p>
             <p className="splash-hint">
-              <code>orch serve --local</code> işləyirmi?
+              {L('İşləyirmi:', 'Is it running:')} <code>pitwall serve --local</code>?
             </p>
             <button type="button" className="button button-accent" onClick={() => void load()}>
-              <RefreshCw size={13} /> Yenidən cəhd et
+              <RefreshCw size={13} /> {L('Yenidən cəhd et', 'Try again')}
             </button>
           </>
         )}
@@ -3106,7 +3247,7 @@ function BoardScreen() {
           repo={repos?.current}
           repos={repos?.projects ?? []}
           onHome={showHome}
-          onOpenRepo={(path) => void openRepo(path).catch((error) => toast(`Layihə açılmadı: ${describe(error)}`))}
+          onOpenRepo={(path) => void openRepo(path).catch((error) => toast(L(`Layihə açılmadı: ${describe(error)}`, `The project did not open: ${describe(error)}`)))}
           waiting={waitingIds.length}
           onWaiting={() => goWaitingRef.current()}
           tabs={tabs}
@@ -3240,6 +3381,7 @@ function BoardScreen() {
               tool={placing}
               pen={pen}
               onPen={setPen}
+              onTool={setPlacing}
               onStroke={addInk}
               onErase={(id) => {
                 const node = boardRef.current.nodes.find((n) => n.id === id)
@@ -3288,7 +3430,7 @@ function BoardScreen() {
               onGive={(card, text) => send([card], text)}
               onDecided={(id, approved) => {
                 pollTasks.current()
-                toast(approved ? `${id} qəbul edildi` : `${id} geri qaytarıldı`, 'info')
+                toast(approved ? L(`${id} qəbul edildi`, `${id} approved`) : L(`${id} geri qaytarıldı`, `${id} sent back`), 'info')
               }}
             />
           )}
@@ -3299,14 +3441,14 @@ function BoardScreen() {
               <strong>{labelOf(placing)}</strong>
               {placing === 'arrow'
                 ? arrowFrom
-                  ? ' — indi hədəf node-a klik et'
-                  : ' — başlanğıc node-a klik et'
+                  ? L(' — indi hədəf node-a klik et', ' — now click the target node')
+                  : L(' — başlanğıc node-a klik et', ' — click the start node')
                 : placing === 'pen'
-                  ? ' — lövhəyə çək'
+                  ? L(' — lövhəyə çək', ' — draw on the board')
                   : placing === 'eraser'
-                    ? ' — silmək üçün xəttin üstündən keç'
-                    : ' — yerləşdirmək üçün lövhəyə klik et'}
-              <span className="hint-keys">{isDrawTool(placing) ? 'Esc: bitir' : 'Shift+klik: bir neçə · Esc: ləğv'}</span>
+                    ? L(' — silmək üçün xəttin üstündən keç', ' — pass over a line to erase it')
+                    : L(' — yerləşdirmək üçün lövhəyə klik et', ' — click the board to place it')}
+              <span className="hint-keys">{isDrawTool(placing) ? L('Esc: bitir', 'Esc: finish') : L('Shift+klik: bir neçə · Esc: ləğv', 'Shift+click: several · Esc: cancel')}</span>
             </div>
           )}
           {!placing && activeNodes.length === 0 && (
@@ -3319,7 +3461,8 @@ function BoardScreen() {
             handles={shape.handles}
             lastAgent={lastAgent}
             selected={selected}
-            hint={hint}
+            // A side panel is glass and reaches down to the bar: the hint showed through it (S-80).
+            hint={side ? null : hint}
             onRun={(text) => run(text)}
             guess={guess}
             onGuessSend={(fixed) => run(fixed)}
@@ -3333,17 +3476,20 @@ function BoardScreen() {
             onStopAll={() => void signalAll('STOP')}
             onContinueAll={() => void signalAll('CONT')}
             onKillAll={() => void killAll()}
+            mainRunning={mainHere?.data.agent ?? null}
+            onMainPick={pickMain}
           />
           {conflict && (
             <div className="board-conflict" role="alert" data-testid="board-conflict">
               <span>
-                <strong>Lövhə başqa tabda dəyişib.</strong> Sənin son dəyişikliyin hələ saxlanmayıb.
+                <strong>{L('Lövhə başqa tabda dəyişib.', 'The board changed in another tab.')}</strong>{' '}
+                {L('Sənin son dəyişikliyin hələ saxlanmayıb.', 'Your last change is not saved yet.')}
               </span>
               <button type="button" className="button" onClick={() => void adopt().catch(() => undefined)} data-testid="conflict-reload">
-                Yenilə
+                {L('Yenilə', 'Reload')}
               </button>
               <button type="button" className="button button-accent" onClick={() => void keepMine()} data-testid="conflict-mine">
-                Mənimkini saxla
+                {L('Mənimkini saxla', 'Keep mine')}
               </button>
             </div>
           )}

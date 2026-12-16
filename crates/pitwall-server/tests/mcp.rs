@@ -215,3 +215,43 @@ async fn a_board_tool_waits_for_the_page_and_returns_its_answer() {
     assert!(reply.contains("You are «claude 1»."), "{reply}");
     page.await.unwrap();
 }
+
+/// `tools` of every terminal in `/api/sessions`.
+async fn tools_of(base: &str) -> Vec<(String, String)> {
+    let body = reqwest::Client::new().get(format!("{base}/api/sessions")).header("origin", base).send().await.unwrap().text().await.unwrap();
+    let list: serde_json::Value = serde_json::from_str(&body).unwrap();
+    list.as_array().unwrap().iter().map(|s| (s["id"].as_str().unwrap().to_string(), s["tools"].as_str().unwrap().to_string())).collect()
+}
+
+/// Starts a shell terminal; returns its id.
+async fn start_terminal(base: &str) -> String {
+    let body = serde_json::json!({"agent": "shell", "cols": 80, "rows": 24}).to_string();
+    let response = reqwest::Client::new()
+        .post(format!("{base}/api/sessions"))
+        .header("origin", base)
+        .header("content-type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    let started: serde_json::Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+    started["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_terminal_has_the_board_tools_once_its_cli_reaches_mcp() {
+    // S-46: the board marks a Main whose CLI never talked to `/mcp`.
+    let without = start(false).await;
+    let base = without.url.trim_end_matches("/mcp").to_string();
+    let id = start_terminal(&base).await;
+    assert_eq!(tools_of(&base).await, [(id, "off".to_string())], "no task folder: no `/mcp`, no tools");
+
+    let server = start(true).await;
+    let base = server.url.trim_end_matches("/mcp").to_string();
+    let id = start_terminal(&base).await;
+    assert_eq!(tools_of(&base).await, [(id.clone(), "waiting".to_string())], "just started: its CLI may still be connecting");
+    let init = post(&server.url, Some(TOKEN), INITIALIZE).header("x-pitwall-session", &id).send().await.unwrap();
+    assert_eq!(init.status(), 200);
+    let _ = init.bytes().await;
+    assert_eq!(tools_of(&base).await, [(id, "yes".to_string())]);
+}

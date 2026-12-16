@@ -57,7 +57,8 @@ await scenario(
     await row('t-3').hover()
     await row('t-3').getByTestId('layer-eye').click()
     await until('shell 3 hidden', async () => (await named('shell 3').count()) === 0)
-    if (await edges.count()) fail('the wire to a hidden card is still drawn')
+    // The wire goes a frame after the card (S-97): wait for it, do not look once.
+    await until('the wire to a hidden card is gone', async () => (await edges.count()) === 0)
     if (!(await row('t-3').getAttribute('class')).includes('is-off')) fail('the row does not look hidden')
     if (!(await panel.locator('.mission-sub').innerText()).includes('1 gizli')) fail('the header does not count the hidden one')
     // A hidden group hides its cards, and their rows cannot be followed.

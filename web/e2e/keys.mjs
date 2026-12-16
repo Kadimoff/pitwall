@@ -33,9 +33,15 @@ await scenario(
     }
 
     await until('two notes', async () => (await notes.count()) === 2)
+    // The tab's badge counts its terminals: none yet, so no badge (T-090, S-88).
+    const badge = page.getByTestId('tab').first().getByTestId('tab-count')
+    if ((await badge.count()) !== 0) fail(`a tab with no terminal shows a badge: «${await badge.innerText()}»`)
     await quickAdd(page, 'shell')
     await until('a shell', async () => (await cards.count()) === 1)
     await until('live', async () => (await cards.first().getAttribute('data-phase')) !== 'connecting')
+    await until('the badge says 1', async () => (await badge.count()) === 1 && (await badge.innerText()) === '1')
+    if ((await badge.getAttribute('title')) !== '1 terminal') fail(`the badge's title: ${await badge.getAttribute('title')}`)
+    step('the tab has no badge while it has no terminal; the first shell makes it «1» («1 terminal» on hover)')
     await pane()
     await page.keyboard.press('Control+a')
     await until('all three', async () => (await selected()) === 3)

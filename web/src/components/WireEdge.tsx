@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import type { BoardNode, Wire } from '../board'
 import { useBoardApi, type BoardApi } from '../boardApi'
 import { useActive, usePulse } from '../motion'
+import { L } from '../i18n'
 
 /** `side` is the height where a wire meets the left or right edge. */
 type Box = { x: number; y: number; w: number; h: number; side: number }
@@ -101,8 +102,8 @@ export function WireEdge({ id, source, target, selected }: EdgeProps<Wire>) {
             type="button"
             className="wire-delete nodrag nopan"
             style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-            title="Xətti sil (Delete)"
-            aria-label="Xətti sil"
+            title={L('Xətti sil (Delete)', 'Delete the wire (Delete)')}
+            aria-label={L('Xətti sil', 'Delete the wire')}
             onClick={() => board.removeWire(id)}
           >
             <X size={12} strokeWidth={2.6} />

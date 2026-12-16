@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { Bot, Feather, Goal, MousePointer2, SquareTerminal, Terminal, Waypoints } from 'lucide-react'
 import { AntigravityLogo, ClaudeLogo, CodexLogo, GeminiLogo, type AgentIcon } from './logos'
+import { L } from './i18n'
 
 /** An agent's id in the server's catalog (`GET /api/agents`), or `shell`. */
 export type AgentId = string
@@ -27,7 +28,7 @@ export type Agent = {
 
 /** The four the rail, the composer and the empty board offer first. */
 export const AGENTS: readonly Agent[] = [
-  { id: 'shell', label: 'Shell', blurb: 'Adi terminal', icon: SquareTerminal, tint: '#9aa0aa', yolo: false, resume: false, found: true },
+  { id: 'shell', label: 'Shell', blurb: L('Adi terminal', 'A plain terminal'), icon: SquareTerminal, tint: '#9aa0aa', yolo: false, resume: false, found: true },
   { id: 'claude', label: 'Claude Code', blurb: 'Plan, review, backend', icon: ClaudeLogo, tint: '#d97757', yolo: true, resume: true, found: true },
   { id: 'agy', label: 'Antigravity', blurb: 'Frontend (agy)', icon: AntigravityLogo, tint: '#3186ff', yolo: true, resume: true, found: true },
   { id: 'codex', label: 'Codex', blurb: 'Backend', icon: CodexLogo, tint: '#7a9dff', yolo: true, resume: true, found: true },
@@ -37,10 +38,10 @@ export const AGENTS: readonly Agent[] = [
 const LOOKS: Record<string, { icon: AgentIcon; tint: string; blurb: string }> = {
   gemini: { icon: GeminiLogo, tint: '#3186ff', blurb: 'Google Gemini CLI' },
   qwen: { icon: Waypoints, tint: '#a78bfa', blurb: 'Qwen Code' },
-  cursor: { icon: MousePointer2, tint: '#d4d4d8', blurb: 'Cursor-un terminal agenti' },
-  opencode: { icon: Terminal, tint: '#efb45c', blurb: 'Açıq mənbəli terminal agenti' },
-  goose: { icon: Feather, tint: '#c4e86b', blurb: 'Block-un açıq agenti' },
-  aider: { icon: Goal, tint: '#4cc38a', blurb: 'Git ilə cüt proqramlaşdırma' },
+  cursor: { icon: MousePointer2, tint: '#d4d4d8', blurb: L('Cursor-un terminal agenti', "Cursor's terminal agent") },
+  opencode: { icon: Terminal, tint: '#efb45c', blurb: L('Açıq mənbəli terminal agenti', 'An open-source terminal agent') },
+  goose: { icon: Feather, tint: '#c4e86b', blurb: L('Block-un açıq agenti', "Block's open agent") },
+  aider: { icon: Goal, tint: '#4cc38a', blurb: L('Git ilə cüt proqramlaşdırma', 'Pair programming with git') },
 }
 
 type Listed = { id: string; label: string; command: string; found: boolean; yolo: boolean; resume: boolean; custom: boolean }
@@ -51,7 +52,7 @@ const listeners = new Set<() => void>()
 
 function fromListed(item: Listed): Agent {
   const core = AGENTS.find((a) => a.id === item.id)
-  const look = LOOKS[item.id] ?? { icon: Bot, tint: '#9aa0aa', blurb: item.custom ? 'Öz əmrin (catalog.json)' : item.command }
+  const look = LOOKS[item.id] ?? { icon: Bot, tint: '#9aa0aa', blurb: item.custom ? L('Öz əmrin (catalog.json)', 'Your own command (catalog.json)') : item.command }
   return {
     ...(core ?? { ...look, id: item.id, label: item.label }),
     yolo: item.yolo,

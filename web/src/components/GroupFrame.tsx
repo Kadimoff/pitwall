@@ -5,6 +5,8 @@ import { GROUP_TINTS, type GroupNode } from '../board'
 import { isAlive, sessionPhase, useBoardApi, withLive } from '../boardApi'
 import { useLives } from '../motion'
 import { useRenameRequest } from '../rename'
+import { L } from '../i18n'
+import { capped } from '../limit'
 
 /** The group's colour and role: the dot in its header opens this. */
 function GroupStyle({ id, tint, role }: { id: string; tint?: string; role?: string }) {
@@ -29,8 +31,8 @@ function GroupStyle({ id, tint, role }: { id: string; tint?: string; role?: stri
       <button
         type="button"
         className="group-dot-button"
-        title="Rəng və rol"
-        aria-label="Qrupun rəngi və rolu"
+        title={L('Rəng və rol', 'Colour and role')}
+        aria-label={L('Qrupun rəngi və rolu', "The group's colour and role")}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         data-testid="group-style"
@@ -39,7 +41,7 @@ function GroupStyle({ id, tint, role }: { id: string; tint?: string; role?: stri
       </button>
       {open && (
         <div className="group-style-pop" data-testid="group-style-pop">
-          <div className="group-swatches" role="radiogroup" aria-label="Rəng">
+          <div className="group-swatches" role="radiogroup" aria-label={L('Rəng', 'Colour')}>
             {GROUP_TINTS.map((color) => (
               <button
                 key={color}
@@ -54,11 +56,11 @@ function GroupStyle({ id, tint, role }: { id: string; tint?: string; role?: stri
             ))}
           </div>
           <label className="group-role-field">
-            <span>Rol</span>
+            <span>{L('Rol', 'Role')}</span>
             <input
               defaultValue={role ?? ''}
-              maxLength={24}
-              placeholder="məs. frontend, review"
+              {...capped(24)}
+              placeholder={L('məs. frontend, review', 'e.g. frontend, review')}
               onBlur={(event) => saveRole(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
@@ -87,11 +89,11 @@ export function GroupFrame({ id, data, selected }: NodeProps<GroupNode>) {
   const working = phases.filter((p) => p === 'running').length
   const asking = phases.filter((p) => p === 'waiting').length
   const summary = [
-    `${members.length} kart`,
-    working ? `${working} işləyir` : '',
-    asking ? `${asking} gözləyir` : '',
-    alive && !working && !asking ? 'hazır' : '',
-    members.length - alive ? `${members.length - alive} dayanıb` : '',
+    L(`${members.length} kart`, `${members.length} ${members.length === 1 ? 'card' : 'cards'}`),
+    working ? L(`${working} işləyir`, `${working} working`) : '',
+    asking ? L(`${asking} gözləyir`, `${asking} waiting`) : '',
+    alive && !working && !asking ? L('hazır', 'ready') : '',
+    members.length - alive ? L(`${members.length - alive} dayanıb`, `${members.length - alive} stopped`) : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -130,7 +132,7 @@ export function GroupFrame({ id, data, selected }: NodeProps<GroupNode>) {
             data-testid="group-link"
           >
             {wired ? <Check size={12} strokeWidth={2.6} /> : <CirclePlus size={12} />}
-            {wired ? 'Qrup bağlıdır' : 'Qrupu bağlamaq üçün klik et'}
+            {wired ? L('Qrup bağlıdır', 'Group wired') : L('Qrupu bağlamaq üçün klik et', 'Click to wire the group')}
           </button>
         )}
         <header className="group-head group-drag">
@@ -140,13 +142,13 @@ export function GroupFrame({ id, data, selected }: NodeProps<GroupNode>) {
               className="card-name-input nodrag"
               defaultValue={data.name}
               autoFocus
-              maxLength={40}
+              {...capped(40)}
               onBlur={(event) => commit(event.currentTarget.value)}
               onKeyDown={onNameKey}
-              aria-label="Qrupun adı"
+              aria-label={L('Qrupun adı', "The group's name")}
             />
           ) : (
-            <span className="group-name" title="Adını dəyişmək üçün iki dəfə klik et" onDoubleClick={() => setEditing(true)}>
+            <span className="group-name" title={L('Adını dəyişmək üçün iki dəfə klik et', 'Double-click to rename')} onDoubleClick={() => setEditing(true)}>
               {data.name}
             </span>
           )}
@@ -159,15 +161,15 @@ export function GroupFrame({ id, data, selected }: NodeProps<GroupNode>) {
             {summary}
           </span>
           {data.locked && (
-            <span className="locked-mark" title="Kilidlidir: Laylar panelindən aç" data-testid="locked-mark">
+            <span className="locked-mark" title={L('Kilidlidir: Laylar panelindən aç', 'Locked: unlock it in the Layers panel')} data-testid="locked-mark">
               <Lock size={11} />
             </span>
           )}
           <button
             type="button"
             className="icon-button nodrag"
-            title={data.locked ? 'Kilidlidir: dağıtmaq üçün əvvəl kilidi aç' : 'Qrupu dağıt'}
-            aria-label="Qrupu dağıt"
+            title={data.locked ? L('Kilidlidir: dağıtmaq üçün əvvəl kilidi aç', 'Locked: unlock it first to ungroup') : L('Qrupu dağıt', 'Ungroup')}
+            aria-label={L('Qrupu dağıt', 'Ungroup')}
             onClick={() => board.ungroup(id)}
             disabled={data.locked}
           >

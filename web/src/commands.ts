@@ -14,6 +14,7 @@
 
 import { type AgentId, agentIds, knownAgent } from './agents'
 import type { TerminalNode } from './board'
+import { L } from './i18n'
 
 export type Command =
   | { kind: 'spawn'; count: number; agent: AgentId }
@@ -27,7 +28,7 @@ export type Command =
   /** `@ad handoff codex`: the card's work goes to a new agent through a summary file. */
   | { kind: 'handoff'; from: TerminalNode; agent: AgentId }
   /** A name that is no card's, close to one that is: the bar asks «Bunu nəzərdə tuturdun?». */
-  | { kind: 'guess'; said: string; target: TerminalNode; fixed: string; message: string; bare: boolean }
+  | { kind: 'guess'; said: string; choices: { target: TerminalNode; name: string; fixed: string }[]; message: string; bare: boolean }
   | { kind: 'error'; message: string }
 
 const ALL = ['hamı', 'hami', 'all']
@@ -42,16 +43,16 @@ export function handle(name: string): string {
 
 export function parseCommand(input: string, terminals: readonly TerminalNode[], options: { noGuess?: boolean } = {}): Command {
   const text = input.trim()
-  if (!text) return { kind: 'error', message: 'Əmr boşdur' }
+  if (!text) return { kind: 'error', message: L('Əmr boşdur', 'The command is empty') }
 
   const spawn = /^spawn(?:\s+(\d+))?\s+(\S+)$/i.exec(text)
   if (spawn) {
     const agent = spawn[2].toLowerCase()
     if (!knownAgent(agent)) {
-      return { kind: 'error', message: `«${spawn[2]}» agenti yoxdur: ${agentIds().join(', ')}` }
+      return { kind: 'error', message: L(`«${spawn[2]}» agenti yoxdur: ${agentIds().join(', ')}`, `No agent «${spawn[2]}»: ${agentIds().join(', ')}`) }
     }
     const count = Number(spawn[1] ?? 1)
-    if (count < 1 || count > MAX_SPAWN) return { kind: 'error', message: `Bir dəfəyə 1–${MAX_SPAWN} agent` }
+    if (count < 1 || count > MAX_SPAWN) return { kind: 'error', message: L(`Bir dəfəyə 1–${MAX_SPAWN} agent`, `1–${MAX_SPAWN} agents at a time`) }
     return { kind: 'spawn', count, agent }
   }
 
@@ -76,7 +77,7 @@ export function parseCommand(input: string, terminals: readonly TerminalNode[], 
     const everyone = ALL.find((word) => rest.toLowerCase().startsWith(word) && /^(\s|$)/.test(rest.slice(word.length)))
     if (everyone) {
       const body = rest.slice(everyone.length).trim()
-      if (!body) return { kind: 'error', message: `@${everyone} üçün mətn yaz` }
+      if (!body) return { kind: 'error', message: L(`@${everyone} üçün mətn yaz`, `Write the text for @${everyone}`) }
       return { kind: 'all', text: body }
     }
     const found = findCard(rest, terminals)
@@ -84,14 +85,14 @@ export function parseCommand(input: string, terminals: readonly TerminalNode[], 
       const said = rest.split(/\s/)[0].replace(/[:,]$/, '')
       return guessCard(said, rest.slice(rest.split(/\s/)[0].length), terminals, false) ?? { kind: 'error', message: unknownCard(said, terminals) }
     }
-    if (!found.rest) return { kind: 'error', message: `@${handle(found.terminal.data.name)} üçün mətn yaz` }
+    if (!found.rest) return { kind: 'error', message: L(`@${handle(found.terminal.data.name)} üçün mətn yaz`, `Write the text for @${handle(found.terminal.data.name)}`) }
     const handoff = /^handoff(?:\s+(\S+))?$/i.exec(found.rest)
     if (handoff) {
       const who = `@${handle(found.terminal.data.name)}`
-      if (!handoff[1]) return { kind: 'error', message: `Kimə? Məsələn: ${who} handoff codex` }
+      if (!handoff[1]) return { kind: 'error', message: L(`Kimə? Məsələn: ${who} handoff codex`, `To whom? E.g.: ${who} handoff codex`) }
       const agent = handoff[1].toLowerCase()
       if (agent === 'shell' || !knownAgent(agent)) {
-        return { kind: 'error', message: `«${handoff[1]}» agenti yoxdur: ${agentIds().filter((a) => a !== 'shell').join(', ')}` }
+        return { kind: 'error', message: L(`«${handoff[1]}» agenti yoxdur: ${agentIds().filter((a) => a !== 'shell').join(', ')}`, `No agent «${handoff[1]}»: ${agentIds().filter((a) => a !== 'shell').join(', ')}`) }
       }
       return { kind: 'handoff', from: found.terminal, agent }
     }
@@ -114,22 +115,32 @@ export function parseCommand(input: string, terminals: readonly TerminalNode[], 
   return { kind: 'broadcast', text }
 }
 
-/** «Bunu nəzərdə tuturdun?»: the close name, and the command written with it. */
+/** «Bunu nəzərdə tuturdun?»: the close names (all equally close, S-59), and the command written with each. */
 function guessCard(said: string, after: string, terminals: readonly TerminalNode[], bare: boolean): Command | null {
   const body = after.replace(/^[:,]/, '').trim()
   if (!body) return null
   const wanted = handle(said)
-  const name = closest(wanted, terminals.map((t) => handle(t.data.name)))
-  const target = name ? terminals.find((t) => handle(t.data.name) === name) : undefined
-  if (!target || !name) return null
+  const choices = closest(wanted, terminals.map((t) => handle(t.data.name))).flatMap((name) => {
+    const target = terminals.find((t) => handle(t.data.name) === name)
+    return target ? [{ target, name, fixed: `@${name} ${body}` }] : []
+  })
+  if (choices.length === 0) return null
+  const named = orList(choices.map((c) => `@${c.name}`))
   return {
     kind: 'guess',
     said: wanted,
-    target,
-    fixed: `@${name} ${body}`,
-    message: `«${wanted}» adlı kart yoxdur. Bunu nəzərdə tuturdun: @${name}?`,
+    choices,
+    message: L(`«${wanted}» adlı kart yoxdur. Bunu nəzərdə tuturdun: ${named.az}?`, `No card named «${wanted}». Did you mean ${named.en}?`),
     bare,
   }
+}
+
+/** «a, b və ya c» / «a, b or c». */
+export function orList(items: readonly string[]): { az: string; en: string } {
+  if (items.length <= 1) return { az: items.join(''), en: items.join('') }
+  const head = items.slice(0, -1).join(', ')
+  const last = items[items.length - 1]
+  return { az: `${head} və ya ${last}`, en: `${head} or ${last}` }
 }
 
 /**
@@ -156,18 +167,28 @@ function findCard(text: string, terminals: readonly TerminalNode[]): { terminal:
 /** «No such card», with the closest name when there is a likely one. */
 function unknownCard(name: string, terminals: readonly TerminalNode[]): string {
   const said = handle(name.split(/\s/)[0])
-  const guess = closest(said, terminals.map((t) => handle(t.data.name)))
-  return `«@${said}» adlı kart yoxdur${guess ? `. Bunu nəzərdə tuturdun: @${guess}?` : ''}`
+  const guesses = closest(said, terminals.map((t) => handle(t.data.name)))
+  const named = orList(guesses.map((g) => `@${g}`))
+  return L(`«@${said}» adlı kart yoxdur${guesses.length ? `. Bunu nəzərdə tuturdun: ${named.az}?` : ''}`, `No card named «@${said}»${guesses.length ? `. Did you mean ${named.en}?` : ''}`)
 }
 
-/** The name within two edits of `word` (typos, a swapped pair), nearest first. */
-export function closest(word: string, names: readonly string[]): string | null {
-  let best: { name: string; cost: number } | null = null
-  for (const name of names) {
+/**
+ * The names within two edits of `word` (typos, a swapped pair) that are
+ * nearest, in the order given: all of them when several are equally near
+ * (S-59: «shell-3» is as near «shell-1» as «shell-2»).
+ */
+export function closest(word: string, names: readonly string[]): string[] {
+  let best = Infinity
+  let found: string[] = []
+  for (const name of new Set(names)) {
     const cost = distance(word, name)
-    if (cost <= Math.min(2, Math.floor(name.length / 3)) && (!best || cost < best.cost)) best = { name, cost }
+    if (cost > Math.min(2, Math.floor(name.length / 3))) continue
+    if (cost < best) {
+      best = cost
+      found = [name]
+    } else if (cost === best) found.push(name)
   }
-  return best?.name ?? null
+  return found
 }
 
 /** Edit distance, counting a swap of two neighbours as one edit. */
@@ -184,10 +205,23 @@ function distance(a: string, b: string): number {
   return d[a.length][b.length]
 }
 
-/** Names to offer while the first word is still an unfinished `@mention`. */
-export function suggestions(input: string, handles: readonly string[]): string[] {
-  const typing = /^@(\S*)$/.exec(input)
-  if (!typing) return []
+/**
+ * Names to offer while the cursor is in the first word, an unfinished
+ * `@mention`; the command may already go on after it (S-125). A whole name
+ * with a command after it is done: no list, so Enter sends it.
+ */
+export function suggestions(input: string, handles: readonly string[], caret = input.length): string[] {
+  const typing = /^@(\S*)/.exec(input)
+  if (!typing || caret < 1 || caret > typing[0].length) return []
   const prefix = typing[1].toLowerCase()
+  if (input.slice(typing[0].length).trim() && handles.includes(prefix)) return []
   return handles.filter((h) => h.startsWith(prefix) && h !== prefix).slice(0, 6)
+}
+
+/** What all the names start with: «shell-» for shell-1, shell-2 and shell-3. */
+export function sharedStart(names: readonly string[]): string {
+  if (names.length === 0) return ''
+  let start = names[0]
+  for (const name of names) while (!name.startsWith(start)) start = start.slice(0, -1)
+  return start
 }

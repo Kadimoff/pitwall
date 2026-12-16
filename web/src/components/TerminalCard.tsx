@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal, type IMarker } from '@xterm/xterm'
-import { Check, ChevronDown, CirclePlus, Clock, Copy, History, Lock, Maximize2, Minimize2, RotateCcw, X } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, History, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react'
 import { agentOf, useCatalog } from '../agents'
 import { api, sessionSocketUrl } from '../api'
 import { MIN_H, MIN_W, type TerminalNode } from '../board'
@@ -14,6 +14,10 @@ import { cleanOutput, LONG_LINES, LONG_MS, onSent } from '../output'
 import { OutputViewer } from './OutputViewer'
 import { cancel, useHeldFor } from '../held'
 import { theme, useTheme } from '../theme'
+import { L } from '../i18n'
+import { capped } from '../limit'
+import { CONNECTABLE } from '../mainAgent'
+import type { SessionInfo } from '../api'
 
 const TERMINAL_FONT = '"JetBrainsMono Nerd Font Mono", "JetBrains Mono Variable", ui-monospace, monospace'
 
@@ -73,8 +77,8 @@ function AgentMenu({ id, current }: { id: string; current: TerminalNode['data'][
         type="button"
         className={`agent-badge agent-switch${open ? ' is-on' : ''}`}
         style={{ '--tint': agent.tint } as React.CSSProperties}
-        title={`${agent.label} · başqa agentlə yenidən başlat`}
-        aria-label="Agenti dəyiş"
+        title={L(`${agent.label} · başqa agentlə yenidən başlat`, `${agent.label} · restart with another agent`)}
+        aria-label={L('Agenti dəyiş', 'Change the agent')}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         data-testid="agent-switch"
@@ -84,7 +88,7 @@ function AgentMenu({ id, current }: { id: string; current: TerminalNode['data'][
       </button>
       {open && (
         <ul className="agent-list" role="menu" data-testid="agent-list">
-          <li className="agent-list-head">Bu kartı başqa CLI ilə başlat</li>
+          <li className="agent-list-head">{L('Bu kartı başqa CLI ilə başlat', 'Start this card with another CLI')}</li>
           {catalog.filter((item) => item.found || item.id === current).map((item) => (
             <li key={item.id}>
               <button
@@ -101,7 +105,7 @@ function AgentMenu({ id, current }: { id: string; current: TerminalNode['data'][
                   <item.icon size={12} strokeWidth={2.2} />
                 </span>
                 <span className="agent-list-name">{item.label}</span>
-                {item.id === current ? <Check size={13} className="agent-list-check" /> : <span className="agent-list-hint">yenidən başlat</span>}
+                {item.id === current ? <Check size={13} className="agent-list-check" /> : <span className="agent-list-hint">{L('yenidən başlat', 'restart')}</span>}
               </button>
             </li>
           ))}
@@ -113,6 +117,9 @@ function AgentMenu({ id, current }: { id: string; current: TerminalNode['data'][
 
 /** Type size for a terminal this wide: 13 px as usual, growing to keep about TYPE_COLS columns, at most 32 px. */
 const TYPE_COLS = 96
+/** Below this width (in the head's own pixels) the head drops words for marks (S-106). */
+const TIGHT_HEAD = 480
+
 function typeFor(width: number): number {
   return Math.max(13, Math.min(32, Math.floor(width / (TYPE_COLS * 0.6))))
 }
@@ -160,15 +167,16 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
   const exitCode = exit && exit.session === data.session ? exit.code : info?.status === 'exited' ? info.exit_code : undefined
   const exited = exitCode !== undefined
   const live = useLive(data.session)
-  // Commands held until this terminal's question is over (P-43).
+  // Commands held until this terminal's question is over (P-43), or until it has started (S-120).
   const held = useHeldFor(data.session)
   const phase: Phase = gone ? 'gone' : exited ? 'exited' : link !== 'open' ? 'connecting' : withLive(known, live)
   exitedRef.current = exited
   goneRef.current = gone
 
-  // The terminal follows the board's theme.
+  // The terminal follows the board's theme, before the next paint: the theme
+  // switch takes its new picture of the page then (S-42).
   const look = useTheme()
-  useEffect(() => {
+  useLayoutEffect(() => {
     const term = termRef.current
     if (!term) return
     term.options.theme = THEMES[look]
@@ -231,7 +239,10 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
         const size = typeFor(body.clientWidth)
         if (term.options.fontSize !== size) term.options.fontSize = size
         // The header grows with it, so a big card's name and status read at the same zoom.
-        body.closest<HTMLElement>('[data-testid="terminal-card"]')?.style.setProperty('--card-scale', String(size / 13))
+        const card = body.closest<HTMLElement>('[data-testid="terminal-card"]')
+        card?.style.setProperty('--card-scale', String(size / 13))
+        // A narrow head drops words for marks, so the name and the buttons keep their room (S-106).
+        card?.setAttribute('data-head', body.clientWidth / (size / 13) < TIGHT_HEAD ? 'tight' : 'roomy')
         fit.fit()
       })
     })
@@ -430,43 +441,46 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
               className="card-name-input nodrag"
               defaultValue={data.name}
               autoFocus
-              maxLength={40}
+              {...capped(40)}
               onBlur={(event) => commitName(event.currentTarget.value)}
               onKeyDown={onNameKey}
-              aria-label="Kartın adı"
+              aria-label={L('Kartın adı', "The card's name")}
             />
           ) : (
-            <span className="card-name" title="Adını dəyişmək üçün iki dəfə klik et" onDoubleClick={() => setEditing(true)}>
+            <span className="card-name" title={L('Adını dəyişmək üçün iki dəfə klik et', 'Double-click to rename')} onDoubleClick={() => setEditing(true)}>
               {data.name}
             </span>
           )}
           <span className="card-agent">{agent.label}</span>
           {data.main && (
-            <span className="card-main" title="Əsas agent: əmr sətrinə yazılan tapşırıqlar ona gedir" data-testid="card-main">
+            <span className="card-main" title={L('Əsas agent: əmr sətrinə yazılan tapşırıqlar ona gedir', 'Main agent: tasks typed in the command bar go to it')} data-testid="card-main">
               MAIN
             </span>
           )}
+          {data.main && <ToolsBadge agent={data.agent} tools={info?.tools} />}
           {data.locked && (
-            <span className="locked-mark" title="Kilidlidir: Laylar panelindən aç" data-testid="locked-mark">
+            <span className="locked-mark" title={L('Kilidlidir: Laylar panelindən aç', 'Locked: unlock it in the Layers panel')} data-testid="locked-mark">
               <Lock size={11} />
             </span>
           )}
           {info?.yolo && (
-            <span className="yolo-badge" title="İcazə soruşmadan işləyir (yolo)" data-testid="yolo-badge">
+            <span className="yolo-badge" title={L('İcazə soruşmadan işləyir (yolo)', 'Works without asking for permission (yolo)')} data-testid="yolo-badge">
               YOLO
             </span>
           )}
-          <span className={`phase phase-${phase}`} data-testid="card-phase">
+          <span className={`phase phase-${phase}`} data-testid="card-phase" title={phaseLabel(phase)}>
             <span className="phase-dot" />
-            {phaseLabel(phase)}
-            {phase === 'exited' && exitCode !== null ? ` · ${exitCode}` : ''}
+            <span className="phase-label">
+              {phaseLabel(phase)}
+              {phase === 'exited' && exitCode !== null ? ` · ${exitCode}` : ''}
+            </span>
           </span>
           <span className="card-actions nodrag">
             <button
               type="button"
               className={`icon-button${board.maximized === id ? ' is-on' : ''}`}
-              title={board.maximized === id ? 'Kiçilt: əvvəlki görünüşə qayıt' : 'Böyüt: kartı ekrana yay'}
-              aria-label={board.maximized === id ? 'Kiçilt' : 'Böyüt'}
+              title={board.maximized === id ? L('Kiçilt: əvvəlki görünüşə qayıt', 'Restore: back to the previous view') : L('Böyüt: kartı ekrana yay', 'Maximize: fill the screen with the card')}
+              aria-label={board.maximized === id ? L('Kiçilt', 'Restore') : L('Böyüt', 'Maximize')}
               onClick={() => board.maximize(id)}
               data-testid="card-maximize"
             >
@@ -475,25 +489,31 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
             <button
               type="button"
               className="icon-button"
-              title="Dublikat: eyni agentlə yeni kart"
+              title={L('Dublikat: eyni agentlə yeni kart', 'Duplicate: a new card with the same agent')}
               aria-label="Dublikat"
               onClick={() => board.duplicate(id)}
               data-testid="card-duplicate"
             >
               <Copy size={13} />
             </button>
-            <button type="button" className="icon-button" title="Yenidən başlat" aria-label="Yenidən başlat" onClick={() => board.restart(id)}>
+            <button type="button" className="icon-button" title={L('Yenidən başlat', 'Restart')} aria-label={L('Yenidən başlat', 'Restart')} onClick={() => board.restart(id)}>
               <RotateCcw size={14} />
             </button>
             <button
               type="button"
               className={`icon-button${confirmClose ? ' is-danger' : ''}`}
-              title={data.locked ? 'Kilidlidir: bağlamaq üçün əvvəl kilidi aç' : confirmClose ? 'Bir də bas: proses dayanacaq' : 'Bağla'}
-              aria-label="Bağla"
+              title={
+                data.locked
+                  ? L('Kilidlidir: bağlamaq üçün əvvəl kilidi aç', 'Locked: unlock it first to close it')
+                  : confirmClose
+                    ? L('Bir də bas: proses dayanacaq', 'Press again: the process stops')
+                    : L('Bağla', 'Close')
+              }
+              aria-label={L('Bağla', 'Close')}
               onClick={askClose}
               disabled={data.locked}
             >
-              {confirmClose ? <span className="confirm-text">Bağla?</span> : <X size={15} />}
+              {confirmClose ? <span className="confirm-text">{L('Bağla?', 'Close?')}</span> : <X size={15} />}
             </button>
           </span>
         </header>
@@ -504,17 +524,19 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
           <div
             className="card-shield card-drag"
             onClick={() => termRef.current?.focus()}
-            title="Sürüklə: pəncərəni apar · təkər: lövhəni sürüşdür · klik: yaz"
+            title={L('Sürüklə: pəncərəni apar · təkər: lövhəni sürüşdür · klik: yaz', 'Drag: move the window · wheel: scroll the board · click: type')}
             data-testid="card-shield"
           />
         )}
         {held.length > 0 && data.session && (
-          <div className="card-held nodrag" data-testid="card-held" title={held.join('\n')}>
+          <div className="card-held nodrag" data-testid="card-held" data-why={held[held.length - 1].why} title={held.map((item) => item.text).join('\n')}>
             <Clock size={13} aria-hidden />
             <span className="card-held-what">
-              {held.length > 1 ? `${held.length} əmr gözləyir` : 'Əmr gözləyir'}: <code>{held[held.length - 1]}</code>
+              {held.length > 1 ? L(`${held.length} əmr gözləyir`, `${held.length} commands wait`) : L('Əmr gözləyir', 'A command waits')}: <code>{held[held.length - 1].text}</code>
             </span>
-            <span className="card-held-when">sual bitəndə gedəcək</span>
+            <span className="card-held-when">
+              {held[held.length - 1].why === 'start' ? L('kart hazır olanda gedəcək', 'goes once the card is ready') : L('sual bitəndə gedəcək', 'goes once the question is answered')}
+            </span>
             <button
               type="button"
               onClick={(event) => {
@@ -522,7 +544,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
                 cancel(data.session as string)
               }}
             >
-              Ləğv et
+              {L('Ləğv et', 'Cancel')}
             </button>
           </div>
         )}
@@ -534,10 +556,10 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
               event.stopPropagation()
               setViewing(readAnswer())
             }}
-            title="Son cavabı tam oxu, kopyala, saxla və ya cavab ver"
+            title={L('Son cavabı tam oxu, kopyala, saxla və ya cavab ver', 'Read the last answer in full, copy it, save it or reply')}
             data-testid="output-open"
           >
-            Çıxışı gör
+            {L('Çıxışı gör', 'See the output')}
           </button>
         )}
         {viewing !== null && <OutputViewer name={data.name} text={viewing} onReply={reply} onClose={() => setViewing(null)} />}
@@ -547,13 +569,13 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
             <span>
               {phase === 'gone'
                 ? data.session
-                  ? 'Sessiya artıq yoxdur (server yenidən başladılıb).'
-                  : 'Proses dayandırıldı.'
-                : `Proses bitdi${exitCode !== null ? ` (kod ${exitCode})` : ''}.`}
+                  ? L('Sessiya artıq yoxdur (server yenidən başladılıb).', 'The session is gone (the server was restarted).')
+                  : L('Proses dayandırıldı.', 'The process was stopped.')
+                : L(`Proses bitdi${exitCode !== null ? ` (kod ${exitCode})` : ''}.`, `The process ended${exitCode !== null ? ` (code ${exitCode})` : ''}.`)}
             </span>
             {!agent.resume ? (
               <button type="button" className="button button-accent" onClick={() => board.restart(id)}>
-                <RotateCcw size={13} /> Yenidən başlat
+                <RotateCcw size={13} /> {L('Yenidən başlat', 'Restart')}
               </button>
             ) : (
               <>
@@ -562,18 +584,21 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
                     type="button"
                     className="button button-accent"
                     onClick={() => board.resume(id)}
-                    title={`${agent.label} bu qovluqdakı ən son söhbətini açır`}
+                    title={L(`${agent.label} bu qovluqdakı ən son söhbətini açır`, `Opens ${agent.label}'s latest conversation in this folder`)}
                     data-testid="card-resume"
                   >
-                    <History size={13} /> Söhbəti davam et
+                    <History size={13} /> {L('Söhbəti davam et', 'Continue the conversation')}
                   </button>
                   <button type="button" className="button" onClick={() => board.restart(id)} data-testid="card-fresh">
-                    <RotateCcw size={13} /> Yeni söhbət
+                    <RotateCcw size={13} /> {L('Yeni söhbət', 'New conversation')}
                   </button>
                 </span>
                 {board.shape.terminals.filter((t) => t.data.agent === data.agent).length > 1 && (
                   <small className="card-overlay-note" data-testid="card-resume-note">
-                    Bu qovluqdakı ən son {agent.label} söhbəti açılır: bir neçə {agent.label} kartı eyni söhbətə qayıda bilər.
+                    {L(
+                      `Bu qovluqdakı ən son ${agent.label} söhbəti açılır: bir neçə ${agent.label} kartı eyni söhbətə qayıda bilər.`,
+                      `The latest ${agent.label} conversation in this folder opens: several ${agent.label} cards can return to the same one.`,
+                    )}
                   </small>
                 )}
               </>
@@ -608,8 +633,63 @@ export function LinkCover({ hub, card, tab }: { hub: string; card: string; tab: 
     >
       <span className="link-chip">
         {wired ? <Check size={13} strokeWidth={2.6} /> : <CirclePlus size={13} />}
-        {wired ? 'Bağlıdır · ayırmaq üçün klik et' : via ? `«${via.group.data.name}» ilə bağlı · ayrıca bağla` : 'Bağlamaq üçün klik et'}
+        {wired
+          ? L('Bağlıdır · ayırmaq üçün klik et', 'Wired · click to unwire')
+          : via
+            ? L(`«${via.group.data.name}» ilə bağlı · ayrıca bağla`, `Wired through «${via.group.data.name}» · wire it on its own`)
+            : L('Bağlamaq üçün klik et', 'Click to wire')}
       </span>
+    </button>
+  )
+}
+
+/**
+ * The Main's mark when its CLI has no board tools (S-46): it was never
+ * connected to Pitwall (`pitwall connect <agent> --apply`), or the server has
+ * no task folder. Without it the Main cannot see tasks or the other cards.
+ * A click copies the command that fixes it.
+ */
+function ToolsBadge({ agent, tools }: { agent: string; tools: SessionInfo['tools'] }) {
+  const [copied, setCopied] = useState(false)
+  if (tools !== 'no' && tools !== 'off') return null
+  const connectable = (CONNECTABLE as readonly string[]).includes(agent)
+  const command = tools === 'off' ? 'pitwall init' : connectable ? `pitwall connect ${agent} --apply` : `${location.origin}/mcp`
+  const hint =
+    tools === 'off'
+      ? L(
+          `Lövhə alətləri sönülüdür: serverdə tapşırıq qovluğu yoxdur. Layihədə «${command}» işlət, sonra «pitwall serve»-i yenidən başlat.`,
+          `The board tools are off: the server has no task folder. Run «${command}» in the project, then restart «pitwall serve».`,
+        )
+      : connectable
+        ? L(
+            `Bu Main lövhə alətlərinə qoşulmayıb: tapşırıqları və başqa kartları görmür. Terminalda «${command}» işlət, sonra kartı yenidən başlat.`,
+            `This Main is not connected to the board tools: it cannot see tasks or the other cards. Run «${command}» in a terminal, then restart the card.`,
+          )
+        : L(
+            `Bu Main lövhə alətlərinə qoşulmayıb. Bu CLI-ın ayarlarına Pitwall-ın MCP serverini (${command}, «pitwall token ${agent}» ilə Bearer token) əlavə et, sonra kartı yenidən başlat.`,
+            `This Main is not connected to the board tools. Add Pitwall's MCP server (${command}, Bearer token from «pitwall token ${agent}») to this CLI's settings, then restart the card.`,
+          )
+  const copy = () => {
+    void navigator.clipboard
+      ?.writeText(command)
+      .then(() => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1500)
+      })
+      .catch(() => {})
+  }
+  return (
+    <button
+      type="button"
+      className={`tools-badge nodrag${copied ? ' copied' : ''}`}
+      title={`${hint} ${L('Klik: köçür.', 'Click: copy it.')}`}
+      aria-label={hint}
+      data-testid="tools-badge"
+      data-tools={tools}
+      onClick={copy}
+    >
+      <Unplug size={11} strokeWidth={2.4} className="tools-badge-icon" aria-hidden />
+      <span className="tools-badge-label">{copied ? L('KÖÇÜRÜLDÜ', 'COPIED') : L('ALƏTSİZ', 'NO TOOLS')}</span>
     </button>
   )
 }

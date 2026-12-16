@@ -49,7 +49,7 @@ try {
   step('`orch serve` (the old name) starts and says it is now pitwall; .orch/ copied to .pitwall/, .orch/ left as it was')
 
   if (!(await fetch(url).then((r) => r.text())).includes('<title>Pitwall</title>')) fail('index.html is not titled Pitwall')
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'az-AZ' })
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(url)

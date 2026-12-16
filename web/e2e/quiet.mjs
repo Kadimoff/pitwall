@@ -44,10 +44,16 @@ await scenario(
     // Tasks are off on this server: the panel says so calmly, with the command to copy.
     await page.getByRole('button', { name: 'Tapşırıqlar', exact: true }).click()
     await page.getByTestId('tasks-off').waitFor()
+    // It names the command that makes the task folder (T-091, S-83), not the old `orch serve`.
+    const off = await page.getByTestId('tasks-off').innerText()
+    if (!off.includes('pitwall init') || off.includes('orch serve')) fail(`the tasks-off panel says: ${off}`)
+    // Each command on one line, not broken at its «--» (S-89).
+    const broken = await page.getByTestId('tasks-off').locator('p code').evaluateAll((all) => all.filter((c) => c.getClientRects().length > 1).map((c) => c.textContent))
+    if (broken.length) fail(`commands broken over two lines: ${broken.join(', ')}`)
     await shot('2-tasks-off.png')
     await page.keyboard.press('Escape')
     if (consoleErrors.length) fail(`console errors with tasks off:\n  ${consoleErrors.join('\n  ')}`)
-    step('tasks off: the panel explains it and logs nothing')
+    step('tasks off: the panel explains it, names `pitwall init` to copy, and logs nothing')
 
     // Every placeholder fits inside its input.
     const tight = await page.evaluate(() => {

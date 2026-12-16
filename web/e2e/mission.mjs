@@ -121,6 +121,40 @@ await scenario(
     await page.getByTestId('mission-toggle').click()
     if (await map.count()) fail('the toggle did not close the map')
     step('an answer clears «Gözləyir» and the badge; an empty filter says so; the toggle closes the map')
+
+    // The five filters stay on one line in the map's 340 px, in either language (S-64, T-110).
+    const filterRows = () =>
+      page.evaluate(() => {
+        const box = document.querySelector('[data-testid="mission"] .mission-filters')
+        const tops = new Set([...box.children].map((c) => Math.round(c.getBoundingClientRect().top)))
+        const last = box.lastElementChild.getBoundingClientRect()
+        return { rows: tops.size, inside: last.right <= box.getBoundingClientRect().right + 0.5, count: box.children.length }
+      })
+    for (const lang of ['az', 'en']) {
+      if (lang === 'en') {
+        await page.evaluate(() => localStorage.setItem('pitwall.lang', 'en'))
+        await page.reload()
+      }
+      await page.getByTestId('mission-toggle').click()
+      await map.waitFor()
+      const { rows, inside, count } = await filterRows()
+      if (count !== 5 || rows !== 1 || !inside) fail(`${lang}: ${count} filters on ${rows} lines, the last inside: ${inside}`)
+      await sleep(400) // the panel fades in
+      await shot(`3-filters-${lang}.png`)
+      await page.getByTestId('mission-toggle').click()
+    }
+    // The task panel's workspace filter shares the class but may still wrap (long names).
+    const wraps = await page.evaluate(() => {
+      const probe = document.createElement('div')
+      probe.className = 'mission-filters tasks-scope'
+      document.body.append(probe)
+      const wrap = getComputedStyle(probe).flexWrap
+      probe.remove()
+      return wrap
+    })
+    if (wraps !== 'wrap') fail(`the task panel's workspace filter does not wrap: ${wraps}`)
+    await page.evaluate(() => localStorage.removeItem('pitwall.lang'))
+    step('the five filters fit one line in Azerbaijani and English; the task panel\'s workspace filter still wraps')
   },
   { boardText: JSON.stringify(before) },
 )

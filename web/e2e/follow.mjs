@@ -2,7 +2,8 @@
 // the drag is measured from the press, not from where the pointer was once it
 // passed the 3 px threshold, so a quick flick (one move event), a slow drag,
 // two picked cards and a card in a group all land where the pointer took them
-// (snapped to the 8 px grid); a click with a small wobble moves nothing.
+// (snapped to the 8 px grid); a click with a small wobble moves nothing. The
+// frame round a box selection drags its cards the same way (T-087, S-76).
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/follow.mjs
 
@@ -132,14 +133,48 @@ await scenario(
     await expect('t-1', snap(672 + 51), snap(456 + 29), 'the card in the group')
     step('a card in a group, dragged +51,+29 by its header, lands at 720,488 and stays in the group')
 
+    // A box selection (Shift + drag on the board) round n-1 and n-3, then a flick of its frame.
+    await page.locator('.react-flow__pane').click({ position: { x: 1300, y: 120 } })
+    const pane = await page.locator('.react-flow__pane').boundingBox()
+    const screen = (x, y) => ({ x: pane.x + x, y: pane.y + y })
+    const from = screen(280, 456)
+    const to = screen(568, 656)
+    await page.keyboard.down('Shift')
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 6 })
+    await page.mouse.up()
+    await page.keyboard.up('Shift')
+    await until('n-1 and n-3 boxed', async () => {
+      const picked = await page.locator('.react-flow__node.selected').evaluateAll((els) => els.map((el) => el.dataset.id).sort().join(','))
+      return picked === 'n-1,n-3'
+    })
+    const frame = page.locator('.react-flow__nodesselection-rect')
+    const fb = await frame.boundingBox()
+    if (!fb) fail('no frame round the box selection')
+    start = { x: fb.x + 40, y: fb.y + 40 }
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(start.x + 173, start.y - 91)
+    await sleep(120)
+    await expect('n-1', 320 + 176, 512 - 88, 'mid-flick of the frame')
+    await expect('n-3', 304 + 176, 480 - 88, 'mid-flick of the frame, the other card')
+    await shot('2-frame.png')
+    await page.mouse.up()
+    await sleep(150)
+    await expect('n-1', 496, 424, 'after the frame flick')
+    await expect('n-3', 480, 392, 'after the frame flick, the other card')
+    step('the frame round a box selection, flicked +173,−91 in one move event: both cards go +176,−88 at once, mid-drag and after')
+
     await until('saved', async () => {
       const saved = JSON.parse(readFileSync(board, 'utf8'))
       const n1 = saved.nodes.find((n) => n.id === 'n-1')
       const t1 = saved.nodes.find((n) => n.id === 't-1')
-      return n1?.x === 320 && n1?.y === 512 && t1?.x === 720 && t1?.y === 488 && t1?.orch?.group === 'g-1'
+      const n3 = saved.nodes.find((n) => n.id === 'n-3')
+      return n1?.x === 496 && n1?.y === 424 && n3?.x === 480 && n3?.y === 392 && t1?.x === 720 && t1?.y === 488 && t1?.orch?.group === 'g-1'
     })
-    await shot('2-after.png')
-    step('the board file has the new places (n-1 320,512; t-1 720,488 in g-1)')
+    await shot('3-after.png')
+    step('the board file has the new places (n-1 496,424; n-3 480,392; t-1 720,488 in g-1)')
   },
   { boardText },
 )

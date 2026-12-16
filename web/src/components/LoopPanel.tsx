@@ -3,21 +3,22 @@ import { useReactFlow, ViewportPortal } from '@xyflow/react'
 import { Check, Repeat, Square, X } from 'lucide-react'
 import { api, describe, type LoopInfo, type LoopTrigger } from '../api'
 import type { TerminalNode } from '../board'
+import { L } from '../i18n'
 
 const POLL_MS = 1000
 
 const REASONS: Record<string, string> = {
-  goal: 'məqsədə çatdı',
-  runs: 'say limiti doldu',
-  time: 'vaxt limiti doldu',
-  ended: 'konsol bitdi',
-  stopped: 'dayandırıldı',
+  goal: L('məqsədə çatdı', 'goal reached'),
+  runs: L('say limiti doldu', 'run limit reached'),
+  time: L('vaxt limiti doldu', 'time limit reached'),
+  ended: L('konsol bitdi', 'console ended'),
+  stopped: L('dayandırıldı', 'stopped'),
 }
 
 export function triggerLabel(trigger: LoopTrigger): string {
-  if (trigger.kind === 'every') return `hər ${trigger.secs} s`
-  if (trigger.kind === 'idle') return 'boşalanda'
-  return `«${trigger.text}» görünəndə`
+  if (trigger.kind === 'every') return L(`hər ${trigger.secs} s`, `every ${trigger.secs} s`)
+  if (trigger.kind === 'idle') return L('boşalanda', 'when idle')
+  return L(`«${trigger.text}» görünəndə`, `when «${trigger.text}» shows`)
 }
 
 const count = (loop: LoopInfo) => (loop.max_runs ? `${loop.runs}/${loop.max_runs}` : `${loop.runs}`)
@@ -83,17 +84,17 @@ export function LoopLayer({ cards }: { cards: TerminalNode[] }) {
                           () => {},
                         )
                       }}
-                      title="Loop-u dayandır"
+                      title={L('Loop-u dayandır', 'Stop the loop')}
                       data-testid="loop-stop"
                     >
-                      <Square size={9} fill="currentColor" /> Dayandır
+                      <Square size={9} fill="currentColor" /> {L('Dayandır', 'Stop')}
                     </button>
                   ) : (
                     <>
                       <span className="loop-reason" data-testid="loop-reason">
                         {REASONS[loop.reason ?? ''] ?? loop.reason}
                       </span>
-                      <button type="button" className="loop-x" onClick={() => setHidden((h) => new Set(h).add(loop.id))} aria-label="Gizlət" data-testid="loop-hide">
+                      <button type="button" className="loop-x" onClick={() => setHidden((h) => new Set(h).add(loop.id))} aria-label={L('Gizlət', 'Hide')} data-testid="loop-hide">
                         <X size={11} />
                       </button>
                     </>
@@ -101,7 +102,7 @@ export function LoopLayer({ cards }: { cards: TerminalNode[] }) {
                 </div>
               )}
               {canAdd && form !== card.id && (
-                <button type="button" className="loop-add" onClick={() => setForm(card.id)} title="Bu konsola təkrarlanan əmr qoy" data-testid="loop-add">
+                <button type="button" className="loop-add" onClick={() => setForm(card.id)} title={L('Bu konsola təkrarlanan əmr qoy', 'Give this console a repeating command')} data-testid="loop-add">
                   <Repeat size={12} /> Loop
                 </button>
               )}
@@ -136,7 +137,7 @@ function LoopForm({ session, onDone }: { session: string; onDone: (started: Loop
     const trigger: LoopTrigger = kind === 'every' ? { kind, secs: Number(secs) } : kind === 'idle' ? { kind } : { kind, text: match }
     const maxRuns = runs.trim() ? Number(runs) : undefined
     const maxSecs = mins.trim() ? Math.round(Number(mins) * 60) : undefined
-    if (!maxRuns && !maxSecs) return setError('Say və ya vaxt limiti ver: limitsiz loop olmur.')
+    if (!maxRuns && !maxSecs) return setError(L('Say və ya vaxt limiti ver: limitsiz loop olmur.', 'Give a run or time limit: a loop cannot be endless.'))
     try {
       onDone(await api.startLoop({ session, text, trigger, goal: goal.trim() || undefined, max_runs: maxRuns, max_secs: maxSecs }))
     } catch (err) {
@@ -158,40 +159,40 @@ function LoopForm({ session, onDone }: { session: string; onDone: (started: Loop
       data-testid="loop-form"
     >
       <label>
-        Əmr
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="məs. npm test" autoFocus data-testid="loop-text" />
+        {L('Əmr', 'Command')}
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={L('məs. npm test', 'e.g. npm test')} autoFocus data-testid="loop-text" />
       </label>
       <label>
-        Nə vaxt
+        {L('Nə vaxt', 'When')}
         <select value={kind} onChange={(e) => setKind(e.target.value as LoopTrigger['kind'])} data-testid="loop-trigger">
-          <option value="every">Hər N saniyədən bir</option>
-          <option value="idle">Konsol boşalanda</option>
-          <option value="output">Çıxışda mətn görünəndə</option>
+          <option value="every">{L('Hər N saniyədən bir', 'Every N seconds')}</option>
+          <option value="idle">{L('Konsol boşalanda', 'When the console is idle')}</option>
+          <option value="output">{L('Çıxışda mətn görünəndə', 'When text shows in the output')}</option>
         </select>
       </label>
       {kind === 'every' && (
         <label>
-          Saniyə
+          {L('Saniyə', 'Seconds')}
           <input type="number" min={1} value={secs} onChange={(e) => setSecs(e.target.value)} data-testid="loop-secs" />
         </label>
       )}
       {kind === 'output' && (
         <label>
-          Mətn
-          <input value={match} onChange={(e) => setMatch(e.target.value)} placeholder="məs. Ready" data-testid="loop-match" />
+          {L('Mətn', 'Text')}
+          <input value={match} onChange={(e) => setMatch(e.target.value)} placeholder={L('məs. Ready', 'e.g. Ready')} data-testid="loop-match" />
         </label>
       )}
       <label>
-        Məqsəd (istəyə görə)
-        <input value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="görünəndə dayan, məs. 0 failed" data-testid="loop-goal" />
+        {L('Məqsəd (istəyə görə)', 'Goal (optional)')}
+        <input value={goal} onChange={(e) => setGoal(e.target.value)} placeholder={L('görünəndə dayan, məs. 0 failed', 'stop when it shows, e.g. 0 failed')} data-testid="loop-goal" />
       </label>
       <div className="loop-limits">
         <label>
-          Say limiti
+          {L('Say limiti', 'Run limit')}
           <input type="number" min={1} value={runs} onChange={(e) => setRuns(e.target.value)} data-testid="loop-runs" />
         </label>
         <label>
-          Vaxt limiti, dəq
+          {L('Vaxt limiti, dəq', 'Time limit, min')}
           <input type="number" min={1} value={mins} onChange={(e) => setMins(e.target.value)} placeholder="—" data-testid="loop-mins" />
         </label>
       </div>
@@ -202,10 +203,10 @@ function LoopForm({ session, onDone }: { session: string; onDone: (started: Loop
       )}
       <div className="loop-actions">
         <button type="button" className="chip-button" onClick={() => onDone(null)}>
-          Ləğv et
+          {L('Ləğv et', 'Cancel')}
         </button>
         <button type="submit" className="chip-button is-primary" data-testid="loop-start">
-          Başlat
+          {L('Başlat', 'Start')}
         </button>
       </div>
     </form>

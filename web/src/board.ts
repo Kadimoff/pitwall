@@ -10,6 +10,7 @@
 import type { Edge, Node, Viewport } from '@xyflow/react'
 import { type AgentId, agentOf, isAgentId } from './agents'
 import { isProjectPath } from './code'
+import { L } from './i18n'
 
 export const CARD_W = 560
 export const CARD_H = 340
@@ -115,12 +116,12 @@ export type NoteData = Common & {
 
 export const NOTE_SIZES: Record<NoteSize, number> = { s: 22, m: 36, l: 60, xl: 96 }
 export const NOTE_DEFAULTS: Record<NoteVariant, { w: number; h: number; name: string }> = {
-  text: { w: 520, h: 110, name: 'Mətn' },
-  sticky: { w: 260, h: 240, name: 'Qeyd' },
+  text: { w: 520, h: 110, name: L('Mətn', 'Text') },
+  sticky: { w: 260, h: 240, name: L('Qeyd', 'Note') },
   checklist: { w: 300, h: 260, name: 'Checklist' },
-  rect: { w: 220, h: 130, name: 'Düzbucaqlı' },
-  ellipse: { w: 220, h: 140, name: 'Ellips' },
-  diamond: { w: 200, h: 200, name: 'Romb' },
+  rect: { w: 220, h: 130, name: L('Düzbucaqlı', 'Rectangle') },
+  ellipse: { w: 220, h: 140, name: L('Ellips', 'Ellipse') },
+  diamond: { w: 200, h: 200, name: L('Romb', 'Diamond') },
 }
 
 /** A note's name for lists: its first line without Markdown marks, or what it is. */
@@ -179,14 +180,14 @@ export function webUrlProblem(raw: string, own: string): string | null {
   try {
     url = new URL(raw)
   } catch {
-    return 'Ünvan düzgün deyil'
+    return L('Ünvan düzgün deyil', 'Not a valid address')
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'Yalnız http və https ünvanları açılır'
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return L('Yalnız http və https ünvanları açılır', 'Only http and https addresses open')
   const self = new URL(own)
   const loopback = (host: string) => ['localhost', '127.0.0.1', '[::1]'].includes(host)
   const port = (u: URL) => u.port || (u.protocol === 'https:' ? '443' : '80')
   if (url.origin === self.origin || (loopback(url.hostname) && loopback(self.hostname) && port(url) === port(self)))
-    return 'Pitwall-un özü burada açılmır: ikinci lövhə birincinin üstünə yazardı'
+    return L('Pitwall-un özü burada açılmır: ikinci lövhə birincinin üstünə yazardı', 'Pitwall itself does not open here: a second board would write over the first')
   return null
 }
 
@@ -362,7 +363,7 @@ export function fromCanvas(raw: unknown): Board {
         width: Math.max(300, num(node.width, ORCH_W)),
         height: Math.max(260, num(node.height, ORCH_H)),
         dragHandle: '.card-drag',
-        data: { kind: 'orchestrator', tab, name: str(data.name, str(node.text, 'Orkestrator')), ...layerOf(data) },
+        data: { kind: 'orchestrator', tab, name: str(data.name, str(node.text, L('Orkestrator', 'Orchestrator'))), ...layerOf(data) },
       })
     } else if (data.kind === 'note' && node.type === 'text') {
       const variant: NoteVariant = VARIANTS.includes(data.variant as NoteVariant) ? (data.variant as NoteVariant) : 'text'
@@ -419,7 +420,7 @@ export function fromCanvas(raw: unknown): Board {
         data: {
           kind: 'image',
           tab,
-          name: typeof data.caption === 'string' && data.caption.trim() ? data.caption.trim().slice(0, 40) : 'Şəkil',
+          name: typeof data.caption === 'string' && data.caption.trim() ? data.caption.trim().slice(0, 40) : L('Şəkil', 'Image'),
           file: node.file,
           ...(typeof data.caption === 'string' && data.caption.trim() ? { caption: data.caption } : {}),
           ...layerOf(data),
@@ -435,7 +436,7 @@ export function fromCanvas(raw: unknown): Board {
         data: {
           kind: 'ink',
           tab,
-          name: 'Qələm',
+          name: L('Qələm', 'Pen'),
           points: data.points,
           box,
           tint: typeof node.color === 'string' && /^#[0-9a-f]{6}$/i.test(node.color) ? node.color : '#ececf0',
@@ -454,7 +455,7 @@ export function fromCanvas(raw: unknown): Board {
         data: {
           kind: 'group',
           tab,
-          name: str(node.label, 'Qrup'),
+          name: str(node.label, L('Qrup', 'Group')),
           ...(typeof node.color === 'string' && /^#[0-9a-f]{6}$/i.test(node.color) ? { tint: node.color } : {}),
           ...(typeof data.role === 'string' && data.role.trim() ? { role: data.role.trim().slice(0, 24) } : {}),
           ...layerOf(data),

@@ -3,6 +3,9 @@ import { Circle, Diamond, Eye, EyeOff, FileCode2, Globe, Image as ImageIcon, Lay
 import { agentOf, useCatalog } from '../agents'
 import { isCode, isGroup, isImage, isInk, isNote, isOrchestrator, isTerminal, isWeb, type BoardNode, type GroupNode, type OrchestratorNode, type TerminalNode } from '../board'
 import { useBoardApi } from '../boardApi'
+import { L } from '../i18n'
+import { usePanelWidth } from './PanelResize'
+import { capped } from '../limit'
 
 type Row = { node: BoardNode; depth: 0 | 1; underOff: boolean }
 
@@ -11,6 +14,8 @@ type Row = { node: BoardNode; depth: 0 | 1; underOff: boolean }
  * it: hide or show, lock or unlock, click to go to it.
  */
 export function Layers({ tab, onClose }: { tab: string; onClose: () => void }) {
+  // Its left edge widens it, remembered (S-122).
+  const { panelRef, style: widthStyle, handle } = usePanelWidth<HTMLElement>('orch.layersWidth', 320, () => 320, 'layers-resize')
   // Re-render when the server's catalog arrives: an agent's look and abilities come from it.
   useCatalog()
   const board = useBoardApi()
@@ -30,13 +35,15 @@ export function Layers({ tab, onClose }: { tab: string; onClose: () => void }) {
   const locked = rows.filter((r) => r.node.data.locked).length
 
   return (
-    <aside className="layers" aria-label="Laylar" data-testid="layers">
+    <aside className="layers" aria-label={L('Laylar', 'Layers')} data-testid="layers" ref={panelRef} style={widthStyle}>
+      {handle}
       <header className="mission-head">
         <LayersIcon size={15} />
-        <span className="mission-title">Laylar</span>
+        <span className="mission-title">{L('Laylar', 'Layers')}</span>
         <span className="mission-sub">
-          {rows.length} element{hidden > 0 && ` · ${hidden} gizli`}
-          {locked > 0 && ` · ${locked} kilidli`}
+          {L(`${rows.length} element`, `${rows.length} ${rows.length === 1 ? 'item' : 'items'}`)}
+          {hidden > 0 && L(` · ${hidden} gizli`, ` · ${hidden} hidden`)}
+          {locked > 0 && L(` · ${locked} kilidli`, ` · ${locked} locked`)}
         </span>
         {hidden > 0 && (
           <button
@@ -45,15 +52,15 @@ export function Layers({ tab, onClose }: { tab: string; onClose: () => void }) {
             onClick={() => rows.forEach((r) => r.node.data.off && board.setLayer(r.node.id, { off: false }))}
             data-testid="layers-show-all"
           >
-            Hamısını göstər
+            {L('Hamısını göstər', 'Show all')}
           </button>
         )}
-        <button type="button" className="icon-button" onClick={onClose} title="Bağla" aria-label="Bağla">
+        <button type="button" className="icon-button" onClick={onClose} title={L('Bağla', 'Close')} aria-label={L('Bağla', 'Close')}>
           <X size={15} />
         </button>
       </header>
       {rows.length === 0 ? (
-        <p className="mission-empty">Bu workspace boşdur.</p>
+        <p className="mission-empty">{L('Bu workspace boşdur.', 'This workspace is empty.')}</p>
       ) : (
         <ul className="layers-list">
           {rows.map(({ node, depth, underOff }) => {
@@ -72,7 +79,7 @@ export function Layers({ tab, onClose }: { tab: string; onClose: () => void }) {
                     className="layer-name-input"
                     defaultValue={node.data.name}
                     autoFocus
-                    maxLength={40}
+                    {...capped(40)}
                     onFocus={(event) => event.currentTarget.select()}
                     onBlur={(event) => {
                       const name = event.currentTarget.value.trim()
@@ -93,7 +100,15 @@ export function Layers({ tab, onClose }: { tab: string; onClose: () => void }) {
                     onClick={() => visible && board.focus(node.id)}
                     onDoubleClick={() => renamable(node) && setNaming(node.id)}
                     disabled={!visible}
-                    title={visible ? (renamable(node) ? 'Ona keç · iki klik: adını dəyiş' : 'Ona keç') : off ? 'Gizlidir' : 'Qrupu gizlidir'}
+                    title={
+                      visible
+                        ? renamable(node)
+                          ? L('Ona keç · iki klik: adını dəyiş', 'Go to it · double-click: rename')
+                          : L('Ona keç', 'Go to it')
+                        : off
+                          ? L('Gizlidir', 'Hidden')
+                          : L('Qrupu gizlidir', 'Its group is hidden')
+                    }
                   >
                     <KindIcon node={node} />
                     <span className="layer-text">{node.data.name}</span>
@@ -104,8 +119,8 @@ export function Layers({ tab, onClose }: { tab: string; onClose: () => void }) {
                   type="button"
                   className={`layer-toggle${off ? ' is-on' : ''}`}
                   onClick={() => board.setLayer(node.id, { off: !off })}
-                  title={off ? 'Göstər' : 'Gizlət'}
-                  aria-label={off ? `${node.data.name}: göstər` : `${node.data.name}: gizlət`}
+                  title={off ? L('Göstər', 'Show') : L('Gizlət', 'Hide')}
+                  aria-label={off ? L(`${node.data.name}: göstər`, `${node.data.name}: show`) : L(`${node.data.name}: gizlət`, `${node.data.name}: hide`)}
                   aria-pressed={off}
                   data-testid="layer-eye"
                 >
@@ -115,8 +130,8 @@ export function Layers({ tab, onClose }: { tab: string; onClose: () => void }) {
                   type="button"
                   className={`layer-toggle${isLocked ? ' is-on' : ''}`}
                   onClick={() => board.setLayer(node.id, { locked: !isLocked })}
-                  title={isLocked ? 'Kilidi aç' : 'Kilidlə: yeri və ölçüsü dəyişməsin, silinməsin'}
-                  aria-label={isLocked ? `${node.data.name}: kilidi aç` : `${node.data.name}: kilidlə`}
+                  title={isLocked ? L('Kilidi aç', 'Unlock') : L('Kilidlə: yeri və ölçüsü dəyişməsin, silinməsin', 'Lock: keep its place and size, and keep it from deletion')}
+                  aria-label={isLocked ? L(`${node.data.name}: kilidi aç`, `${node.data.name}: unlock`) : L(`${node.data.name}: kilidlə`, `${node.data.name}: lock`)}
                   aria-pressed={isLocked}
                   data-testid="layer-lock"
                 >
@@ -134,24 +149,31 @@ export function Layers({ tab, onClose }: { tab: string; onClose: () => void }) {
 /** Nodes whose name is their own (a note's name is its text). */
 const renamable = (node: BoardNode) => isTerminal(node) || isGroup(node) || isOrchestrator(node) || isWeb(node)
 
-const NOTE_LABEL = { text: 'Mətn', sticky: 'Qeyd', checklist: 'Checklist', rect: 'Düzbucaqlı', ellipse: 'Ellips', diamond: 'Romb' } as const
+const NOTE_LABEL = {
+  text: L('Mətn', 'Text'),
+  sticky: L('Qeyd', 'Note'),
+  checklist: 'Checklist',
+  rect: L('Düzbucaqlı', 'Rectangle'),
+  ellipse: L('Ellips', 'Ellipse'),
+  diamond: L('Romb', 'Diamond'),
+} as const
 const NOTE_ICON = { text: Type, sticky: StickyNote, checklist: ListTodo, rect: Square, ellipse: Circle, diamond: Diamond } as const
 
 const kindLabel = (node: BoardNode) =>
   isGroup(node)
-    ? 'Qrup'
+    ? L('Qrup', 'Group')
     : isOrchestrator(node)
-      ? 'Orkestrator'
+      ? L('Orkestrator', 'Orchestrator')
       : isNote(node)
         ? NOTE_LABEL[node.data.variant]
         : isInk(node)
-          ? 'Qələm'
+          ? L('Qələm', 'Pen')
           : isImage(node)
-            ? 'Şəkil'
+            ? L('Şəkil', 'Image')
             : isWeb(node)
-              ? 'Veb'
+              ? L('Veb', 'Web')
               : isCode(node)
-                ? 'Fayl'
+                ? L('Fayl', 'File')
         : agentOf((node as TerminalNode).data.agent).label
 
 function KindIcon({ node }: { node: BoardNode }) {

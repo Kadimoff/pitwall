@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { highlight } from '../code'
+import { L } from '../i18n'
 
 /** Coloured code with line numbers; the first 2000 lines. */
 export function CodeView({ text, path, className = '' }: { text: string; path: string; className?: string }) {
@@ -12,7 +13,7 @@ export function CodeView({ text, path, className = '' }: { text: string; path: s
       {/* highlight.js escapes the file's text; only its own spans are HTML. */}
       <pre className="code-text hljs">
         <code dangerouslySetInnerHTML={{ __html: html }} />
-        {cut && <span className="code-cut">… ilk {lines} sətir göstərilir</span>}
+        {cut && <span className="code-cut">{L(`… ilk ${lines} sətir göstərilir`, `… the first ${lines} lines are shown`)}</span>}
       </pre>
     </div>
   )

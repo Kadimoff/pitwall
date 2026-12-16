@@ -37,7 +37,7 @@ Pitwall kodlaşdırma agentlərinin CLI-larını (Claude Code `claude`, Antigrav
 | **Kart (konsol)** | Lövhədə bir terminal: shell və ya agent CLI. Prosesi serverdə yaşayır. |
 | **Orkestrator** | Agentləri bir-birinə bağlayan kart. Ona naqillə bağlı agentlər bir komandadır. Əmr orkestratordan bütün bağlı agentlərə gedir. |
 | **Naqil** | Kart ilə orkestrator arasındakı xətt. İş axını naqillər boyu gedir. |
-| **Workspace** | Lövhənin tabı. Hər workspace-in öz kartları və öz tapşırıqları var. |
+| **Workspace** | Lövhənin tabı. Hər workspace-in öz kartları və öz tapşırıqları var. Azərbaycanca interfeysdə də yalnız bu termin işlədilir, «iş sahəsi» yox (T-117, S-75). |
 | **Tapşırıq** | `obsidian/Tapşırıqlar/T-XXX.md` faylı. Statusu `todo → in_progress → review → done` ardıcıllığı ilə dəyişir. |
 | **Vault** | `obsidian/` qovluğu: plan, qərarlar, tapşırıqlar, jurnal. Obsidian ilə də açılır. |
 | **Əsas (lider) agent** | Lövhə alətləri olan agent: komandanı özü yaradır, işi paylayır və sənə yalnız qərar lazım olanda sual verir. |
@@ -57,7 +57,7 @@ npm --prefix web install
 npm --prefix web run build           # tip yoxlaması və web/dist
 ```
 
-`pitwall` binarı `target/debug/pitwall`-dadır. Rahatlıq üçün `cargo install --path crates/pitwall-cli` ilə `~/.cargo/bin`-ə qoymaq olar.
+`pitwall` binarı `target/debug/pitwall`-dadır. Rahatlıq üçün `cargo install --path crates/pitwall-cli` ilə `~/.cargo/bin`-ə qoymaq olar. Lövhə binarın içindədir (§5.24), ona görə quraşdırılmış `pitwall` lövhəni istənilən qovluqdan açır. Lövhəni binara salmaq üçün `npm --prefix web run build` cargo-dan əvvəl işləməlidir.
 
 ---
 
@@ -76,7 +76,7 @@ Sonra brauzerdə `http://127.0.0.1:7777` aç.
 |---|---|---|
 | `--local` | — | Yalnız `127.0.0.1`-də dinləyir, giriş yoxdur. Server rejimi olana qədər məcburidir. |
 | `--port <PORT>` | `7777` | Port |
-| `--web-dir <DIR>` | `web/dist` | Lövhənin build olunmuş faylları |
+| `--web-dir <DIR>` | `web/dist` | Lövhənin build olunmuş faylları. Qovluq yoxdursa, binarın içindəki lövhə verilir (§5.24). |
 | `--tasks <DIR>` | `obsidian/Tapşırıqlar` | Tapşırıq qovluğu. Onun valideyni «Sənədlər» panelinin vault-udur. |
 | `--journal <DIR>` | `obsidian/Jurnal` | Hər status keçidi günün jurnal faylına yazılır |
 | `--board <FILE>` | `.pitwall/board.canvas` | Lövhənin vəziyyəti (JSON Canvas) |
@@ -87,7 +87,11 @@ Sonra brauzerdə `http://127.0.0.1:7777` aç.
 |---|---|
 | `pitwall connect <claude\|agy\|codex> [--apply]` | Agent CLI-ına `tasks` MCP serverini əlavə edir. `--apply` olmadan yalnız əmri göstərir. |
 | `pitwall token <agent>` | Agentin tokenini çap edir: `export PITWALL_TOKEN="$(pitwall token codex)"` |
+| `pitwall init [DIR]` | Layihədə tapşırıq alətləri üçün lazım olanları yaradır (S-83). Yaradılanlar: `obsidian/Başla.md`, `Proses/Agent protokolu.md` (ümumi qaydalar), `Şablonlar/Tapşırıq.md`, boş `Tapşırıqlar/` və `Jurnal/` (`.gitkeep` ilə). Olan faylı üstündən yazmır, nəyi yaratdığını və saxladığını deyir, sonra növbəti əmrləri göstərir. Token çap etmir. |
 | `pitwall --version` | Versiya |
+
+- Quraşdırılmış `pitwall` başqa layihədə `obsidian/Tapşırıqlar` tapmasa, tapşırıq alətləri sönülü qalır. Bu halda serve logu və lövhənin tapşırıqlar paneli `pitwall init`-i göstərir. `init`-dən sonra serveri yenidən başlatmaq lazımdır.
+- Şablonlar binarın içindədir: `crates/pitwall-cli/templates/` və repodakı `obsidian/Şablonlar/Tapşırıq.md`. Test şablonlarda bu layihənin qərarlarına (D-0…), «Mərhələ»yə və «Rollar»a keçid olmadığını yoxlayır.
 
 ---
 
@@ -133,7 +137,26 @@ Rollar: `planner`, `reviewer`, `frontend`, `backend`. Agent yalnız öz roluna u
 | **Yuxarı panel** | Ev düyməsi (layihələr), lövhənin adı, repo seçimi (dropdown), workspace tabları (`+` yenisini açır, ad üzərində iki klik adı dəyişir), «n səni gözləyir» çipi, CLI-ların istifadə etiketləri, «n canlı» sayğacı, zəng (agentlərin sualları), tema (açıq/tünd), ayarlar |
 | **Sol panel** | «Seçim» (V), agentlər (Shell, Claude Code, Antigravity, Codex, Orkestrator, «Bütün agentlər», öz əmrin) və alətlər (mətn, qeyd, checklist, fiqurlar, ox, veb, qələm, pozan) |
 | **Sağ alət paneli** | Laylar, Fayllar, Sənədlər, Tapşırıqlar, Missiya xəritəsi, «Hamısını göstər», «Səliqəyə sal», «Lövhəni təmizlə», mini xəritə, qısayollar, zoom |
-| **Aşağıda** | Əmr sətri (mikrofon, tarixçə) və hazır düymələr: «Yeni terminal», «Spawn 4», «Qrup», «Orkestrator», «Hamısını dayandır», «Davam et», «Hamısını bitir» |
+| **Aşağıda** | Əmr sətri (Main agentinin seçimi, mikrofon, tarixçə) və hazır düymələr: «Yeni terminal», «Spawn 4», «Qrup», «Orkestrator», «Hamısını dayandır», «Davam et», «Hamısını bitir» |
+| **Sol aşağı** | Toast-lar (S-58, T-105): sol panelin sağında, əmr sətrinin və düymələrin üstündə, yan panellərin solunda. Ən yenisi aşağıdadır, eni 400 px-ə qədərdir. Toast düyməni, əmr sətrini və açıq panelin formasını örtmür. Yoxlama: `web/e2e/toasts.mjs` (1440×900 açıq tapşırıq paneli ilə, 1024×700) |
+
+**Qısa pəncərə (T-114, S-68).**
+- Sol alət panelində 15 düymə var, tam ölçüdə 602 px-dir. 700 px-dən alçaq pəncərədə panellərin düymələri pillə-pillə kiçilir: 30, 27, 24 px. Hədlər 700, 590 və 520 px-dir. Boşluqlar da kiçilir. Sağ alət paneli də eyni qaydaya tabedir.
+- Panel scroll etmir, çünki fiqurlar menyusu onun içindədir və scroll onu kəsərdi.
+- Əvvəl panel lövhə sahəsindən (`main.canvas`) uzun idi. Aşağıdakı alətə (pozan) klik bütün sahəni sürüşdürürdü: 1280×640-da 11 px, 1024×560-da 98 px, 900×480-da 178 px. Sonra panellər, qələm paneli və yuxarıdakı alətlər yuxarı panelin altında qalırdı.
+- İndi sahə heç vaxt sürüşmür (`overflow: clip`).
+- **Hazır düymələr dar pəncərədə (T-115, S-110):** əmr sətrinin üstündəki yeddi düymə bir sətirdə qalır.
+  - Əvvəl az dilində 944 px-dən, en dilində 865 px-dən dar pəncərədə iki sətrə bükülürdü.
+  - `CommandBar` sıranı ölçür və bir sətirdə qalan ən geniş görünüşü seçir (`data-fit`): `full` (olduğu kimi), `tight` (padding 9 px, boşluq 4 px, 11.5 px yazı), `icons` (yalnız ikon). Ölçü yazıların dilinə görə dəyişdiyi üçün media query yox, ölçmə işlədilir. Sıra `<html>`-in ResizeObserver-i ilə yenidən ölçülür, çünki emulyasiya olunan viewport resize hadisəsi göndərmir.
+  - İkon rejimində hər düymənin adı `aria-label`-dadır, izahı title-dadır. Təsdiq halında «Təsdiq et: hamısını bitir» yazısı ikon rejimində də görünür.
+  - `.pills`-də keçid yoxdur (`transition-property: none`). T-116-dan əvvəl reduced motion-da `max-width` 1 ms keçidlə dəyişirdi və sıra bir addım gec ölçülürdü.
+  - Yoxlama: `bar.mjs` (reduced motion-da). 1600, 1024, 900 və 760 px-də, az və en dillərində sıra bir sətirdir və ekranın içindədir. Seçilən rejimlər: az full, full, tight, icons; en full, full, full, icons. Adlar düzgündür, təsdiq yazısı görünür.
+- **Reduced motion (T-116, S-112):** sistem «hərəkəti azalt» deyəndə animasiyalar 1 ms çəkir və bir dəfə oynayır, son vəziyyətə çatır. Keçidlər isə ümumiyyətlə yoxdur (`transition-duration: 0s`).
+  - Əvvəl keçidlər də 1 ms idi. `transition-property`-nin default dəyəri `all` olduğu üçün keçidi olmayan elementlərdə də en, `max-width`, padding 1 ms keçidlə dəyişirdi. Ölçən kod (ResizeObserver, `offsetWidth`) köhnə dəyəri oxuyurdu.
+  - Kodda `transitionend` dinləyicisi yoxdur, ona görə 0 təhlükəsizdir.
+  - Yoxlama: `motion.mjs`. Reduced motion-da elementin eni 100-dən 200 px-ə dəyişəndə `offsetWidth` dərhal 200 verir (əvvəl 100 verirdi). Kart, düymə, panellər, yuxarı panel və əmr sətrinin hesablanmış `transition-duration`-u 0-dır.
+- Menyular da ölçüldü (S-68): sağ klik menyuları, spawn siyahısı, Main menyusu, zəng və repo menyusu 1280×640 və 1024×560-da ekranda qalır.
+- Yoxlama: `ink.mjs`. 1280×640, 1024×560 və 900×480-da hər iki panel sahəyə sığır: sol panel 502/596, 435/516, 390/436 px. Pozana klikdən sonra `scrollTop` 0-dır və panelin yeri dəyişmir. Qələm paneli yuxarı panelin altındadır və görünür.
 
 ### 5.2 Kartlar
 - **Kart qoymaq:** sol paneldən agenti seç və lövhəyə klik et. Shift+klik bir neçə kart qoyur, Esc ləğv edir.
@@ -147,6 +170,9 @@ Rollar: `planner`, `reviewer`, `frontend`, `backend`. Agent yalnız öz roluna u
 - Kartın yan nöqtəsindən orkestratora xətt çək və ya xətti kartın üstünə burax. Bağlamanı orkestratorun «Bağla» rejimi asanlaşdırır.
 - Ctrl+G seçilmiş kartları qrupa salır. Qrupun rəngi və rolu olur.
 - **«Səliqəyə sal»** hər orkestratoru ortaya, onun kartlarını ətrafına düzür.
+  - Bir Ctrl+Z bütün səliqəni geri alır, Ctrl+Shift+Z yenidən edir (`oneUndoStep`).
+  - Sürükləmədən dərhal sonra (`UNDO_BURST_MS` daxilində) basılsa da ayrıca addımdır: birinci Ctrl+Z səliqəni, ikincisi sürükləməni geri alır.
+  - Yoxlama: `team.mjs` (T-126, S-10). Lövhə koordinatları müqayisə olunur, ekrandakı yer yox. `oneUndoStep` çıxarılanda test düşür, çünki bir Ctrl+Z sürükləməni də aparır.
 - İşləyən agentə gedən naqildə elektrik animasiyası gedir. Əmr göndəriləndə naqil boyu işıq qaçır.
 
 ### 5.4 Əmr dili
@@ -172,6 +198,15 @@ Səhv yazılmış ad (P-44) heç yerə göndərilmir. Bu, `@shel-1 …`, `sheel-
 - «Düzəlt»: paneli düzgün adlı mətnlə doldurur, Enter ilə göndərilir.
 - «Olduğu kimi göndər»: yalnız @-siz yazılmış adda çıxır, çünki o mətn adi cümlə də ola bilər (`Mail: …`). Mətni ad axtarmadan göndərir.
 - ×, ya da yazmağa davam etmək sətri bağlayır.
+- **Bərabər yaxın adlar (T-134, S-59):** bir neçə ad eyni məsafədədirsə, hamısı təklif olunur. Məsələn, shell 1–3 olanda `shel-4` hər üçünə 2 redaktə uzaqdadır. Sətir ««shel-4» adlı kart yoxdur. Bunu nəzərdə tuturdun: @shell-1, @shell-2 və ya @shell-3?» deyir, hər ad öz düyməsidir və yalnız o karta göndərir. «Bəli, göndər» yalnız tək təklifdə çıxır. `closest` indi ən yaxın adların hamısını qaytarır. `@ad`-sız xəta mesajı (`unknownCard`) da hamısını sayır.
+- **Klaviatura:** sətir görünərkən əmr sətrində Tab «Düzəlt» edir, kursor sətirdə qalır. Ctrl+Enter (⌘+Enter) tək təklifi göndərir. Bir neçə təklif varsa, Ctrl+Enter heç nə etmir, kart seçilmir. Düymələrin title-ı qısayolu göstərir. Açarları əmr sətri `CommandInput`-un `onKey` propu ilə tutur.
+- Yoxlama: `names.mjs`. Ctrl+Enter shell 1-ə göndərir, Tab `@shell-2 …` yazır. Üç kartda `shel-4: …` üç düymə göstərir, Ctrl+Enter heç yerə göndərmir, `@shell-3` kliki yalnız shell 3-ə göndərir. Köhnə kodla addım düşür.
+- **Bir neçə təklifdə «Düzəlt» (T-137, S-125):** kart insanın əvəzinə seçilmir. «Düzəlt» və Tab adların ortaq başlanğıcını yazır (`sharedStart`): `shel-4: echo …` üçün `@shell- echo …`. Kursor `@shell-`-dən sonra qalır və ad siyahısı üç adla açılır. Ox və Enter (və ya Tab, klik) birini seçir.
+- **Ad avtodoldurması əmrin içində:** siyahı əvvəl yalnız sahədə tək `@ad` olanda açılırdı. İndi kursor birinci sözdə olanda da açılır, ardınca əmr olsa belə. Seçilən ad yalnız birinci sözü əvəz edir, əmrin qalanı qalır.
+  - Birinci söz artıq tam bir kartın adıdırsa və ardınca mətn gəlirsə, siyahı açılmır. Yoxsa `shell-1` və `shell-1b` olanda Enter göndərmək əvəzinə adı `shell-1b`-yə dəyişərdi.
+  - Kursorun yeri sahənin mətni ilə birlikdə saxlanır. Mətni kənardan dəyişmək (tarixçə, səs, `Düzəlt`) kursoru sona qoyur. Kodla qoyulan kursor (`setSelectionRange`) React-in `onSelect`-ini işə salmır, ona görə brauzerin `selectionchange` hadisəsi də dinlənir.
+- Yoxlama: `names.mjs`. Tab `@shell- …` yazır, kursor 7-dədir, siyahıda üç ad var. ↓ Enter `@shell-2 echo …` verir, Enter yalnız shell 2-yə göndərir. shell 3 «shell 1b» adlandırılanda `@shell-1 echo …` (kursor adın içində) siyahı açmır və shell 1-ə gedir. Qaydanı çıxaranda addım «opens the list: @shell-1b» ilə düşür.
+- «Bəli, göndər» və «Olduğu kimi göndər» göndərmə bitəndə sahəni yalnız orada hələ göndərilən mətn qalıbsa təmizləyir (S-78, T-104). Göndərmə gedərkən yazılan yeni əmr sahədə qalır və öz sualını açır. Əvvəl sahə şərtsiz boşalırdı və yeni əmrin sualı da bağlanırdı: `names.mjs` bu səbəbdən arabir düşürdü.
 
 Orkestrator kartında təklif toast kimi görünür. Kod: `web/src/commands.ts` (`guessCard`, `findCard`), `CommandBar.tsx` (`Guess`, `guess-row`).
 
@@ -208,10 +243,24 @@ Tam siyahını sağ paneldəki klaviatura düyməsi göstərir.
 | **Tarixçə / thread** | Əmr sətrindəki `^` düyməsi: verilən əmrlər və agentlərin hesabatları, layihə üzrə son 500 |
 | **Zəng** | Agentlərin sənə sualları. Variantlardan birini seç və ya öz cavabını yaz. Cavab agentin terminalına `[insan]: …` kimi yazılır. |
 
+- Sağ panellər yarımşəffafdır və əmr çubuğuna qədər uzanır. Ona görə sağ panel açıq olanda əmr çubuğunun «Sına: …» ipucu gizlənir, panel bağlananda qayıdır (S-80).
+- Tapşırıqlar panelinin «sönülüdür» mətnindəki əmrlər sətirdən bölünmür (S-89).
+- **Tapşırıqlar panelinin eni (T-129, S-109):** panel `min(780px, ekran − 360 px)` endə açılır. Sol kənarı (`tasks-resize`, `role="separator"`) dartılır: sola dartanda panel genişlənir, sütunlar da onunla. En 520 px ilə ekran − 360 px arasındadır.
+  - En `localStorage['orch.tasksWidth']`-da qalır: panel bağlanıb açılanda və səhifə yenilənəndə də. Dar ekranda CSS `max-width` onu ekrana sığdırır.
+  - Klaviatura: tutacaq fokuslanır, ← 32 px genişləndirir, → 32 px daraldır. İki klik defolt enə qaytarır və saxlanmış eni silir. Üstünə gələndə və fokusda kənarda vurğu xətti görünür.
+  - Yoxlama: `tasks.mjs`. 300 px dartmaq paneli 780 px-dən 1080 px-ə çıxarır, sütunlar genişlənir. En yenidən açılanda və yeniləmədən sonra qalır. ← → işləyir, panel ekrandan böyük olmur. İki klik defolta qaytarır.
+- **Başqa sağ panellər də (T-131, S-122):** Missiya xəritəsi (340), Fayllar (380), Sənədlər (460) və Laylar (320) eyni tutacağı alır. Hər panelin öz açarı var: `orch.missionWidth`, `orch.filesWidth`, `orch.docsWidth`, `orch.layersWidth`.
+  - Minimum en panelin adi enidir. Dartılmış en inline `max-width: calc(100% - 360px)` ilə dar ekrana sığır. Dartılmayanda panelin öz CSS-i (kiçik ekran qaydaları ilə) olduğu kimi qalır.
+  - Kod: `web/src/components/PanelResize.tsx` (`usePanelWidth(key, min, usual, testId)` → `panelRef`, `style`, `handle`). Tapşırıqlar paneli də onu işlədir. CSS sinfi `.panel-resize`-dir.
+  - Yoxlama: `tasks.mjs` dörd paneli bir-bir açır. 200 px dartanda panel 200 px genişlənir, bağlanıb açılanda en qalır, iki klik adi enə qaytarır və açar silinir.
+
 ### 5.7 Lövhə alətləri
 - **Mətn, qeyd, checklist:** başlıqlar, rəngli yapışqan qeydlər, işarələnən siyahılar.
 - **Fiqurlar və ox:** düzbucaqlı, ellips, romb; ox iki node-u birləşdirir.
 - **Qələm və pozan:** sərbəst çəkmək və silmək.
+  - Qələm panelinin önündə «Qələm | Pozan» cütü var (`aria-pressed`, ipucunda P və E qısayolları). Biri basılanda o biri buraxılır, rejimi sol panelə qayıtmadan dəyişmək olar. Qələmdə cütdən sonra rənglər və qalınlıq gəlir, pozanda yalnız cüt qalır (T-122, S-115).
+  - Əvvəl pozanda panel yalnız «Silmək üçün xəttin üstündən keç» yazırdı. Yuxarıdakı ipucu da eyni cümləni deyirdi.
+  - Yoxlama: `ink.mjs`. Pozanda cümlə ekranda bir dəfədir. Cütlə qələmə keçəndə rənglər görünür və ipucu «lövhəyə çək» deyir. Klaviatura (fokus + Space) ilə pozana qayıtmaq olur. Esc fokus cütdə olanda da pozanı bağlayır.
 - **Şəkil:** faylı lövhəyə sürüklə və ya yapışdır (ən çox 10 MiB). Fayl `.pitwall/files/` qovluğuna yazılır.
 - **Veb:** lövhədə səhifə, tablar və ünvan sətri ilə. `localhost` dev serverini canlı göstərmək üçündür.
 
@@ -219,14 +268,44 @@ Tam siyahını sağ paneldəki klaviatura düyməsi göstərir.
 | Ayar | Nə edir |
 |---|---|
 | Yolo rejimi | Yeni agent kartları icazə soruşmadan başlayır ([§5.2](#52-kartlar)) |
-| Səs dili | Mikrofonla yazmağın dili: `az-AZ`, `tr-TR`, `en-US`, `ru-RU`. Brauzerin Web Speech API-si lazımdır (Chrome, Edge). |
+| Səs dili | Mikrofonla yazmağın dili: `az-AZ`, `tr-TR`, `en-US`, `ru-RU` |
+| Səs tanıma | Mühərrik: «Avtomatik» (brauzer dinləyə bilirsə brauzer, yoxsa Whisper), «Brauzer», «Whisper» ([§5.26](#526-whisper-ilə-səslə-yazmaq-t-106)). Altında indiki mühərrik və ya nəyin çatmadığı yazılır. |
 | Tema | Yuxarı paneldəki düymə: açıq və ya tünd |
 
 Bu seçimlər brauzerin `localStorage`-ında `orch.*` açarları ilə saxlanılır.
 
+- **Açıq tema və sabit rənglər (T-120, S-41):** sol paneldə «Mətn», «Ox», «Qələm» və «Pozan»ın öz rəngi yoxdur, neytral `--tool-tint` ilə çəkilirlər. Bu dəyişən tünd temada `#d9d6d0`, açıqda `#66635c`-dir. Əvvəl sabit `#d9d6d0` idi və ağ paneldə 1.5:1 kontrast verirdi, sanki düymələr söndürülmüşdü. İndi açıqda 6:1, tündə 12.8:1-dir. Paneldəki rəng (`tint`) yalnız CSS-ə (`--tint`) gedir, ona görə dəyişən ola bilər. Yoxlama: `theme.mjs` hər iki temada üç ikonun relsin fonu ilə kontrastını ölçür və 3:1-dən az olanda düşür (WCAG 1.4.11).
+- **Agent nişanları açıq temada (T-132, S-116):** `.agent-badge` ikonu agentin rəngindədir. Açıq temada bu rənglər öz 15%-lik fonunda solğun idi: Goose 1.3:1, Cursor 1.4:1, OpenCode 1.7:1, doqquzdan səkkizi 3:1-dən aşağı.
+  - İndi açıq temada ikon `color-mix(in srgb, var(--tint) 60%, black)` ilə çəkilir. Fon və haşiyə tintdə qalır, tünd tema dəyişmir. Öz rəngini çəkən loqolara (Claude, Codex, Antigravity, Gemini) təsir yoxdur.
+  - Nəticə: ən aşağısı Goose 3.6:1, Cursor 3.8:1, qalanları 4.4–9:1. Tünd temada ən aşağısı 5.4:1.
+  - Yoxlama: `catalog.mjs`. «Agent yarat» siyahısındakı `currentColor` ilə çəkilən hər nişan (agentlər, Orkestrator, qeyd, fiqurlar) iki temada ölçülür və ≥3:1 olmalıdır. Köhnə CSS ilə 14 nişan düşür.
+  - Ölçmədə Chrome `color-mix` rəngini `color(srgb r g b)` kimi, 0–1 dəyərlərlə qaytarır. Bunu `rgb()` kimi oxumaq rəngi qara edir və hər şey 14.8:1 görünür.
+
+- **Tema keçidi (T-121, S-42):** `setTheme` temanı `document.startViewTransition` daxilində dəyişir. Brauzer səhifənin köhnə və yeni şəklini bir dəfə çəkir və onları 260 ms ərzində çarpaz keçirir (`::view-transition-old/new(root)`).
+  - Əvvəl `:root.theme-fade *` hər elementə 260 ms rəng keçidi verirdi. Bir keçiddə 681 element ayrı-ayrılıqda rəng dəyişirdi və hər kadr bütün səhifənin stilini yenidən hesablayırdı. 4 terminalla uzun tapşırıqlar cəmi 394–475 ms idi (ən uzunu 216 ms) və keçid qırıq-qırıq gedirdi. İndi 0–60 ms-dir.
+  - Keçid gedərkən `theme-switch` sinfi bütün element keçidlərini söndürür. Söndürməsə, öz rəng keçidi olan element yeni şəkildə yarı yolda qalar və fade bitəndə sıçrayardı.
+  - Terminalın xterm teması `useLayoutEffect`-də verilir, ona görə yeni şəkildə terminal artıq yeni rəngdədir.
+  - «Hərəkəti azalt» rejimində və `startViewTransition` olmayan brauzerdə tema eyni klikdə dəyişir.
+  - Məlum kiçik təsir: keçid zamanı (~0.4 s) Chromium heç nəyi hover etmir. Ona görə siçanın altındakı toggle keçid bitəndə hover rəngini geri alır. Bu müddətdə klik də səhifənin köküna düşür. `::view-transition { pointer-events: none }` bunu dəyişmir.
+  - Yoxlama: `theme.mjs` keçidi səhifənin içində kadr-kadr izləyir. İlk 600 ms-də rəng keçidi olmamalıdır, view-transition animasiyası olmalı və 1 s-də bitməlidir. `ready` anında terminalın fonu və mətni yeni temada olmalıdır. Reduced motion-da tema klikdə dəyişməli və çarpaz keçid olmamalıdır.
+
 ### 5.9 Workspace-lər
 - Hər tab ayrı workspace-dir: öz kartları və öz tapşırıqları var.
+- Hər workspace-in öz kamerası var. «+» ilə açılan yeni workspace 100%-də başlayır (T-118, S-113). Əvvəl kamerası olmurdu: boş workspace-ə «Hamısını göstər» heç nə etmirdi və əvvəlki workspace-in zoom-u (məsələn 48%) qalırdı, ilk kart xırda görünürdü. Köhnə workspace-ə qayıdanda onun öz zoom-u qalır. Yoxlama: `board.mjs`.
+- **Boş workspace (T-127, S-49):** ortada «Bu workspace boşdur» kartı və agent düymələri görünür.
+  - Kart lövhəni örtmür: onun üstündə təkər lövhəni sürüşdürür, Ctrl+təkər zoom edir, sürükləmə lövhəni çəkir, sağ klik lövhənin dairəvi menyusunu açır. Klikləri yalnız düymələr tutur (`.empty` üçün `pointer-events: none`, düymələr üçün `auto`).
+  - Əvvəl kart ayrıca qat idi: üstündə təkər və sürükləmə işləmirdi, sağ klik isə yalnız T-074-ün sarğısı ilə gedirdi.
+  - Yoxlama: `board.mjs`. Kartın başlığı üstündə təkər və Ctrl+təkər, kənarından 90×60 px sürükləmə. Köhnə kodla addım düşür.
+- **Ad sahələrinin sərhədi (T-124, S-108):** tab, kart, orkestrator, qrup və lay adları ən çox 40 hərfdir, qrupun rolu 24. Brauzerin `maxLength`-i artıq hərfləri səssiz atırdı: 52 hərflik ad ilk 40 hərfi kimi qalırdı və heç nə demirdi.
+  - İndi `web/src/limit.ts`-dəki `capped(max)` bu sahələrə qoşulur. Sahə dolanda `data-full` alır, kənarı və halqası `--warn` rənginə keçir, title «Ən çox 40 hərf» deyir.
+  - Sərhəddən artıq yazılan hərf və ya yapışdırma sahəni bir dəfə titrədir (`data-bump`, 280 ms). «Hərəkəti azalt» rejimində animasiya 1 ms-dir, yalnız rəng qalır. Bir hərf silinəndə sahə yenə adi görünür.
+  - Yoxlama: `header.mjs` kartın və tabın adına 52 hərflik ad yazır. 30 hərfdə sahə dolu sayılmır, 40-da dolu sayılır və titrəyir. Bir hərf silinəndə işarə gedir.
+- Tabdakı nişan onun terminal sayını göstərir. Terminal yoxdursa, nişan görünmür (S-88): əvvəl açıq tabda narıncı «0» görünürdü.
 - Agent tapşırıq yaradanda tapşırıq agentin kartının workspace-inə bağlanır (`workspace:` sahəsi). `list_tasks` və `claim_task` default olaraq yalnız həmin workspace-in tapşırıqlarını görür. `list_tasks {workspace: "all"}` hamısını göstərir.
+- Tapşırıqlar panelində «Hamısı» seçiləndə başqa workspace-in tapşırığında həmin workspace-in adı çip kimi görünür (T-113, S-12).
+  - Əvvəl çip id və rolun yanında 110 px-ə sıxılırdı və 172 px-lik kartda da «Workspa…» yazılırdı.
+  - İndi kartın yuxarı sətri bükülür. Yer çatmayanda çip öz sətrinə keçir və adı tam göstərir. Yalnız kartdan uzun ad `…` ilə qısalır, tam adı title-dadır.
+  - Yoxlama: `scope.mjs`. «Workspace 1» 172 px-lik və 112 px-lik (900 px pəncərə) kartda kəsilmir. 31 hərflik ad kartın içində qısalır, title-da tamdır.
 - İki workspace-i birləşdirmək olar: kartlar bir taba köçür.
 
 ### 5.10 Layihələr (repolar)
@@ -284,6 +363,18 @@ Yuxarı paneldə hər CLI üçün etiket var. Rəqəmlər CLI-ların öz lokal l
 - Oxlar seçilmişi 1 px, Shift ilə 10 px tərpədir. Kilidli node tərpənmir. Ardıcıl basmalar bir geri alma addımıdır.
 - Fokus terminalda və ya sahədədirsə, bu düymələr onlarındır. Səhifədə mətn seçilibsə, Ctrl + C mətni kopyalayır.
 - Bufer səhifənin yaddaşındadır: yeniləmədən və başqa tabdan sonra yoxdur. Kopyalamada sistem buferinə `orch:nodes` yazılır. Sonra şəkil kopyalansa, Ctrl + V şəkli qoyur.
+- **Mətn və keçid (T-135, S-39):** sistem buferində başqa yerdən kopyalanmış mətn varsa, Ctrl + V onu ekranın ortasına qoyur. Lövhənin `orch:nodes` işarəsi bu sayılmır.
+  - Tək sətirlik `http(s)://…` ünvanı həmin ünvanla veb kart kimi açılır, kartın adı host olur.
+  - Başqa mətn qeyd olur. Qısa mətn (240 hərfə və 6 sətrə qədər) yapışqan qeyd, uzunu sərbəst mətn qutusu olur. Mətn qeydin içində olur, redaktə rejimi açılmır, qeyd mətnə görə uzanır. Kənardakı boşluqlar atılır, `\r\n` `\n` olur.
+  - Bufer node kopyalanandan sonra dəyişibsə, mətn daha təzədir və yaddaşdakı node-ları üstələyir. İşarə hələ buferdədirsə, node-lar əvvəlki kimi yapışdırılır.
+  - Yapışdırma öz geri alma addımıdır, hətta node yapışdırıldıqdan dərhal sonra da: bir Ctrl + Z yalnız onu silir. Əvvəl 1,5 saniyəlik qruplaşdırma pəncərəsi var idi (`oneUndoStep`), ona görə qeyd əvvəlki əmrə qoşulurdu.
+  - Yoxlama: `clipboard.mjs`. Mətn ortada qeyd olur, redaktə açılmır, kopyalanmış node-lar yapışdırılmır, Ctrl + Z yalnız qeydi silir. Keçid veb kart olur. `orch:nodes` node-ları yapışdırır.
+- **Geri alma qrupları (T-136, S-126):** bir neçə dəyişiklik edən əmr `oneUndoStep()` ilə bir addım olur. Belə əmrlər: yapışdırma, Delete, workspace-i təmizləmək, workspace birləşdirmək, «Səliqəyə sal».
+  - Pəncərə 1,5 saniyədir. İnsanın növbəti basması onu dərhal bağlayır: `pointerdown` və ya `keydown`, capture fazasında. Ondan sonrakı əməl öz addımıdır. Məsələn, node yapışdırıb 0,8 saniyə sonra qeyd əlavə etmək iki addımdır. Əvvəl qeyd yapışdırmanın addımına qoşulurdu, bir Ctrl + Z ikisini də silirdi.
+  - Əmri başladan basma onun qrupunu bağlamır. Capture dinləyicisi handler-dən əvvəl işləyir: əvvəlki qrupu bağlayır, əmr isə öz qrupunu ondan sonra açır.
+  - Oxlar, tək modifikator düymələri (Shift, Ctrl, Alt, Meta) və təkrarlanan basma qrupu bağlamır. Ardıcıl ox basmaları bir addım qalır, qısayolun ilk yarısı əmri kəsmir.
+  - Sürükləmə və ölçü dəyişmə əvvəlki kimi `UNDO_BURST_MS` (600 ms) qaydası ilə əvvəlki addıma qoşula bilər.
+  - Yoxlama: `clipboard.mjs`. `orch:nodes` ilə yapışdırmadan dərhal sonra (gecikmə ölçülür, 1,3 saniyədən çox olsa test bunu deyir) rail-dən qeyd əlavə olunur. Birinci Ctrl + Z yalnız qeydi, ikincisi yapışdırmanı geri alır. Köhnə kodla birinci Ctrl + Z qrupu da aparırdı.
 
 ### 5.14 Düzləmə xətləri
 - Node sürüklənəndə onun qutusu eyni workspace-in görünən digər node-ları ilə müqayisə olunur. Kənarlar kənarlarla (sol və ya sağ), mərkəzlər mərkəzlərlə tutuşdurulur, həm x, həm y üzrə.
@@ -316,7 +407,18 @@ Yuxarı paneldə hər CLI üçün etiket var. Rəqəmlər CLI-ların öz lokal l
 - Sual bitəndə əmrlər gəldiyi sıra ilə göndərilir. Sual bitmiş sayılır, əgər «gözləyir» halı 1.5 s ərzində qayıtmırsa (`CLEAR_MS`). Göndərilmə toast ilə bildirilir.
 - 15 dəqiqə keçsə (`HOLD_MS`), əmr toast ilə ləğv olunur. Sessiya bağlanarsa da ləğv olunur. Testlər gözləməni `localStorage['orch.holdMs']` ilə qısaldır.
 - Bu səhifənin indicə başlatdığı terminal (hələ siyahıda yox, soketi açılmayıb, ya da hələ çap edir) 10 s-yə qədər gözlənilir (`START_MS`). Toast «… başlayır: əmr hazır olanda gedəcək» deyir, sonra əmr gedir, «işləmir» deyilmir.
+  - Gözləmə kartın özündə də görünür (T-128, S-120): `card-held` zolağı «Əmr gözləyir: … · kart hazır olanda gedəcək» deyir (`data-why="start"`). Əmr gedəndə zolaq gedir.
+  - Zolağın «Ləğv et» düyməsi əmri o karta getməkdən saxlayır: toast «… əmr ləğv olundu» deyir. Komandanın başqa kartları əmri yenə alır. Hamısı ləğv olunubsa, əmr sahədə qalır.
+  - `held.ts`-də hər gözləyən əmrin səbəbi var: `question` və ya `start`. `start` əmrini `send` özü göndərir. Buraxma döngüsü ona toxunmur, yoxsa hələ siyahıda olmayan kartın əmrini «bağlandı» deyə atardı.
+  - Yoxlama: `status.mjs`. Yeni kartda zolaq və mətni yoxlanılır, əmr çatandan sonra zolaq gedir. İkinci yeni kartda «Ləğv et» basılır: o kart əmri almır, birincisi alır. Köhnə gözləmə ilə addım düşür.
 - Kod: `web/src/held.ts`, `App.tsx` (`send`, `isStarting`, buraxma döngüsü), `TerminalCard.tsx` (`card-held`).
+- **Əmr sahəsində növbə (T-125, S-118):** əvvəlki əmr hələ göndərilərkən Enter basılsa (məsələn, birinci əmr başlayan kartı 10 s-yə qədər gözləyir), ikinci əmr növbəyə düşür.
+  - Növbədə olan əmr sahədə qalır. Göndər düyməsi `is-queued` alır, yavaşca nəfəs alır və title «Növbədə: əvvəlki əmr gedən kimi göndəriləcək» deyir.
+  - Əvvəlki əmr gedəndə növbədəki göndərilir, əgər sahə hələ eyni mətni saxlayırsa. İnsan mətni dəyişibsə növbə ləğv olunur, çünki hələ yazır.
+  - Əvvəl belə Enter səssiz atılırdı: mətn sahədə qalırdı və heç nə demirdi. `status.mjs` buna görə arabir düşürdü (`printf` əmri heç vaxt getmirdi).
+  - Göndər düyməsi indi yalnız sahə boş olanda sönükdür. Göndərmə gedərkən `aria-busy` alır.
+  - Kod: `CommandInput.tsx` (`submit`, `sending`, `queuedRef`). Əmr sətri və orkestrator eyni komponenti işlədir.
+  - Yoxlama: `status.mjs`. Yeni karta iki əmr dalbadal göndərilir: ikincisi növbəyə düşür (düymədə görünür) və ikisi də shell-ə sırası ilə çatır. Köhnə kodla ikincisi 3/3 itirdi. Dövr addımı indi dövrün öz çıxışını (`axin 1…40`) gözləyir. `status.mjs` dalbadal 9 dəfə keçdi.
 
 ### 5.18 Agent loqoları və böyük kartda oxunaqlılıq
 - Claude Code, Codex, Antigravity və Gemini öz rəsmi işarələri ilə, öz rənglərində görünür:
@@ -329,9 +431,16 @@ Yuxarı paneldə hər CLI üçün etiket var. Rəqəmlər CLI-ların öz lokal l
 - Yol məlumatı: Claude və Gemini Simple Icons-dan (CC0), Codex və Antigravity Lobe Icons-dan (MIT). İşarələr sahiblərinin əmtəə nişanlarıdır və yalnız kartda hansı alətin işlədiyini göstərmək üçündür.
 - Terminal şrifti kartın enindən asılıdır (`typeFor`). Adi kartda 13 px olur. Kart genişləndikcə şrift təxminən 96 sütun saxlayacaq qədər böyüyür, ən çox 32 px-ə qədər. Məsələn, 2112 px enli kartda şrift 32 px olur və sətirdə təxminən 109 sütun sığır. Beləliklə böyük kart uzaq zoom-da da yüzlərlə xırda sütun göstərmir.
 - Kartın başlığı, alt zolaqları və «Çıxışı gör» düyməsi də eyni nisbətlə böyüyür (`--card-scale`, CSS `zoom`).
+- **Dar kartın başlığı (T-112, S-106):** başlığın öz eni (kartın eni bölü `--card-scale`) 480 px-dən azdırsa, kart `data-head="tight"` alır.
+  - Səbəb: 360 px-də MAIN, ALƏTSİZ, YOLO, faza və 4 düymə başlıqdan 61 px enli idi. Flex kartın adını 0 px-ə sıxırdı, düymələr başlıqdan çıxırdı.
+  - Dar başlıqda sözlər gedir, nişanlar qalır. Agentin adı gizlənir, çünki solundakı loqo agenti göstərir. «ALƏTSİZ» ikonaya çevrilir, `aria-label` və title qalır. Boşluqlar 8 px-dən 5 px-ə enir.
+  - Başlıqda başqa nişan da varsa, fazanın sözü gizlənir və faza yalnız nöqtə olur. Fazanın adı həmişə onun title-ındadır. Nişansız dar kartda faza sözü yerində qalır.
+  - Kartın adı heç vaxt 44 px-dən dar olmur, uzun ad `…` ilə qısalır. Geniş başlıqda yer çatmayanda əvvəlcə agentin adı qısalır.
+  - Yoxlama: `main.mjs`. Codex Main (MAIN, ALƏTSİZ, YOLO) 360 px-ə daraldılır. Başlıq daşmır, hündürlüyü dəyişmir, bütün hissələr başlığın içindədir. Ad ≥ 40 px-dir, faza nöqtədir və title-ı var, ALƏTSİZ ikonadır. 560 px-də isə faza sözü və «ALƏTSİZ» yazısı yerindədir.
 - Kod: `web/src/logos.tsx`, `web/src/agents.ts`, `TerminalCard.tsx` (`typeFor`).
 
 ### 5.19 Missiya xəritəsinin inspektoru
+- Beş filtr (Hamısı, İşləyir, Gözləyir, Hazır, Dayanıb) 340 px-lik paneldə bir sətirdədir, iki dildə də (T-110, S-64). Əvvəl «Dayanıb» ikinci sətrə düşürdü. Tapşırıqlar panelinin workspace filtri eyni sinfi işlədir, amma uzun adlara görə bükülə bilir (`.tasks-scope`). Yoxlama: `mission.mjs`.
 - Xəritənin başında axtarış sahəsi var. O, konsolları ad və agent üzrə süzür (`shell`, `claude code`); hərflər Azərbaycan qaydası ilə kiçildilir. Uyğun konsol yoxdursa, bunu deyir. Esc axtarışı təmizləyir.
 - Sətrə bir klik kameranı tərpətmir: sətir seçilir və panelin altında inspektor açılır. İnspektorda bunlar var:
   - **Status:** HAZIR, İŞLƏYİR, SƏNİ GÖZLƏYİR və s.
@@ -376,7 +485,7 @@ Yuxarı paneldə hər CLI üçün etiket var. Rəqəmlər CLI-ların öz lokal l
 - **Şərtli saxlama.** Səhifə son bildiyi versiyanı `If-Match` ilə göndərir. Server o vaxtdan başqa versiyaya keçibsə, `412` qaytarır və heç nə yazmır. `If-Match` olmayan (və ya `*`) saxlama əvvəlki kimi yazılır.
 - **Ardıcıllıq.** Səhifə saxlamaları bir-bir göndərir: ikincisi birincinin cavabını, yəni yeni versiyanı gözləyir.
 - **Toqquşma zolağı.** `412` gələndə yuxarıda zolaq çıxır: «Lövhə başqa tabda dəyişib. Sənin son dəyişikliyin hələ saxlanmayıb.» Seçim edilənə qədər səhifə heç nə göndərmir.
-  - **«Yenilə»** serverdəki lövhəni götürür. Bu səhifənin açıq iş sahəsi və hər iş sahəsinin kamerası qalır.
+  - **«Yenilə»** serverdəki lövhəni götürür. Bu səhifənin açıq workspace-i və hər workspace-in kamerası qalır.
   - **«Mənimkini saxla»** bu səhifənin lövhəsini `If-Match`-siz yazır. Bundan sonra o biri səhifə köhnə versiyada qalır və növbəti dəyişikliyində o da soruşur.
 - **Eyni brauzerin tabları** `BroadcastChannel` (`pitwall.board`) ilə bir-birinə «saxladım, versiya budur» deyir. Göndərilməmiş dəyişikliyi olmayan tab serverdəki lövhəni sakitcə götürür, soruşmur. Belə tabda dəyişiklik əl ilə yeniləmədən görünür.
 - Başqa layihə açılıbsa (`409`), səhifə əvvəlki kimi yenilənir.
@@ -388,8 +497,75 @@ Yuxarı paneldə hər CLI üçün etiket var. Rəqəmlər CLI-ların öz lokal l
 - İndi məsafə basılan nöqtədən sayılır: mövqe = başlanğıc + (göstərici − basılan nöqtə).
   - Basılan kart 8 px-lik tora oturur. Birlikdə sürüklənən digər kartlar ondan olan məsafələrini saxlayır.
   - Qrupdakı kartda tor lövhəyə görə tətbiq olunur, qrupa görə yox.
+  - Qutu seçimindən (Shift + sürükləmə) sonra kartları seçim çərçivəsindən də sürükləmək olar. Bu halda xyflow `onNodeDragStart`-ı birinci seçilmiş kartla çağırır, ona görə ayrıca `onSelectionDragStart` lazım deyil (T-087). Onu əlavə etmək başlanğıcı ikinci dəfə yazardı və yerdəyişmə ikiqat olardı.
 - Kart göstəricinin öz hərəkəti ilə yerini dəyişir. xyflow-un dəyişikliyi gəlməsə də kart bir tor addımı belə geri qalmır. xyflow-un öz mövqe dəyişiklikləri basılan nöqtəyə görə düzəldilir.
-- Kod: `App.tsx` (`placeDragged`, `followPointer`, `onNodeDragStart`, `onNodesChange`). Yoxlama: `web/e2e/follow.mjs`. Düzəliş söndürüləndə sürətli hərəkətdə kart 200,160-da qalır və test düşür.
+- Kod: `App.tsx` (`placeDragged`, `followPointer`, `onNodeDragStart`, `onNodesChange`). Yoxlama: `web/e2e/follow.mjs`. Düzəliş söndürüləndə sürətli hərəkətdə kart 200,160-da, çərçivə ilə sürükləmədə isə 320,512-də qalır və test düşür.
+
+### 5.24 Lövhə binarın içində (S-82)
+- `crates/pitwall-server/build.rs` `web/dist`-i (içində `index.html` varsa) `include_bytes!` ilə binara yerləşdirir. Yeni crate asılılığı yoxdur. Siyahı yol üzrə sıralanır, server faylı binar axtarışla tapır.
+- Server lövhəni belə seçir:
+  1. `--web-dir` qovluğu (default: cari qovluqdakı `web/dist`) varsa, diskdən verilir (`ServeDir`). Ona görə inkişaf axını dəyişmir: `npm run build`-dən sonra pitwall-u yenidən build etmək lazım deyil.
+  2. Qovluq yoxdursa və binarda lövhə varsa, lövhə binardan verilir. Log: «serving the board built into this binary».
+  3. İkisi də yoxdursa, yalnız terminallar qalır. Log xəbərdarlıq edir: əvvəl lövhəni, sonra pitwall-u build et.
+- Binardan verilən fayllar:
+  - `Content-Type` uzantıya görə təyin olunur.
+  - `index.html` `no-cache` ilə verilir. `assets/*` adı məzmununa görədir, ona görə `public, max-age=31536000, immutable`.
+  - Olmayan fayl və GET/HEAD-dən başqa sorğu 404 alır.
+- Cargo lövhə qovluğunu bütövlükdə izləyir: yeni `npm run build`-dən sonrakı cargo build lövhəni binara yenidən salır, ~20 san. Qovluq yoxdursa, onun valideyni (`web/`) izlənir. Belə olmasa cargo hər build-də skripti işlədib serveri yenidən kompilyasiya edərdi.
+- `PITWALL_WEB_DIST=<qovluq>` lövhəni başqa qovluqdan götürür. Olmayan qovluq verilsə, binar lövhəsiz qurulur (CI belə qurur).
+- Yoxlama:
+  - `crates/pitwall-server/tests/web.rs`: binardakı lövhə, diskdəki qovluğun üstünlüyü, lövhəsiz server.
+  - `web/e2e/embedded.mjs`: `web/dist` olmayan qovluqda `--web-dir`-siz server. Səhifə, skript, stil və şriftlər binardan gəlir, qeyd əlavə olunur və saxlanılır. Harness-də `webDir: null` `--web-dir` ötürmür.
+
+### 5.25 İnterfeys dili (S-81)
+- Ayarlar → «İnterfeys dili»: Azərbaycanca və ya English. Seçim `localStorage`-da (`pitwall.lang`) saxlanılır, seçəndə səhifə yenidən yüklənir. `<html lang>` dilə uyğun olur.
+- Mətnlər kodun yanında, iki dildə yazılır: `L('Bağla', 'Close')` (`web/src/i18n.ts`). Dil səhifə yüklənəndə bir dəfə seçilir.
+- Tərcümə hissə-hissə gedir.
+  - T-093: yuxarı panel, əmr çubuğu (düymələr, sahə, «Try:» ipucu, «Did you mean»), sağ alətlər paneli, zoom, qısayollar, boş workspace, toast-ların bağlama düyməsi, ayarlar.
+  - T-095: sol panel və agent siyahısı (kataloq agentlərinin təsviri daxil), əmr sətrinin düymələri və tarixçəsi, thread, istifadə etiketləri və paneli (ay adları, rəqəm formatı), zəng (suallar), composer (Spawn 4 / Qrup), layihələr ekranı, səs tanımanın xəta mesajları.
+  - T-096: kartlar (terminal, orkestrator, qrup çərçivəsi, qeyd, checklist, mətn, fiqur, kod, veb, şəkil), kartın və lövhənin menyusu, xəttin silmə düyməsi, çıxış pəncərəsi, qələm alətləri.
+  - T-097: sağ panellər (tapşırıqlar və review forması, missiya xəritəsi və inspektor, dövr, sənədlər, fayllar, qatlar), kartın statusları (`boardApi.ts`-in `PHASE_LABEL`-i, böyük hərfə interfeysin dilində çevrilir), tapşırığı agentə verən əmr: `T-013-ü götür` → `take T-013`.
+  - Bu hissədə Azərbaycanca iki düzəliş də edildi. Tapşırıq detalındakı geri düyməsi lövhəyə yox, siyahıya qaytarır, ona görə adı «Siyahıya qayıt» oldu. Sənədlər panelinin vault-suz mesajında köhnə `orch serve` əvəzinə `pitwall serve --local` yazılır.
+  - T-098: App.tsx-in toast-ları, yerləşdirmə ipucu, yükləmə və xəta ekranı, «başqa tabda dəyişib» bannerı. Yeni node-ların default adları («Group 1», «Orchestrator», «Note», «Text», «Image», «Pen», «… 's team»). Thread-ə yazılanlar («You», «shell 1 finished», «group: …»), əmr parserinin xətaları, serverə qoşulma xətası, saxlanan çıxışın başlığı.
+  - Agentlərə gedən mesajlar da interfeysin dilindədir: handoff, «səni gözləyir» xəbəri, Main-in təlimatı (`team.ts`). Komandaların özü (`spawn`, `kim bitirdi` / `who finished`, `hamı` / `all`, `vəziyyət` / `status`) hər iki dildə işləyir.
+  - Köhnə `orch serve` / `orch connect` adları da düzəldi (S-71-in bir hissəsi): toast-larda, yükləmə xətasında və Main-in təlimatında `pitwall serve` / `pitwall connect` yazılır.
+  - Əvvəl yaradılmış node-ların adları və thread-də saxlanmış yazılar yazıldıqları dildə qalır.
+  - T-101 (S-95): server tapşırıq faylına bölmələri Azərbaycanca yazır. İngiliscə interfeysdə detal paneli bilinən başlıqları ingiliscə göstərir: «Tapşırıq» → Task, «Meyar» → Criteria, «Kontekst» → Context, «Nəticə» → Result, «Qeyd» → Note. Fayl dəyişmir, bilinməyən başlıq (məs. «Plan») olduğu kimi qalır.
+- Dil seçilməyibsə brauzer qərar verir (T-099): `navigator.languages`-də `az…` varsa Azərbaycanca, yoxdursa English. Ayarlardakı seçim brauzerin dilindən üstündür. e2e harness brauzeri `az-AZ` dilində açır, ona görə Azərbaycanca mətnləri yoxlayan ssenarilər dəyişmədi.
+- README-dəki şəkillər (`docs/media/board.png`, `tasks.png`, `mission.png`) `web/e2e/showcase.mjs` ilə `en-US` brauzerdə çəkilir, ona görə ingiliscədir. Veb kartdakı demo oyun (`demo/ilan`) da dil seçir (T-102, S-98): `?lang=az|en`, sonra brauzerin dilləri, sonra English («Snake»). Sözləri `demo/ilan/i18n.js`-dədir. HTML-dəki sabit mətnlər `data-t` (mətn) və `data-t-label` (`aria-label`) açarları ilə doldurulur, `<html lang>` və `<title>` da dəyişir. `node --test` (demo/ilan) dil seçimini və iki dildə eyni açarları yoxlayır. `showcase.mjs` şəkli çəkməzdən əvvəl oyunun «Snake» olduğunu və Azərbaycan hərfi olmadığını yoxlayır.
+- Demo oyun qısa pəncərədə, məsələn veb plitədə (T-110, S-84):
+  - 560 px-dən alçaq pəncərədə toxunma düymələri və alt ipucu sətri gizlənir, oyun sahəsi kvadrat qalır və hündürlüyü tutur (`calc(100dvh - 84px)`). Əvvəl 480×320-də sahə ~75 px enə sıxılırdı, başlanğıc kartının ipucu kəsilirdi.
+  - Sahə 260 px-dən kiçikdirsə (container query), başlanğıc kartında düymə işarələri gizlənir, başlıq və ipucu qalır. 170 px-dən kiçikdirsə yazılar da kiçilir.
+  - Yoxlama `web.mjs`-dədir: test saytı `demo/ilan`-ı HTTP ilə verir. 480×320 və 320×240-da sahə kvadratdır, hündürlüyün ≥55%-ni tutur, kart sahənin içindədir və ipucu kəsilmir. 520×900-da toxunma düymələri yerindədir.
+- Komanda dili dəyişmir. `spawn`, `pause all`, `who finished` və Azərbaycanca formalar hər iki interfeysdə işləyir.
+- Səs dili (S-92) seçilməyibsə interfeysin dilinə uyğun gəlir: Azərbaycancada `az-AZ`, ingiliscədə `en-US`. Seçilibsə seçim qalır.
+- Yoxlama: `web/e2e/lang.mjs`. İngiliscədə səhifənin xam mətn düyünlərində, `title`, `aria-label` və `placeholder`-lərdə Azərbaycan hərfi və xüsusi hərfsiz Azərbaycan sözləri (`qrup`, `kart`, `qeyd`, `orkestrator`, `yeni`, `bitdi`, `yox`) qalmır. Xam mətn ona görə yoxlanılır ki, CSS ilə böyük yazılan «HAZIR» `innerText`-də `ı`-nı itirir. Yoxlanılan yerlər: boş lövhə, ayarlar, agent siyahısı, composer, thread, suallar, istifadə paneli, layihələr, qrupda iki shell, qeyd, checklist, mətn, fiqur, bağlanan orkestrator, kartın və lövhənin menyusu, tapşırıqlar (review-dakı tapşırıq və geri qaytarma forması), missiya xəritəsi və inspektor, qatlar, fayl ön baxışı ilə fayllar, sənədlər, dövr forması. Dil siyahıları və vault/fayl məzmunu (tapşırığın mətni, qeydlər, fayl ön baxışı, ağaclar) interfeys deyil, ona görə yoxlanmır. `later` siyahısı yoxdur. Test yerləşdirmə ipucunu, «Select cards first…» toast-ını, naməlum @ad xətasını, thread-in «You» və «shell 1 finished» yazılarını, yeni node-ların ingiliscə adlarını da yoxlayır. Neqativ yoxlama: bir etiketin tərcüməsi götürüləndə test `projects text: açıq` ilə düşür. Səs dili: seçilməyibsə `en-US`; seçilmiş `ru-RU` reload-dan və dil dəyişəndən sonra qalır. Brauzerin dili: seçim yoxdursa `en-US` kontekstdə «New terminal» və `<html lang="en">`; orada Azərbaycanca seçiləndən sonra «Yeni terminal». Tapşırıq detalı: ingiliscədə Task, Plan, Criteria, Context, Result; Azərbaycancada Tapşırıq, Plan, Meyar, Kontekst, Nəticə.
+
+### 5.26 Whisper ilə səslə yazmaq (T-106)
+Firefox və LibreWolf-da Web Speech yoxdur. Orada mikrofon səsi yazır, `pitwall serve` isə onu [whisper.cpp](https://github.com/ggml-org/whisper.cpp) ilə bu maşında mətnə çevirir.
+- **Quraşdırmaq:** `scripts/install-whisper.sh [model]`. Skript whisper.cpp-ni müvəqqəti qovluğa klonlayır, `whisper-cli`-ı statik build edir və modeli Hugging Face-dən yükləyir. Default model `small`-dır (~470 MB). Qovluq `${PITWALL_WHISPER_DIR:-~/.local/share/pitwall/whisper}`-dir. Lazımdır: `git`, `cmake`, C++ kompilyatoru, `curl`, `ffmpeg`.
+- **Server (`crates/pitwall-server/src/speech.rs`):**
+  - Alətləri hər sorğuda axtarır, ona görə model qoyulandan sonra serveri yenidən başlatmaq lazım deyil. Env birincidir: `PITWALL_WHISPER_CLI`, `PITWALL_WHISPER_MODEL`, `PITWALL_FFMPEG`. Sonra qovluqdakı `whisper-cli` və ilk tapılan model: small, medium, large-v3-turbo, large-v3, base, tiny. `ffmpeg` `PATH`-dan götürülür.
+  - Env-də verilən yol səhvdirsə, server onu keçib başqasını axtarmır, səhvi adı ilə deyir.
+  - `GET /api/speech` → `{engine: "whisper.cpp", model}` və ya `{engine: null, missing}`. `missing` nəyin çatmadığını deyir (məs. `no model (ggml-small.bin …) in …: run scripts/install-whisper.sh`).
+  - `POST /api/speech?lang=az-AZ`: gövdə brauzerin yazdığı səsdir (WebM/Ogg Opus, ≤8 MiB). `ffmpeg` onu 16 kHz mono WAV-a çevirir. Sonra `whisper-cli -m <model> -l az -nt -np -f <wav>` işləyir.
+  - Cavab `{text}`-dir: `[BLANK_AUDIO]` kimi işarələr və boş sətirlər çıxarılır. Pis dil və ya boş gövdə `400`, böyük gövdə `413`, alət yoxdursa `503`, alət düşəndə `500` alır, sonuncu stderr-in son sətirləri ilə.
+  - Eyni anda bir oxuma gedir. Hər addımın 180 s limiti var, vaxt keçəndə proses öldürülür. Müvəqqəti qovluq hər halda silinir.
+  - `-ac` (qısaldılmış audio konteksti) işlədilmir. Qısa kliplərdə o daha sürətlidir, amma Azərbaycanca sözləri təkrarlayır və səhv eşidir: «Nijəsən Nijəsən» (tam pəncərə ilə «Necəsən.»).
+- **Səhifə (`web/src/speech.ts`):**
+  - «Avtomatik» brauzerin tanıması varsa onu, yoxdursa Whisper-i seçir. Mühərrik yoxdursa mikrofon sönülüdür və `title`-da səbəbi yazılır: Chrome/Edge və Whisper-in nəyinin çatmadığı.
+  - Whisper ilə səs `MediaRecorder` ilə yazılır. Yazı danışıqdan sonra 1.5 s sükutda (AnalyserNode-un RMS-i), ikinci klikdə və ya 60 s-də dayanır. 8 s heç nə eşidilməsə «Səs eşidilmədi» yazılır və serverə heç nə getmir.
+  - Oxunarkən «Mətnə çevrilir…» görünür, mikrofon gözləyir. Mətn sahədəkinin arxasına qoşulur, özü göndərilmir. Xətada qeyd serverin səbəbini göstərir.
+  - Seçim `localStorage`-dadır (`pitwall.speechEngine`).
+- **Bu maşında real yoxlama:** small modeli, Wikimedia Commons-un Lingua Libre qeydləri (CC BY-SA 4.0), Opus-a çevrilib `POST /api/speech?lang=az-AZ` ilə göndərilib.
+  - «sabahınız xeyir» → «Sabahınız xeyr.»
+  - «necəsən» → «Necəsən.»
+  - birləşdirilmiş klip → «Sabahınız xeyr. Necəsən? Azərbaycan …» («Respublikası» səhv çıxdı)
+  - Bir klip yüklü 4 nüvəli maşında ~10 s çəkir. Daha dəqiq Azərbaycanca üçün `medium` (~1.5 GB) və ya `large-v3-turbo`, daha sürətli üçün `base` olar.
+- **Yoxlama:**
+  - `web/e2e/whisper.mjs`: brauzerin tanıması silinir, mikrofon osilator tonudur, `ffmpeg` realdır, `whisper-cli` saxta skriptdir.
+  - Ardıcıllıq: model yoxdursa mikrofon sönülüdür. Model qoyulanda ayarlar «İndi: Whisper (lokal, small modeli)» deyir. Ton və sükut yazını özü dayandırır, «salam dünya» «@Backend»-in arxasına düşür, `-l az` gedir, `-ac` getmir. İkinci klik dayandırır. İngiliscə seçiləndə `-l en` gedir. Whisper düşəndə səbəb göstərilir. Sükut serverə getmir.
+  - Rust testləri: dil kodu, alətlərin axtarışı və çatmayanın adı, işarələrin silinməsi, düşən alətin səbəbi.
 
 ---
 
@@ -447,12 +623,31 @@ tags: [tapşırıq]
 Lövhə açıq olanda MCP serveri agentlərə tapşırıq alətlərindən əlavə **lövhə alətləri** də verir ([§12](#12-mcp-alətləri)). Bu alətlərlə bir agent (məsələn, `claude`) komandaya rəhbərlik edir.
 
 **Main: tapşırığı əmr sətrinə yaz**
-- Kart seçilməyibsə və workspace-də Main yoxdursa, əmr sətrinə yazılan tapşırıq «Main» kartını açır. Main Claude Code-dur və `--dangerously-skip-permissions` ilə, yəni icazə soruşmadan işləyir. Kartın başlığında MAIN nişanı olur.
+- Kart seçilməyibsə və workspace-də Main yoxdursa, əmr sətrinə yazılan tapşırıq «Main» kartını açır. Main icazə soruşmadan işləyir (Claude Code-da `--dangerously-skip-permissions`, Codex-də `--dangerously-bypass-approvals-and-sandbox`). Kartın başlığında MAIN nişanı olur.
+- **Hansı CLI (T-108):** əmr sətrində orb-un yanındakı «Main» düyməsi (agentin loqosu ilə) menyu açır. Menyuda kataloqdakı agentlər var, shell-dən başqa. Default Claude Code-dur.
+  - Quraşdırılmayan agent sönülüdür, «quraşdırılmayıb» yazılır. Seçim brauzerin `localStorage`-ında (`pitwall.mainAgent`) qalır.
+  - Workspace-də Main artıq varsa, o öz CLI-ı ilə qalır və mətnlər ona getməyə davam edir. Seçimi dəyişəndə toast bunu deyir; yeni seçim növbəti Main-də (indikini bağlayanda və ya başqa workspace-də) işləyir. Menyuda işləyən Main-in agenti «işləyir» nişanı alır.
+  - Main-in təlimatı agentin adı ilə `pitwall connect <agent> --apply` deyir. `pitwall connect` yalnız claude, agy və codex-i tanıyır; başqa CLI üçün menyu «Lövhə alətlərini ona özün qoşmalısan» yazır, təlimat da bunu deyir.
+  - Lövhədə adlar unikaldır, ona görə ikinci workspace-in Main-i «Main 1» adlanır.
+- **Alətsiz Main (T-111, S-46):** Main-in CLI-ı lövhə alətlərinə qoşulmayıbsa, kartın başlığında MAIN-in yanında sarı «ALƏTSİZ» nişanı çıxır. Əvvəl bunu yalnız Main-in öz sözlərindən bilmək olurdu.
+  - **Necə bilinir:** CLI-da Pitwall-ın MCP serveri varsa, CLI açılan kimi `/mcp`-yə müraciət edir. Server hər qəbul olunan sorğunu yadda saxlayır (`pitwall_mcp::Seen`): agentin adı üzrə, `X-Pitwall-Session` varsa həm də terminal üzrə.
+  - `GET /api/sessions` hər sessiyaya `tools` verir:
+    - `yes`: bu terminaldan sorğu gəlib. Terminalını deməyən CLI-lar (agy, codex) üçün terminal açılandan sonra eyni agentin token-i ilə sorğu gəlməsi kifayətdir. Terminalını deyən agentdə (claude) yalnız öz terminalının sorğusu sayılır.
+    - `waiting`: terminal `PITWALL_MCP_GRACE_MS` (default 20 000 ms) əvvəl açılıb.
+    - `no`: heç bir sorğu gəlməyib.
+    - `off`: serverdə `/mcp` yoxdur (tapşırıq qovluğu tapılmayıb).
+  - Nişan yalnız `no` və `off`-da çıxır. Onun title-ı düzəlişi deyir:
+    - claude, agy, codex: «`pitwall connect <agent> --apply` işlət, sonra kartı yenidən başlat»;
+    - kataloqdakı başqa CLI: MCP ünvanını və `pitwall token <agent>`-i əl ilə əlavə et;
+    - `off`: layihədə `pitwall init`, sonra `pitwall serve`-i yenidən başlat.
+  - Nişana klik əmri buferə köçürür, nişan 1.5 s «KÖÇÜRÜLDÜ» yazır.
+  - Yoxlama: `main.mjs`, qısa grace ilə (3 s). Saxta Claude Main `/mcp`-yə getmir, nişan çıxır, title «pitwall connect claude --apply» deyir, klik köçürür. Main-in terminalı ilə `board_status` çağırılandan sonra nişan gedir. Codex Main-in nişanı «pitwall connect codex --apply» deyir. Rust: `tools_of` (vaxt, agent adı, başlıq) və `/api/sessions`-in inteqrasiya testi.
+  - Yoxlama: `web/e2e/main.mjs`. Menyu: Claude Code seçilib və «işləyir», quraşdırılmayan agent (bu maşında `gemini`) sönülü, shell yoxdur. Claude Main varkən Codex seçiləndə toast çıxır və mətn yenə Claude Main-ə gedir. Reload-dan sonra seçim qalır. Yeni workspace-də tapşırıq Codex Main açır, təlimat «pitwall connect codex --apply» deyir.
 - Main hazır olanda tapşırıq ona qısa təlimatla yazılır: işi təkbaşına görmə, hissələrə böl, hər hissə üçün `spawn_agent` ilə rol adlı agent aç, onları izlə, nəticəni birləşdir və yekun yaz.
 - Sonrakı mətnlər eyni Main-ə təlimatsız gedir. Kart seçilibsə, mətn seçilmiş karta gedir. Main dayanıbsa, lövhə onu göstərir və «Yenidən başlat» istəyir.
 - Main-in `spawn_agent` ilə açdığı agentlər də icazə soruşmadan açılır, lövhədəki YOLO sönük olsa belə. Bunu yalnız `yolo: false` dəyişir. Adi lider üçün qayda əvvəlki kimidir: icazəsiz işləmə yalnız YOLO açıq olanda.
 - `board_status` Main-ə rolunu və bu qaydanı deyir. Bayraq lövhə faylında `orch.main: true` kimi saxlanır.
-- Main-in alt-agent aça bilməsi üçün Claude Code lövhə alətlərinə qoşulmalıdır: `pitwall connect claude --apply`. Alətlər yoxdursa, Main təlimata görə bunu dərhal deyir.
+- Main-in alt-agent aça bilməsi üçün onun CLI-ı lövhə alətlərinə qoşulmalıdır: `pitwall connect claude --apply` (və ya `agy`, `codex`). Alətlər yoxdursa, Main təlimata görə bunu dərhal deyir.
 
 **Tipik axın**
 1. Sən lider agentə plan və ya `.md` faylı verirsən.
@@ -524,7 +719,7 @@ Loop-u server işlədir: səhifə bağlı olanda da davam edir. Server yenidən 
 | `pitwall-pty` | Terminal prosesləri, ölçü, siqnallar (`INT`, `STOP`, `CONT`), ekranın mətni |
 | `pitwall-mcp` | MCP alətləri, token yoxlaması, rollara görə icazə, workspace filtri, `Board` trait-i |
 | `pitwall-server` | HTTP/WS marşrutları, same-origin qoruması, `DeskBoard`, loop-lar (`loops.rs`), layihələr (`projects.rs`), istifadə (`usage.rs`), «Sənədlər» (`tree.rs`), statik `web/dist` |
-| `pitwall-cli` | `pitwall serve`, `pitwall connect`, `pitwall token` |
+| `pitwall-cli` | `pitwall serve`, `pitwall connect`, `pitwall token`, `pitwall init` |
 | `web/` | Lövhə: kartlar, naqillər, panellər, əmr dili, Playwright e2e |
 
 **Lövhə aləti necə işləyir**
@@ -551,6 +746,8 @@ Loop-u server işlədir: səhifə bağlı olanda da davam edir. Server yenidən 
 | `obsidian/Yaddaş.md` | Agentlər üçün repo faktları |
 | `AGENTS.md`, `CLAUDE.md` | Agentlər üçün təlimat |
 | Brauzer `localStorage`, `orch.*` | Tema, YOLO, səs dili, açıq panel, tapşırıq filtri, presetlər, suallar |
+| Brauzer `localStorage`, `pitwall.*` | İnterfeys dili, səs mühərriki, Main agentinin CLI-ı (`pitwall.mainAgent`) |
+| `~/.local/share/pitwall/whisper/` | `whisper-cli` və `ggml-<model>.bin` (`scripts/install-whisper.sh`); `PITWALL_WHISPER_DIR` dəyişir |
 
 ### 10.1 Köhnə ad: Orch (D-012)
 Layihə əvvəl Orch adlanırdı. Adı dəyişəndə mövcud qoşulmalar qırılmasın deyə köhnə ad işləməyə davam edir:
@@ -576,13 +773,14 @@ Bütün `/api/*` marşrutları və `/ws/term` yalnız lövhənin öz səhifəsin
 | Metod və yol | Nə edir |
 |---|---|
 | `GET /api/agents` | Agent kataloqu: `PATH`-da tapılan CLI-lar, öz əmrlər |
-| `GET /api/sessions` · `POST /api/sessions` | Terminal sessiyaları; yenisi `{agent, cols, rows, cwd, yolo, resume}` ilə açılır |
+| `GET /api/sessions` · `POST /api/sessions` | Terminal sessiyaları; yenisi `{agent, cols, rows, cwd, yolo, resume}` ilə açılır. Siyahıda hər sessiyanın `tools`-u var: `yes`, `waiting`, `no`, `off` (T-111) |
 | `DELETE /api/sessions/{id}` | Sessiyanı bağlayır |
 | `POST /api/sessions/{id}/input` | Terminala mətn yazır, istəyə görə Enter də basır |
 | `POST /api/sessions/{id}/signal` | Siqnal: `INT`, `STOP`, `CONT` |
 | `GET /api/sessions/{id}/screen?lines=` | Ekranın son sətirləri mətn kimi: `{id, text}`. `lines` 1–60, default 12. |
 | `GET /ws/term?…` | Terminalın WebSocket axını |
 | `GET /api/board` · `PUT /api/board?project=` | Açıq layihənin lövhəsi, versiyası `ETag`-dədir. `PUT` `If-Match` ilə gəlib versiya dəyişibsə, `412` alır (§5.22). `project` açıq layihə deyilsə, `PUT` `409` alır. |
+| `GET /api/speech` · `POST /api/speech?lang=` | Whisper: vəziyyət və ya səsdən mətn, `{text}` ([§5.26](#526-whisper-ilə-səslə-yazmaq-t-106)). Gövdə ≤8 MiB. |
 | `GET /api/usage?days=` | CLI-ların istifadəsi, `days` 1–90, default 14. `{since_ms, now_ms, agents: [{agent, tokens, found, hours: [{h, input, output, cache_read, cache_write, messages}], window?, limits?}]}` |
 | `GET /api/projects` | `{current, projects}`: açıq layihə və siyahı, ev birinci (`home: true`) |
 | `POST /api/projects/open` | `{path}`: tam yolla qovluğu açır. Nisbi və ya olmayan yol üçün `400`. |
@@ -634,22 +832,48 @@ Bütün `/api/*` marşrutları və `/ws/term` yalnız lövhənin öz səhifəsin
 - **MCP:** hər sorğu `Authorization: Bearer <token>` tələb edir. Token agentin adını və rollarını müəyyən edir. `X-Pitwall-Session` yalnız hex və `-` ola bilər, ən çox 64 simvol.
 - **Sirlər:** fayl ağacı və «Sənədlər» sirr kimi görünən adları (`.env`, açarlar, tokenlər) göstərmir və açmır. Tokenlər yalnız `agents.yaml`-dadır.
 - **Vault-a yazmaq:** yalnız mövcud `.md` qeydinə, versiya yoxlaması ilə və atomik yazılır. Tapşırıq və jurnal qovluqlarına lövhədən yazmaq olmur.
+- **Səs:** yazı yalnız `pitwall serve`-ə gedir, müvəqqəti qovluqda oxunur və silinir. whisper.cpp və model bu maşındadır, kənara heç nə göndərilmir.
 - **YOLO** agentlərə icazəsiz fayl dəyişmək və əmr işlətmək imkanı verir. Onu yalnız etibar etdiyin layihədə aç.
 
 ---
 
 ## 14. Yoxlama və inkişaf
 ```sh
-cargo test --workspace                                 # 153 test
+cargo test --workspace                                 # 173 test
 cargo clippy --workspace --all-targets -- -D warnings
 npm --prefix web run build
-npm --prefix web run e2e                               # 49 Playwright ssenarisi
+npm --prefix web run e2e                               # 54 Playwright ssenarisi
 ```
 - e2e üçün Chromium lazımdır: `npx playwright install chromium`.
-- Hər ssenari öz portunda (7754–7807), müvəqqəti lövhə və vault ilə işləyir; 7777-yə toxunmur.
-- e2e-dən əvvəl `cargo build -p pitwall-cli` və `npm --prefix web run build` lazımdır. e2e gedərkən onları yenidən işlətmə.
+- Hər ssenari öz portunda (7754–7813), müvəqqəti lövhə və vault ilə işləyir; 7777-yə toxunmur.
+- Harness hər serverə boş `PITWALL_WHISPER_DIR` verir (T-107). Yoxsa server maşında quraşdırılmış Whisper-i tapar və `speech.mjs`-in «tanıma yoxdursa mikrofon sönülüdür» addımı maşından asılı olar. `whisper.mjs` öz `PITWALL_WHISPER_CLI` / `PITWALL_WHISPER_MODEL`-ini verir.
+- Klikdən sonra dəyişən hər şeyi `until` ilə gözlə, bir dəfə baxma: xətt kartdan bir kadr gec silinir (S-97, `layers`). Uzun gözləmə düşəndə xəta mətni səbəbi göstərsin: `handoff` 45 s gözləyir və düşəndə faylın olub-olmadığını və Backend-in ekranının sonunu yazır (S-99, T-103).
+- Harness (`web/e2e/harness.mjs`) brauzeri `az-AZ` dilində açır, çünki interfeys dili seçilməyibsə brauzerin dilinə uyğun gəlir. Brauzeri özü açan ssenari də `locale: 'az-AZ'` verməlidir (`rename`, `twotabs`; T-100). Verməsə Playwright-ın default-u `en-US` olur, səhifə ingiliscə açılır və Azərbaycanca mətnləri gözləyən addımlar düşür.
+- `board` T-119-dan (S-114) harness-dədir. Əvvəl serveri özü açırdı və harness-in qorumaları onda yox idi:
+  - lövhənin yuxarı panelində bu maşının real CLI istifadəsi görünürdü;
+  - claude qurulu olanda real claude CLI kartda işə düşürdü;
+  - Whisper ev qovluğundan oxunurdu;
+  - məşğul port yoxlanmırdı.
+
+  İndi saxta claude ilə işləyir və boş istifadə qovluğunda yuxarı paneldə istifadə yazısı olmadığını yoxlayır.
+- Terminala yazmaq üçün `typeIn(card, text)` (T-123, S-117): kartı seçir, yazır, son yazılan sətrin terminalda görünməsini gözləyir.
+  - `quickAdd` yeni terminala fokus vermir. Ondan sonra birbaşa `page.keyboard.type` edilsə, hərflər lövhəyə alət qısayolu kimi gedir. Məsələn, `cat`-dakı T son agentin (Shell) yerləşdirmə rejimini açır, shell isə heç nə almır.
+  - Shell-in cavabını oxumayan yoxlama bu halda da keçirdi: `docs.mjs` (`cat\n`) və T-120-yə qədər `theme.mjs` belə idi.
+- `status.mjs`-də sualın tanınması 9 s gözlənilir, «quiet again» kimi (T-123, S-118). Sual ekran sakitləşəndən sonra tanınır. 5 s yüklü maşında bir dəfə çatmadı.
+- e2e-dən əvvəl `npm --prefix web run build`, sonra `cargo build -p pitwall-cli` lazımdır. Sıra vacibdir: `embedded` ssenarisi binarın içindəki lövhəni yoxlayır. e2e gedərkən onları yenidən işlətmə.
+- Köhnə build ilə test işləmir (T-130, S-121). Ssenari başlamazdan əvvəl harness (`staleBuild`) iki şeyi yoxlayır:
+  - `web/dist/index.html` `web/src`-in (və `web/index.html`-in) ən təzə faylından köhnədirsə, ssenari düşür: «web/dist is older than web/src: run «npm --prefix web run build»».
+  - `target/debug/pitwall` `crates/**/*.rs`, `Cargo.toml`-lardan köhnədirsə, «… older than crates/» ilə düşür.
+  - Əvvəl build TS xətası ilə düşəndə test köhnə `dist` ilə «keçirdi» və neqativ yoxlama yalandan təsdiqlənirdi (T-128). `ORCH_E2E_STALE_OK=1` yoxlamanı söndürür. Öz `webDir`-i olan ssenaridə yalnız binar yoxlanılır.
+- Kontrast `contrastOf(locator, { icon })` ilə ölçülür (T-133, S-123). Köməkçi elementin çəkdiyi ikonun (`icon` seçici, `null` olanda öz mətni) rəngini götürür, altındakı fonları ilk qeyri-şəffaf fona qədər qarışdırır və WCAG nisbətini qaytarır.
+  - `rgb()` və `color(srgb …)` formatlarının ikisini də oxuyur. Chrome `color-mix` rəngini ikincisi kimi, 0–1 dəyərlərlə verir.
+  - `theme.mjs` (alətlər) və `catalog.mjs` (agent nişanları) bu köməkçini işlədir. Əvvəl hər birinin öz kopyası var idi, `theme.mjs`-dəki ikinci formatı oxumurdu.
+  - `theme.mjs` köməkçinin özünü də yoxlayır: qara fonda ağ rəng, `rgb()` və `color-mix` kimi, 21:1 olmalıdır. Miqyas pozulanda bu addım «1:1» ilə düşür.
+- Ssenarinin şəkil qovluğu (`/tmp/orch-e2e-shots/<ad>/`) ssenari başlayanda boşaldılır (T-130, S-119). Əvvəlki uğursuz cəhdin şəkli yenilərin yanında qalmır. 54 ssenarinin adı təkrarlanmır.
 - Tək ssenari: `node web/e2e/docs.mjs`. Bir neçəsi: `node web/e2e/run.mjs waiting mission`. Ekran görüntüləri üçün `ORCH_E2E_SHOTS=<qovluq>` dəyişənini ver.
 - Zənciri `web/e2e/run.mjs` işlədir. Düşən ssenari bir dəfə təkrarlanır. Təkrarda keçən yekunda «FLAKY» kimi göstərilir və zənciri dayandırmır. İki dəfə düşən zənciri çıxış kodu 1 ilə bitirir. Yekun sətri belədir: `e2e: N passed, N flaky, N failed`. Təkrarı söndürmək üçün `ORCH_E2E_RETRIES=0` ver. FLAKY çıxan ssenari düzəldilməlidir, onu görməzdən gəlmə.
+- Hər ssenarinin vaxt limiti var: `ORCH_E2E_TIMEOUT` saniyə, default 360 (T-109, S-100). Limit keçəndə ssenari SIGTERM alır: harness brauzeri, serveri və müvəqqəti qovluğu bağlayıb «ended from outside» ilə çıxır. 5 s sonra bütün proses qrupu SIGKILL alır. Bu cəhd düşmüş sayılır, retry qaydası qalır. Ssenari öz proses qrupundadır, ona görə Ctrl+C-ni `run.mjs` ona ötürür və dövrü dayandırır.
+- Harness serveri açmazdan əvvəl portu yoxlayır (T-109, S-104). Portda başqa nə isə dinləyirsə, ssenari dərhal `port N is taken` ilə düşür. Əvvəllər test başqa serverə qarşı gedirdi və uzaq yerdə düşürdü: 16 dekabrda `board` (7790) əl ilə açılmış serverə görə düşdü. Server qalxmadan çıxsa, xəta onun çıxış kodunu deyir. Əl ilə server açanda 7753–7813 xaricində port işlət.
 - Dev rejimi: `npm --prefix web run dev` (`http://127.0.0.1:5173`). API üçün `pitwall serve --local` ayrıca işləməlidir.
 - README-nin görüntüləri (`docs/media/*.png`) `node web/e2e/showcase.mjs` ilə çəkilir. Skript zəncirə daxil deyil. Agentlərin yerinə iş jurnalı çap edən skriptlər işləyir, real CLI işə düşmür və token xərclənmir. Lövhə müvəqqəti, server isə `pitwall` adlı müvəqqəti qovluqda işləyir.
 
@@ -659,6 +883,7 @@ npm --prefix web run e2e                               # 49 Playwright ssenarisi
 | Problem | Səbəb | Həll |
 |---|---|---|
 | Agent `tasks` alətlərini görmür | Qoşulmayıb və ya server işləmir | `pitwall serve --local`, sonra `pitwall connect <agent> --apply`; agenti yenidən başlat |
+| «task folder not found; the MCP task tools are off» | Layihədə `obsidian/Tapşırıqlar` yoxdur | Layihənin kökündə `pitwall init`, sonra serveri yenidən başlat |
 | `401` / «send Authorization: Bearer» | Token yoxdur və ya köhnədir | `export PITWALL_TOKEN="$(pitwall token <agent>)"`, `connect`-i təkrarla |
 | «board is not open in a browser» | Lövhə alətlərini səhifə yerinə yetirir | `http://127.0.0.1:7777`-ni aç, səhifəni yenilə |
 | Lider agent workspace-i tapmır | `X-Pitwall-Session` başlığı yoxdur | `pitwall connect claude --apply`-ı yenidən işlət |
@@ -667,7 +892,8 @@ npm --prefix web run e2e                               # 49 Playwright ssenarisi
 | İcazə gözləyən kart «HAZIR» deyir | CLI-ın sual mətni tanınmır | Mətni `web/src/status.ts`-dəki `WAITING_PATTERNS`-ə əlavə et; agy-nin «Allow calling this tool?» menyusu artıq tanınır |
 | Agent kartı solğundur | CLI `PATH`-da yoxdur | CLI-ı quraşdır və ya «Bütün agentlər»də öz əmrini yaz |
 | Terminal açılmır, env çatmır | `pitwall serve` başqa mühitdən işə salınıb | Serveri adi terminaldan işə sal |
-| Səs düyməsi işləmir | Brauzerdə Web Speech API yoxdur | Chrome və ya Edge istifadə et, mikrofona icazə ver |
+| Səs düyməsi sönülüdür | Brauzerdə Web Speech API yoxdur, Whisper da yoxdur | `scripts/install-whisper.sh`, sonra `pitwall serve`-i yenidən başlat; və ya Chrome/Edge. Düymənin `title`-ı nəyin çatmadığını deyir |
+| «Səs mətnə çevrilmədi: …» | `ffmpeg` və ya `whisper-cli` düşdü | Mətndəki səbəbə bax; serverin logunda `request refused` sətri var |
 | «Sənədlər»də «dəyişib; saxlanmadı» | Qeyd sən redaktə edərkən dəyişib | «Yenidən yüklə», sonra dəyişikliyini təkrarla |
 | Terminal gözlənilən qovluqda açılmır | Başqa layihə açıqdır | Yuxarı paneldəki repo seçiminə bax, lazım olan repo-nu aç |
 | «Başqa layihə açılıb: səhifə yenilənir» | Başqa tabda başqa repo açılıb | Səhifə özü yenilənir; lövhə açıq repo-nunkudur |

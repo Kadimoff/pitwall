@@ -4,7 +4,8 @@
 // types their first work in, messages them along the wires (not past them),
 // reads their screens, shows a web page, asks the person under the bell and
 // gets the answer typed back; a worker that waits for an answer is reported
-// to its lead; «Səliqəyə sal» puts the orchestrator in the middle.
+// to its lead; «Səliqəyə sal» puts the orchestrator in the middle, and one
+// Ctrl+Z takes the whole tidy back.
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/team.mjs
 
@@ -102,8 +103,34 @@ await scenario(
     step('stop_agent ends a worker and takes its card away; an agent cannot stop itself')
 
     // «Səliqəyə sal»: the orchestrator between its team.
+    // Where each card sits on the board (flow coordinates, not the screen: the
+    // camera moves to show them all).
+    const places = () =>
+      page.evaluate(() =>
+        Object.fromEntries(
+          [...document.querySelectorAll('.react-flow__node')]
+            .filter((n) => !n.closest('.react-flow__node .react-flow__node'))
+            .map((n) => [n.dataset.id, n.style.transform]),
+        ),
+      )
+    await page.locator('.zoom').getByRole('button', { name: 'Hamısını göstər' }).click()
+    await sleep(400)
+    const before = await places()
+    // A drag just before: the tidy right after it is still a step of its own
+    // (moves within UNDO_BURST_MS otherwise join the step before).
+    const grip = await card('Backend').locator('.card-head').boundingBox()
+    await page.mouse.move(grip.x + grip.width * 0.45, grip.y + grip.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(grip.x + grip.width * 0.45 + 120, grip.y + grip.height / 2 + 80, { steps: 8 })
+    await page.mouse.up()
+    const dragged = await places()
+    const tidyAt = Date.now()
     await page.getByTestId('tidy').click()
+    if (Date.now() - tidyAt > 500) console.log(`  (the tidy came ${Date.now() - tidyAt} ms after the drag: not inside UNDO_BURST_MS)`)
+    const backend = await card('Backend').evaluate((el) => el.closest('.react-flow__node').dataset.id)
+    if (dragged[backend] === before[backend]) fail(`the drag did not move Backend (header at ${Math.round(grip.x)}, ${Math.round(grip.y)})`)
     await sleep(800)
+    const tidied = await places()
     const hub = await page.getByTestId('orchestrator').boundingBox()
     const a = await card('claude 1').boundingBox()
     const b = await card('Backend').boundingBox()
@@ -112,6 +139,22 @@ await scenario(
     if (Math.abs(l.y + l.height / 2 - (hub.y + hub.height / 2)) > 40) fail('the team is not centred on its orchestrator')
     await shot('2-team.png')
     step('«Səliqəyə sal» puts the orchestrator in the middle, its team on either side')
+
+    // S-10 (T-126): the whole tidy is one step back, and one step forward.
+    const moved = Object.keys(tidied).filter((id) => tidied[id] !== before[id])
+    if (moved.length < 2) fail(`«Səliqəyə sal» moved too little to check undo: ${moved.length} cards`)
+    const same = (a, b) => Object.keys(b).every((id) => a[id] === b[id])
+    await page.keyboard.press('Control+z')
+    await until('one Ctrl+Z puts every card back where it was', async () => same(await places(), dragged), 3000).catch(async () => {
+      fail(`after one Ctrl+Z: ${JSON.stringify(await places())}, before the tidy: ${JSON.stringify(dragged)}`)
+    })
+    await shot('3-tidy-undone.png')
+    await page.keyboard.press('Control+z')
+    await until('the next Ctrl+Z takes back the drag', async () => same(await places(), before), 3000)
+    await page.keyboard.press('Control+Shift+z')
+    await page.keyboard.press('Control+Shift+z')
+    await until('Ctrl+Shift+Z twice: dragged, then tidied again', async () => same(await places(), tidied), 3000)
+    step(`one Ctrl+Z undoes «Səliqəyə sal» (${moved.length} cards back), even right after a drag; the next one the drag; Ctrl+Shift+Z redoes both`)
 
     const real = consoleErrors.filter((e) => !/localhost:5173|ERR_CONNECTION_REFUSED/.test(e))
     if (real.length) fail(`console errors: ${real.join(' | ')}`)

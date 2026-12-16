@@ -10,7 +10,7 @@
 
 import { writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fail, scenario, screenText, sleep, until } from './harness.mjs'
+import { contrastOf, fail, scenario, screenText, sleep, until } from './harness.mjs'
 
 const start = {
   nodes: [
@@ -98,6 +98,51 @@ await scenario(
     await page.getByTestId('agent-pick-gemini').click()
     await until('switched', async () => (await screenText(cards.filter({ hasText: 'fake gemini args:[--yolo]' }).last())).length > 0)
     step('the composer and a card\'s agent menu offer the installed catalog agents (gemini, Echoer), not the missing ones')
+
+    // S-116 (T-132): every agent's badge icon reads against its own background,
+    // in both themes (WCAG 1.4.11 asks 3:1). Logos drawn in their own colours
+    // (Claude, Codex, Antigravity, Gemini) are the brands' and are left out.
+    const badges = async () => {
+      const ids = await page
+        .getByTestId('spawn-list')
+        .evaluate((list) =>
+          [...list.querySelectorAll('[data-testid^="pick-"]')]
+            .filter((pick) => pick.querySelector('.agent-badge svg')?.getAttribute('stroke') === 'currentColor')
+            .map((pick) => pick.dataset.testid.slice(5)),
+        )
+      const out = []
+      for (const id of ids) out.push({ id, ratio: await contrastOf(page.getByTestId(`pick-${id}`).locator('.agent-badge')) })
+      return out
+    }
+    // By the rail button's own state: after a reload the list comes back open
+    // by itself, and a click made before the page has drawn would close it.
+    const openList = async () => {
+      await page.keyboard.press('Escape')
+      const rail = page.getByTestId('rail-open')
+      await rail.waitFor()
+      await sleep(300)
+      if ((await rail.getAttribute('aria-expanded')) !== 'true') await rail.click()
+      await page.getByTestId('spawn-list').waitFor()
+      await until('the catalog is listed', async () => (await page.getByTestId('pick-goose').count()) === 1, 5000).catch(async () => {
+        await shot('x-list.png')
+        fail(`the list is open but the catalog is not in it (rail-open expanded: ${await page.getByTestId('rail-open').getAttribute('aria-expanded')})`)
+      })
+    }
+    await openList()
+    const dark = await badges()
+    await page.evaluate(() => localStorage.setItem('orch.theme', 'light'))
+    await page.reload()
+    await openList()
+    if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== 'light') fail('the board did not come back light')
+    const paper = await badges()
+    if (paper.length < 6) fail(`only ${paper.length} badges drawn in currentColor were found`)
+    const faint = paper.filter((b) => b.ratio < 3)
+    if (faint.length) fail(`in the light theme these badges are under 3:1: ${faint.map((b) => `${b.id} ${b.ratio}:1`).join(', ')}`)
+    const darkFaint = dark.filter((b) => b.ratio < 3)
+    if (darkFaint.length) fail(`in the dark theme these badges are under 3:1: ${darkFaint.map((b) => `${b.id} ${b.ratio}:1`).join(', ')}`)
+    await shot('5-light-badges.png')
+    await page.evaluate(() => localStorage.setItem('orch.theme', 'dark'))
+    step(`badge icons read in both themes: light ${paper.map((b) => `${b.id} ${b.ratio}`).join(', ')}; dark lowest ${Math.min(...dark.map((b) => b.ratio))}:1`)
 
     if (consoleErrors.length) fail(`console errors: ${consoleErrors.join(' | ')}`)
   },

@@ -42,12 +42,38 @@ cargo run -p pitwall-cli -- serve --local      # http://127.0.0.1:7777
 - `pitwall serve`-i adi terminaldan işə salın, Claude Code-un içindən yox.
 - Server yalnız `127.0.0.1`-də dinləyir. Lövhə `web/dist`-i, tapşırıqları `obsidian/Tapşırıqlar`-dan, jurnalı `obsidian/Jurnal`-dan götürür. Lövhənin vəziyyəti `.pitwall/board.canvas`-da saxlanılır.
 - Bütün flag-lar: `pitwall serve --help`.
+- İnterfeys Azərbaycanca və ingiliscədir. Brauzerin dili Azərbaycancadırsa Azərbaycanca, yoxdursa ingiliscə açılır. Ayarlarda (sağ yuxarıdakı dişli) istədiyini seçmək olar.
+
+## Quraşdırmaq
+```sh
+npm --prefix web run build                  # əvvəlcə: lövhə binara yerləşir
+cargo install --path crates/pitwall-cli     # pitwall (və köhnə adı orch)
+cd ~/kod/layihəm
+pitwall init                                # tapşırıq qovluqları və agentlərin qaydaları
+pitwall serve --local
+```
+- Build olunmuş lövhə binarın içindədir. Quraşdırılmış `pitwall` onu istənilən qovluqdan açır.
+- İşlədiyi qovluqda `web/dist` varsa (və ya `--web-dir` verilibsə), diskdəki fayllar üstündür. Ona görə `npm run build`-dən sonra pitwall-u yenidən build etmək lazım deyil.
+- `pitwall init` `obsidian/Tapşırıqlar`, `obsidian/Jurnal` və agentlər üçün qısa qaydalar qeydi yaradır. Olan faylı üstündən yazmır.
 
 **Lövhə**
 - Soldakı paneldən agent seçin (Shell, Claude Code, Antigravity, Codex, Orkestrator) və lövhəyə klikləyin. Sürətli yol: sətirdəki **+**.
 - Kartın yanındakı nöqtədən orkestratora xətt çəkin. Aşağıdakı sətirdən əmr bağlı agentlərin hamısına gedir, `@ad` isə yalnız birinə.
+- Heç nə seçmədən aşağıdakı sətirə tapşırıq yazın: «Main» agenti açılır, işi bölür və alt-agentlər açır. Main əvvəlcə Claude Code-dur. Sətrin solundakı «Main» düyməsi onu Antigravity, Codex və ya quraşdırılmış başqa CLI ilə əvəz edir.
 - Sağdakı ✓ düyməsi canlı tapşırıqlar panelini açır.
 - Səhifəni yeniləyəndə terminallar, kartlar, xətlər və qruplar yerində qalır.
+
+## Səslə yazmaq
+Əmr sətrindəki mikrofon brauzerin öz səs tanımasını işlədir (Chrome, Edge, Safari). Firefox və LibreWolf-da bu yoxdur. Orada səsi `pitwall serve` özü [whisper.cpp](https://github.com/ggml-org/whisper.cpp) ilə mətnə çevirir. Hər şey bu maşında qalır, kənara heç nə getmir:
+
+```sh
+scripts/install-whisper.sh          # whisper-cli-ı build edir, small modelini yükləyir (~470 MB)
+scripts/install-whisper.sh medium   # Azərbaycanca daha dəqiq, ~1.5 GB və daha yavaş
+```
+
+- Lazımdır: `git`, `cmake`, C++ kompilyatoru, `curl`, `ffmpeg`. Qovluq: `~/.local/share/pitwall/whisper`.
+- Sonra `pitwall serve`-i yenidən başladın. Danışın, dayanın: sözlər sahəyə düşür (small modeli 4 nüvədə ~10 s).
+- Mühərriki Ayarlar → «Səs tanıma» seçir. Öz nüsxələriniz üçün: `PITWALL_WHISPER_CLI`, `PITWALL_WHISPER_MODEL`, `PITWALL_FFMPEG`.
 
 ## Agentləri tapşırıqlara qoşmaq
 Agentlər tapşırıqları `tasks` MCP serverinin alətləri ilə götürür, bitirir və yoxlayır. `pitwall serve` işləyərkən hər agenti bir dəfə qoşun:

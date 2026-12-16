@@ -3,6 +3,7 @@ import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { ExternalLink, Globe, Lock, Plus, RotateCw, X } from 'lucide-react'
 import { WEB_DEFAULT, webUrlProblem, type WebNode } from '../board'
 import { useBoardApi } from '../boardApi'
+import { L } from '../i18n'
 
 /** Tiles just placed put the cursor in their address bar. */
 const fresh = new Set<string>()
@@ -13,7 +14,7 @@ const label = (raw: string) => {
     const url = new URL(raw)
     return `${url.host}${url.pathname === '/' ? '' : url.pathname}`
   } catch {
-    return raw || 'boş'
+    return raw || L('boş', 'empty')
   }
 }
 
@@ -75,28 +76,28 @@ export function WebCard({ id, data, selected }: NodeProps<WebNode>) {
                   {label(u)}
                 </button>
                 {data.urls.length > 1 && (
-                  <button type="button" className="web-tab-close" onClick={() => closeTab(i)} aria-label={`${label(u)}: bağla`} data-testid="web-tab-close">
+                  <button type="button" className="web-tab-close" onClick={() => closeTab(i)} aria-label={L(`${label(u)}: bağla`, `${label(u)}: close`)} data-testid="web-tab-close">
                     <X size={11} />
                   </button>
                 )}
               </span>
             ))}
             {data.urls.length < 8 && (
-              <button type="button" className="icon-button web-tab-add" onClick={addTab} title="Yeni tab" aria-label="Yeni tab" data-testid="web-tab-add">
+              <button type="button" className="icon-button web-tab-add" onClick={addTab} title={L('Yeni tab', 'New tab')} aria-label={L('Yeni tab', 'New tab')} data-testid="web-tab-add">
                 <Plus size={13} />
               </button>
             )}
           </div>
           {data.locked && (
-            <span className="locked-mark" title="Kilidlidir: Laylar panelindən aç" data-testid="locked-mark">
+            <span className="locked-mark" title={L('Kilidlidir: Laylar panelindən aç', 'Locked: unlock it in the Layers panel')} data-testid="locked-mark">
               <Lock size={11} />
             </span>
           )}
           <span className="card-actions nodrag">
-            <button type="button" className="icon-button" onClick={() => setReloads((n) => n + 1)} title="Yenilə" aria-label="Yenilə" data-testid="web-reload">
+            <button type="button" className="icon-button" onClick={() => setReloads((n) => n + 1)} title={L('Yenilə', 'Reload')} aria-label={L('Yenilə', 'Reload')} data-testid="web-reload">
               <RotateCw size={13} />
             </button>
-            <a className="icon-button" href={problem ? undefined : url} target="_blank" rel="noreferrer noopener" title="Brauzerdə aç" aria-label="Brauzerdə aç">
+            <a className="icon-button" href={problem ? undefined : url} target="_blank" rel="noreferrer noopener" title={L('Brauzerdə aç', 'Open in the browser')} aria-label={L('Brauzerdə aç', 'Open in the browser')}>
               <ExternalLink size={13} />
             </a>
             <button
@@ -104,8 +105,8 @@ export function WebCard({ id, data, selected }: NodeProps<WebNode>) {
               className="icon-button"
               onClick={() => board.close(id)}
               disabled={data.locked}
-              title={data.locked ? 'Kilidlidir: bağlamaq üçün əvvəl kilidi aç' : 'Bağla'}
-              aria-label="Bağla"
+              title={data.locked ? L('Kilidlidir: bağlamaq üçün əvvəl kilidi aç', 'Locked: unlock it first to close it') : L('Bağla', 'Close')}
+              aria-label={L('Bağla', 'Close')}
             >
               <X size={15} />
             </button>
@@ -132,7 +133,7 @@ export function WebCard({ id, data, selected }: NodeProps<WebNode>) {
               }
             }}
             spellCheck={false}
-            aria-label="Ünvan"
+            aria-label={L('Ünvan', 'Address')}
             data-testid="web-address"
           />
         </form>
@@ -151,7 +152,7 @@ export function WebCard({ id, data, selected }: NodeProps<WebNode>) {
               data-testid="web-frame"
             />
           )}
-          {!selected && <div className="web-shield" title="Səhifə ilə işləmək üçün klik et" data-testid="web-shield" />}
+          {!selected && <div className="web-shield" title={L('Səhifə ilə işləmək üçün klik et', 'Click to use the page')} data-testid="web-shield" />}
         </div>
       </div>
     </>

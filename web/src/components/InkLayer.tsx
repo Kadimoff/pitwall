@@ -3,6 +3,7 @@ import { Eraser, PenLine } from 'lucide-react'
 import { useReactFlow } from '@xyflow/react'
 import { GROUP_TINTS } from '../board'
 import { inkColor } from '../theme'
+import { L } from '../i18n'
 
 export type Pen = { tint: string; stroke: number }
 
@@ -24,10 +25,12 @@ export function storedPen(): Pen {
  * pointer: the pen draws a stroke and hands it over in board coordinates;
  * the eraser removes every stroke it passes over.
  */
-export function InkLayer({ tool, pen, onPen, onStroke, onErase }: {
+export function InkLayer({ tool, pen, onPen, onTool, onStroke, onErase }: {
   tool: 'pen' | 'eraser'
   pen: Pen
   onPen: (pen: Pen) => void
+  /** The bar's pen | eraser pair switches between the two. */
+  onTool: (tool: 'pen' | 'eraser') => void
   onStroke: (points: { x: number; y: number }[], pen: Pen) => void
   onErase: (nodeId: string) => void
 }) {
@@ -109,9 +112,32 @@ export function InkLayer({ tool, pen, onPen, onStroke, onErase }: {
         )}
       </div>
       <div className="pen-tools" data-testid="pen-tools">
-        {tool === 'pen' ? <PenLine size={14} /> : <Eraser size={14} />}
+        {/* Pen or eraser, side by side. The eraser had only a line of text
+            here, the hint above said the same (S-115). */}
+        <div className="pen-tool-pair" role="group" aria-label={L('Alət', 'Tool')}>
+          {(
+            [
+              ['pen', PenLine, L('Qələm (P)', 'Pen (P)')],
+              ['eraser', Eraser, L('Pozan (E)', 'Eraser (E)')],
+            ] as const
+          ).map(([id, Icon, name]) => (
+            <button
+              key={id}
+              type="button"
+              className={`pen-tool${tool === id ? ' is-on' : ''}`}
+              aria-pressed={tool === id}
+              aria-label={name}
+              title={name}
+              onClick={() => onTool(id)}
+              data-testid={`pen-tool-${id}`}
+            >
+              <Icon size={14} />
+            </button>
+          ))}
+        </div>
         {tool === 'pen' && (
           <>
+            <span className="note-tools-sep" />
             {INKS.map((tint) => (
               <button
                 key={tint}
@@ -119,7 +145,7 @@ export function InkLayer({ tool, pen, onPen, onStroke, onErase }: {
                 className={`note-swatch${pen.tint === tint ? ' is-on' : ''}`}
                 style={{ '--swatch': inkColor(tint) } as React.CSSProperties}
                 onClick={() => onPen({ ...pen, tint })}
-                aria-label={`Rəng ${tint}`}
+                aria-label={L(`Rəng ${tint}`, `Colour ${tint}`)}
                 data-testid={`pen-tint-${tint}`}
               />
             ))}
@@ -130,7 +156,7 @@ export function InkLayer({ tool, pen, onPen, onStroke, onErase }: {
                 type="button"
                 className={`pen-stroke${pen.stroke === stroke ? ' is-on' : ''}`}
                 onClick={() => onPen({ ...pen, stroke })}
-                aria-label={`Qalınlıq ${stroke}`}
+                aria-label={L(`Qalınlıq ${stroke}`, `Width ${stroke}`)}
                 data-testid={`pen-stroke-${stroke}`}
               >
                 <span style={{ height: stroke, background: inkColor(pen.tint) }} />
@@ -138,7 +164,6 @@ export function InkLayer({ tool, pen, onPen, onStroke, onErase }: {
             ))}
           </>
         )}
-        {tool === 'eraser' && <span className="pen-tools-text">Silmək üçün xəttin üstündən keç</span>}
       </div>
     </>
   )

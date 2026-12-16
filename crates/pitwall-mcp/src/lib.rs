@@ -13,8 +13,10 @@ mod agents;
 mod board;
 mod tools;
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::extract::{Request, State};
@@ -51,10 +53,67 @@ impl fmt::Debug for McpConfig {
     }
 }
 
+/// When `/mcp` last heard from each terminal and each agent (S-46): a CLI
+/// with Pitwall's server in its settings talks to it as soon as it starts, so
+/// a terminal never heard from has no board tools. Only claude sends its
+/// terminal (`X-Pitwall-Session`); the others are known by their token.
+#[derive(Clone, Default)]
+pub struct Seen(Arc<Mutex<SeenTimes>>);
+
+#[derive(Default)]
+struct SeenTimes {
+    sessions: HashMap<String, u64>,
+    agents: HashMap<String, u64>,
+    /// Agents whose requests name their terminal.
+    naming: HashSet<String>,
+}
+
+impl Seen {
+    /// Notes a request from `agent`, in `session` if it said.
+    pub fn record(&self, agent: &str, session: Option<&str>) {
+        self.record_at(agent, session, now_ms());
+    }
+
+    /// [`Seen::record`] at a given time, ms since the epoch.
+    pub fn record_at(&self, agent: &str, session: Option<&str>, at: u64) {
+        let mut times = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        times.agents.insert(agent.to_string(), at);
+        if let Some(session) = session {
+            times.sessions.insert(session.to_string(), at);
+            times.naming.insert(agent.to_string());
+        }
+    }
+
+    /// Whether this agent's requests have named their terminal: then only
+    /// its terminal's own requests say that terminal has the tools.
+    pub fn names_terminals(&self, agent: &str) -> bool {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).naming.contains(agent)
+    }
+
+    /// The last request that said it came from this terminal, ms since the epoch.
+    pub fn session(&self, id: &str) -> Option<u64> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).sessions.get(id).copied()
+    }
+
+    /// The last request with this agent's token, ms since the epoch.
+    pub fn agent(&self, name: &str) -> Option<u64> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).agents.get(name).copied()
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 /// The `/mcp` route. Requests with an `Origin` header must come from one of
 /// `allowed_origins`, and the `Host` must be a loopback name (against DNS
 /// rebinding). Cancelling `shutdown` closes open sessions and streams.
 pub fn router(config: McpConfig, allowed_origins: Vec<String>, shutdown: CancellationToken) -> Router {
+    router_seen(config, allowed_origins, shutdown, Seen::default())
+}
+
+/// [`router`], noting each admitted request in `seen`.
+pub fn router_seen(config: McpConfig, allowed_origins: Vec<String>, shutdown: CancellationToken, seen: Seen) -> Router {
     let McpConfig { vault, agents, board } = config;
     let http = StreamableHttpServerConfig::default()
         .with_allowed_origins(allowed_origins)
@@ -67,12 +126,13 @@ pub fn router(config: McpConfig, allowed_origins: Vec<String>, shutdown: Cancell
     );
     Router::new()
         .route_service(PATH, service)
-        .layer(middleware::from_fn_with_state(Arc::new(agents), authenticate))
+        .layer(middleware::from_fn_with_state(Arc::new((agents, seen)), authenticate))
 }
 
 /// Admits a request only with a known agent's token, and records the agent
-/// on the request for the tools.
-async fn authenticate(State(agents): State<Arc<Agents>>, mut request: Request, next: Next) -> Response {
+/// on the request for the tools (and in [`Seen`]).
+async fn authenticate(State(state): State<Arc<(Agents, Seen)>>, mut request: Request, next: Next) -> Response {
+    let (agents, seen) = &*state;
     let token = request
         .headers()
         .get(header::AUTHORIZATION)
@@ -98,6 +158,7 @@ async fn authenticate(State(agents): State<Arc<Agents>>, mut request: Request, n
             .and_then(|value| value.to_str().ok())
             .and_then(board::session_id)
     });
+    seen.record(&agent.name, session.as_deref());
     if let Some(session) = session {
         request.extensions_mut().insert(board::CallerSession(session));
     }
@@ -112,7 +173,25 @@ fn bearer_token(value: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::bearer_token;
+    use super::{Seen, bearer_token};
+
+    #[test]
+    fn seen_keeps_the_last_request_by_terminal_and_by_agent() {
+        let seen = Seen::default();
+        assert_eq!(seen.agent("claude"), None);
+        seen.record_at("claude", Some("ab-12"), 100);
+        seen.record_at("codex", None, 150);
+        seen.record_at("claude", None, 200);
+        assert_eq!(seen.session("ab-12"), Some(100), "a request without the header leaves the terminal's time");
+        assert_eq!(seen.agent("claude"), Some(200));
+        assert_eq!(seen.agent("codex"), Some(150));
+        assert_eq!(seen.session("cd-34"), None);
+        assert!(seen.names_terminals("claude"));
+        assert!(!seen.names_terminals("codex"));
+        // Clones share the store: the server reads what the middleware wrote.
+        seen.clone().record_at("agy", Some("cd-34"), 300);
+        assert_eq!(seen.session("cd-34"), Some(300));
+    }
 
     #[test]
     fn reads_bearer_tokens() {

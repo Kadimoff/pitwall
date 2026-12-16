@@ -1,16 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CornerDownLeft, Trash2 } from 'lucide-react'
 import { clearThread, useThread, type ThreadEntry } from '../thread'
+import { L, lang } from '../i18n'
 
 type Filter = 'all' | 'command' | 'report'
 
 const FILTERS: { id: Filter; label: string }[] = [
-  { id: 'all', label: 'Hamısı' },
-  { id: 'command', label: 'Əmrlər' },
-  { id: 'report', label: 'Hesabatlar' },
+  { id: 'all', label: L('Hamısı', 'All') },
+  { id: 'command', label: L('Əmrlər', 'Commands') },
+  { id: 'report', label: L('Hesabatlar', 'Reports') },
 ]
 
-const time = (at: number) => new Date(at).toLocaleTimeString('az', { hour: '2-digit', minute: '2-digit' })
+const time = (at: number) => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
 
 /** The thread panel above the command bar: commands and what came of them. */
 export function Thread({ project, onPick }: { project: string; onPick: (text: string) => void }) {
@@ -49,7 +50,9 @@ export function Thread({ project, onPick }: { project: string; onPick: (text: st
       </div>
       {shown.length === 0 ? (
         <p className="thread-empty" data-testid="thread-empty">
-          {entries.length === 0 ? 'Hələ heç nə yoxdur. Əmrlər və agentlərin hesabatları burada görünəcək.' : 'Bu filtrdə heç nə yoxdur.'}
+          {entries.length === 0
+            ? L('Hələ heç nə yoxdur. Əmrlər və agentlərin hesabatları burada görünəcək.', "Nothing yet. Commands and the agents' reports show here.")
+            : L('Bu filtrdə heç nə yoxdur.', 'Nothing in this filter.')}
         </p>
       ) : (
         <ol className="thread-list" ref={listRef}>
@@ -59,7 +62,7 @@ export function Thread({ project, onPick }: { project: string; onPick: (text: st
         </ol>
       )}
       <div className="thread-foot">
-        {entries.length} / 500 · bu brauzerdə, «{project}» üçün
+        {entries.length} / 500 · {L(`bu brauzerdə, «${project}» üçün`, `in this browser, for «${project}»`)}
       </div>
     </div>
   )
@@ -77,8 +80,8 @@ function Entry({ entry, onPick }: { entry: ThreadEntry; onPick: (text: string) =
   }
   return (
     <li className="thread-command" data-testid="thread-command">
-      <span className="thread-who">{entry.who}</span>
-      <button type="button" className="thread-reuse" onClick={() => onPick(entry.text)} title="Panelə yaz">
+      <span className="thread-who">{entry.who === 'Sən' ? L('Sən', 'You') : entry.who}</span>
+      <button type="button" className="thread-reuse" onClick={() => onPick(entry.text)} title={L('Panelə yaz', 'Put it in the field')}>
         <span className="thread-text">{entry.text}</span>
         <CornerDownLeft size={12} />
       </button>
@@ -105,11 +108,11 @@ function ClearButton({ disabled }: { disabled: boolean }) {
         setArmed(false)
         clearThread()
       }}
-      title={armed ? 'Bir də bas: hamısı silinəcək' : 'Thread-i təmizlə'}
+      title={armed ? L('Bir də bas: hamısı silinəcək', 'Press again: all of it is deleted') : L('Thread-i təmizlə', 'Clear the thread')}
       data-testid="thread-clear"
     >
       <Trash2 size={12} />
-      {armed ? 'Sil?' : ''}
+      {armed ? L('Sil?', 'Delete?') : ''}
     </button>
   )
 }

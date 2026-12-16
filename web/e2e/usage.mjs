@@ -20,6 +20,13 @@ const put = (path, text) => {
   writeFileSync(join(home, path), text)
 }
 const iso = (ms) => new Date(ms).toISOString()
+// Noon of the local day before: «now − 26 h» was the day before that until 02:00 (T-094).
+const yesterdayNoon = (() => {
+  const day = new Date(now)
+  day.setHours(12, 0, 0, 0)
+  day.setDate(day.getDate() - 1)
+  return day.getTime()
+})()
 const claude = (id, ms, input, output, write, read) =>
   JSON.stringify({
     type: 'assistant',
@@ -34,7 +41,7 @@ put(
     claude('m1', now - 2 * MIN, 100, 2000, 300, 5000) + // the same answer on a second line
     JSON.stringify({ type: 'user', message: { content: 'gizli sual' } }) + '\n' +
     claude('m2', now - MIN, 50, 1000, 0, 2000) +
-    claude('m0', now - 26 * HOUR, 1000, 1000, 0, 0), // the day before
+    claude('m0', yesterdayNoon, 1000, 1000, 0, 0), // the day before
 )
 const codexEvent = (ms, input, cached, output) =>
   JSON.stringify({

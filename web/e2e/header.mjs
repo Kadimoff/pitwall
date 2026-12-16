@@ -82,4 +82,43 @@ await scenario('header', Number(process.env.ORCH_E2E_PORT ?? 7781), async ({ pag
   if (other.includes('255, 122, 69')) fail('the other card glows too')
   await shot('3-focus.png')
   step('the focused card glows; the other does not')
+
+  // S-108 (T-124): a name field says when it is full, instead of dropping letters without a word.
+  const long = 'Ödəniş və hesab-faktura xidmətinin yenidən qurulması'
+  await page.evaluate(() => {
+    window.bumps = 0
+    new MutationObserver((list) => list.forEach((m) => m.target.hasAttribute('data-bump') && window.bumps++)).observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-bump'],
+    })
+  })
+  const overfill = async (input, what) => {
+    await input.press('Control+A')
+    await page.keyboard.type(long.slice(0, 30))
+    if ((await input.getAttribute('data-full')) !== null) fail(`${what}: full at 30 letters`)
+    await page.evaluate(() => (window.bumps = 0))
+    await page.keyboard.type(long.slice(30))
+    const value = await input.inputValue()
+    if (value !== long.slice(0, 40)) fail(`${what}: holds «${value}»`)
+    if ((await input.getAttribute('data-full')) === null) fail(`${what}: not marked full at 40`)
+    if ((await input.getAttribute('title')) !== 'Ən çox 40 hərf') fail(`${what}: its title is «${await input.getAttribute('title')}»`)
+    const bumps = await page.evaluate(() => window.bumps)
+    if (bumps < 1) fail(`${what}: the letters past the cap did not shake it`)
+    const ring = await input.evaluate((el) => getComputedStyle(el).borderTopColor)
+    return { bumps, ring }
+  }
+  await first.locator('.card-name').dblclick()
+  const cardField = first.locator('.card-name-input')
+  const onCard = await overfill(cardField, 'the card name')
+  await shot('4-name-full.png')
+  await page.keyboard.press('Backspace')
+  if ((await cardField.getAttribute('data-full')) !== null || (await cardField.getAttribute('title')) !== null) fail('one letter under the cap it still says full')
+  await page.keyboard.press('Escape')
+  await page.getByTestId('tab').first().locator('.tab-name').dblclick()
+  const tabField = page.getByTestId('tab').first().locator('input')
+  const onTab = await overfill(tabField, 'the tab name')
+  await shot('5-tab-full.png')
+  await page.keyboard.press('Escape')
+  step(`a name field at 40 letters says so: card (${onCard.bumps} shakes, border ${onCard.ring}), tab (${onTab.bumps} shakes); one letter less and it is plain again`)
 })

@@ -3,6 +3,7 @@
 // [[wiki links]] included. Text only: no raw HTML is ever rendered.
 
 import { Fragment, type ReactNode } from 'react'
+import { L } from './i18n'
 
 /** The `---` block at the top as key/value pairs, and the rest. */
 export function splitFrontmatter(text: string): { meta: [string, string][]; body: string } {
@@ -32,7 +33,7 @@ function inline(text: string, links: Links, key: string): ReactNode[] {
           {label}
         </button>
       ) : (
-        <span key={k} className="wiki is-missing" title="Belə qeyd yoxdur" data-testid="wiki-missing">
+        <span key={k} className="wiki is-missing" title={L('Belə qeyd yoxdur', 'No such note')} data-testid="wiki-missing">
           {label}
         </span>
       )

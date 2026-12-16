@@ -48,7 +48,8 @@ use, on your machine.
   offers the closest card name instead.
 - **A lead agent builds the team.** Type a task with nothing selected and a *Main* agent opens. It
   splits the work and calls board tools over MCP: `spawn_agent`, `send_message`, `read_terminal`,
-  `open_web`, `stop_agent`, and `ask_human` when it needs you.
+  `open_web`, `stop_agent`, and `ask_human` when it needs you. Main is Claude Code at first; the
+  chip left of the command bar switches it to Antigravity, Codex or another CLI you have.
 
 **A task board agents share**
 - Tasks are plain Markdown files with frontmatter in an Obsidian vault. Agents `create`, `claim`,
@@ -70,7 +71,7 @@ use, on your machine.
   watch your dev server next to the agents building it.
 - Workspaces as tabs, several repos (each with its own board), alignment guides, copy and paste,
   single-key tools (<kbd>V</kbd> <kbd>T</kbd> <kbd>P</kbd> <kbd>E</kbd> <kbd>X</kbd>), light and
-  dark themes, voice input.
+  dark themes, voice input (the browser's own recognition, or Whisper on your machine in Firefox).
 - The board is a [JSON Canvas](https://jsoncanvas.org) file, so it opens in Obsidian too.
 
 <table>
@@ -100,8 +101,9 @@ To work on another repo, open it from the home screen (the house icon): new term
 that folder and it gets a board of its own.
 
 > [!NOTE]
-> Start `pitwall serve` from a normal terminal, not from inside an agent. The interface is in
-> Azerbaijani for now; an English UI is the next big item on the roadmap.
+> Start `pitwall serve` from a normal terminal, not from inside an agent. The interface speaks
+> English or Azerbaijani: it follows your browser's language, and Settings (the gear, top right)
+> lets you pick one.
 
 ### Connect agents to the task board
 
@@ -117,9 +119,37 @@ pitwall connect agy --apply        # Antigravity CLI
 Tokens are generated into `~/.config/pitwall/agents.yaml` (mode `600`) and never written to the
 repo or the vault. Then tell an agent on the board: *"take your next task"*.
 
-Install the binary with `cargo install --path crates/pitwall-cli` (it installs `pitwall`;
-`orch` is kept as an alias of the old name). Run it from the clone, or point it at the built board
-with `pitwall serve --local --web-dir /path/to/pitwall/web/dist`.
+### Voice input
+
+The microphone in the command bar uses the browser's speech recognition where there is one
+(Chrome, Edge, Safari). Firefox and LibreWolf have none, so `pitwall serve` reads the audio itself
+with [whisper.cpp](https://github.com/ggml-org/whisper.cpp), on your machine, nothing sent out:
+
+```sh
+scripts/install-whisper.sh          # builds whisper-cli, downloads the small model (~470 MB)
+scripts/install-whisper.sh medium   # better Azerbaijani, ~1.5 GB and slower
+```
+
+It needs `git`, `cmake`, a C++ compiler, `curl` and `ffmpeg`, and installs into
+`~/.local/share/pitwall/whisper`. Restart `pitwall serve` afterwards. Speak, pause, and the words
+appear in the field (the small model takes about 10 s on 4 cores). Settings → *Speech
+recognition* picks the engine; `PITWALL_WHISPER_CLI`, `PITWALL_WHISPER_MODEL` and `PITWALL_FFMPEG`
+point at your own copies.
+
+### Install
+
+```sh
+npm --prefix web ci && npm --prefix web run build      # first: the board goes into the binary
+cargo install --path crates/pitwall-cli                # installs `pitwall` (and `orch`, its old name)
+cd ~/code/my-app
+pitwall init                                           # the task folders and the agents' rules
+pitwall serve --local
+```
+
+The built board is compiled into the binary, so an installed `pitwall` serves it from any folder.
+A `web/dist` folder next to where it runs (or `--web-dir`) wins, which keeps `npm run build`
+changes visible without building pitwall again. `pitwall init` makes `obsidian/Tapşırıqlar`,
+`obsidian/Jurnal` and a short rules note for the agents; it never writes over a file that is there.
 
 ## How it works
 
@@ -177,7 +207,8 @@ Add token refresh to the auth API.
 ## Review
 ```
 
-(The section names are Azerbaijani, like the rest of the vault for now.)
+(The section names in the file are Azerbaijani, like the rest of the vault for now; the task
+panel shows them as Task, Criteria, Context and Result in the English interface.)
 
 | Tool | Does |
 |---|---|
@@ -196,19 +227,21 @@ reviews" is all you need to say.
   so another site open in your browser cannot type into your terminals.
 - Every MCP call needs a bearer token; the token decides the agent's name and roles.
 - The file tree and notes panel refuse secret-looking files (`.env`, keys, tokens).
+- Voice input stays on the machine: the recording goes to `pitwall serve` (8 MB at most), is read
+  by whisper.cpp in a temporary folder and deleted.
 - YOLO mode (agents start without asking for permission) is off by default and asks before it
   turns on. Use it only in projects you trust.
 
 ## Status
 
 Early: v0.1, local mode, Linux first (macOS may work but is untested; Windows is not supported yet).
-It is used every day to build itself: the board, the task tools and 49 Playwright scenarios in
+It is used every day to build itself: the board, the task tools and 54 Playwright scenarios in
 [`web/e2e`](web/e2e) were made by agents taking tasks from Pitwall's own board, with a human
 reviewing. [`demo/ilan`](demo/ilan) is a small snake game agents built the same way.
 
-**Roadmap:** English UI · a single binary with the board built in · `pitwall init` for a new
-project's vault · workflows along the wires (plan → build ∥ test → review) · git worktree per
-task · team mode with a shared board and runners on each member's machine.
+**Roadmap:** workflows along the wires
+(plan → build ∥ test → review) · git worktree per task · team mode with a shared board and
+runners on each member's machine.
 
 ## Contributing
 

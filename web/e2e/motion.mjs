@@ -1,6 +1,7 @@
 // Browser check of the board's motion (T-020): wires draw in, a light runs
 // along them with each command, they stream while the agent prints, wires and
-// cards fade out, and nothing moves when the system asks for reduced motion.
+// cards fade out, and nothing moves when the system asks for reduced motion:
+// no transition either, so a change of size is there at once (S-112).
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/motion.mjs
 
@@ -100,4 +101,26 @@ await scenario('motion', Number(process.env.ORCH_E2E_PORT ?? 7785), async ({ pag
   )
   if (forever) fail(`${forever} endless animation(s) under reduced motion`)
   step('reduced motion: no light, no stream, no endless animation')
+
+  // S-112 (T-116): under reduced motion a change of size is there at once. With
+  // a 1 ms transition on every property, code that measured (the pill row's
+  // fit) read the old width.
+  const now = await page.evaluate(() => {
+    const probe = document.createElement('div')
+    probe.style.width = '100px'
+    document.body.append(probe)
+    void probe.offsetWidth
+    probe.style.width = '200px'
+    const width = probe.offsetWidth
+    probe.remove()
+    const durations = ['.card', '.pill', '.icon-button', '.spawn-rail', '.toolbar', '.topbar', '.commandbar']
+      .map((selector) => document.querySelector(selector))
+      .filter(Boolean)
+      .map((el) => getComputedStyle(el).transitionDuration)
+    return { width, durations }
+  })
+  if (now.width !== 200) fail(`under reduced motion a width change came late: ${now.width} px, not 200`)
+  const slow = now.durations.filter((d) => d.split(',').some((part) => parseFloat(part) !== 0))
+  if (now.durations.length < 5 || slow.length) fail(`transitions under reduced motion: ${now.durations.join(' | ')}`)
+  step(`reduced motion: a width change is there at once, ${now.durations.length} kinds of element have no transition`)
 })

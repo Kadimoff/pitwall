@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
 import { FolderGit2, FolderOpen, House, X } from 'lucide-react'
+import { L } from '../i18n'
 import { ApiError, describe, type ProjectInfo, type ProjectListing } from '../api'
 import { OrchMark } from './TopBar'
 
 function ago(ms?: number): string {
   if (!ms) return ''
   const minutes = Math.round((Date.now() - ms) / 60_000)
-  if (minutes < 1) return 'indicə'
-  if (minutes < 60) return `${minutes} dəq əvvəl`
+  if (minutes < 1) return L('indicə', 'just now')
+  if (minutes < 60) return L(`${minutes} dəq əvvəl`, `${minutes} min ago`)
   const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours} saat əvvəl`
-  return `${Math.round(hours / 24)} gün əvvəl`
+  if (hours < 24) return L(`${hours} saat əvvəl`, `${hours} h ago`)
+  return L(`${Math.round(hours / 24)} gün əvvəl`, `${Math.round(hours / 24)} days ago`)
 }
 
 /**
@@ -49,7 +50,7 @@ export function HomeScreen({
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 400
-          ? 'Belə qovluq yoxdur və ya yol tam deyil: tam yol yaz, məs. /home/sən/layihə.'
+          ? L('Belə qovluq yoxdur və ya yol tam deyil: tam yol yaz, məs. /home/sən/layihə.', 'No such folder, or the path is not full: write a full path, e.g. /home/you/project.')
           : describe(err),
       )
     } finally {
@@ -58,15 +59,17 @@ export function HomeScreen({
   }
 
   return (
-    <div className="home" role="dialog" aria-label="Layihələr" data-testid="home">
+    <div className="home" role="dialog" aria-label={L('Layihələr', 'Projects')} data-testid="home">
       <div className="home-panel">
         <header className="home-head">
           <OrchMark />
           <div className="home-titles">
-            <h1 className="home-title">Layihələr</h1>
-            <p className="home-sub">Hər repo öz lövhəsi ilə açılır. Terminallar repo-nun qovluğunda başlayır.</p>
+            <h1 className="home-title">{L('Layihələr', 'Projects')}</h1>
+            <p className="home-sub">
+              {L('Hər repo öz lövhəsi ilə açılır. Terminallar repo-nun qovluğunda başlayır.', "Each repo opens with its own board. Terminals start in the repo's folder.")}
+            </p>
           </div>
-          <button type="button" className="icon-button" onClick={onBack} title="Lövhəyə qayıt (Esc)" aria-label="Lövhəyə qayıt" data-testid="home-back">
+          <button type="button" className="icon-button" onClick={onBack} title={L('Lövhəyə qayıt (Esc)', 'Back to the board (Esc)')} aria-label={L('Lövhəyə qayıt', 'Back to the board')} data-testid="home-back">
             <X size={16} />
           </button>
         </header>
@@ -79,16 +82,16 @@ export function HomeScreen({
                 <span className="home-text">
                   <span className="home-name">
                     {project.name}
-                    {current && <span className="home-badge">açıq</span>}
-                    {project.home && <span className="home-badge is-home">ev</span>}
+                    {current && <span className="home-badge">{L('açıq', 'open')}</span>}
+                    {project.home && <span className="home-badge is-home">{L('ev', 'home')}</span>}
                   </span>
                   <span className="home-path">{project.path}</span>
                 </span>
                 {confirming === project.path ? (
                   <span className="home-confirm" key="confirm">
-                    <span className="home-warn">Lövhəsindəki terminallar bitəcək.</span>
+                    <span className="home-warn">{L('Lövhəsindəki terminallar bitəcək.', 'The terminals on its board will end.')}</span>
                     <button type="button" className="button" onClick={() => setConfirming(null)}>
-                      Ləğv et
+                      {L('Ləğv et', 'Cancel')}
                     </button>
                     <button
                       type="button"
@@ -100,7 +103,7 @@ export function HomeScreen({
                       })}
                       data-testid="home-close-yes"
                     >
-                      Bağla
+                      {L('Bağla', 'Close')}
                     </button>
                   </span>
                 ) : (
@@ -108,7 +111,7 @@ export function HomeScreen({
                     <span className="home-when">{ago(project.opened_ms)}</span>
                     {!project.home && (
                       <button type="button" className="button" onClick={() => setConfirming(project.path)} data-testid="home-close">
-                        Bağla
+                        {L('Bağla', 'Close')}
                       </button>
                     )}
                     <button
@@ -118,7 +121,7 @@ export function HomeScreen({
                       onClick={() => (current ? onBack() : void run(() => onOpen(project.path)))}
                       data-testid="home-open"
                     >
-                      {current ? 'Lövhəyə qayıt' : 'Aç'}
+                      {current ? L('Lövhəyə qayıt', 'Back to the board') : L('Aç', 'Open')}
                     </button>
                   </span>
                 )}
@@ -134,9 +137,9 @@ export function HomeScreen({
           }}
         >
           <FolderOpen size={16} className="home-add-icon" />
-          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="Başqa qovluq: tam yol, məs. /home/sən/layihə" aria-label="Qovluğun tam yolu" data-testid="home-path" />
+          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder={L('Başqa qovluq: tam yol, məs. /home/sən/layihə', 'Another folder: a full path, e.g. /home/you/project')} aria-label={L('Qovluğun tam yolu', "The folder's full path")} data-testid="home-path" />
           <button type="submit" className="button button-accent" disabled={busy || !path.trim()} data-testid="home-add">
-            Aç
+            {L('Aç', 'Open')}
           </button>
         </form>
         {error && (
