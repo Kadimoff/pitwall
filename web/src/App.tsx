@@ -72,6 +72,7 @@ import {
   type TerminalNode,
   type Wire,
 } from './board'
+import { rebase } from './rebase'
 import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
 import { assign, glide, liveOf, pulse, useLives } from './motion'
 import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, isHeld, START_MS, take, useHeld } from './held'
@@ -140,6 +141,22 @@ const HANDOFF_POLL_MS = 2000
 const BOARD_POLL_MS = 2000
 
 /** A saved board's text without each workspace's camera: what other people see of it. */
+/** Two tries at putting this page's changes onto a board saved elsewhere (T-162); then the page asks. */
+const MAX_REBASES = 2
+
+/**
+ * A board the server gave, in this page's own place: its workspace, each
+ * workspace's camera, and its project name when the board has none (T-083).
+ */
+function inPlace(loaded: Board, raw: unknown, mine: Board): Board {
+  const named = typeof raw === 'object' && raw !== null && typeof (raw as { orch?: { project?: unknown } }).orch?.project === 'string'
+  if (!named) loaded.meta.project = mine.meta.project
+  const cameras = new Map(mine.meta.tabs.map((tab) => [tab.id, tab.viewport]))
+  loaded.meta.tabs = loaded.meta.tabs.map((tab) => (cameras.get(tab.id) ? { ...tab, viewport: cameras.get(tab.id) } : tab))
+  if (loaded.meta.tabs.some((tab) => tab.id === mine.meta.active)) loaded.meta.active = mine.meta.active
+  return loaded
+}
+
 function withoutCameras(text: string): string {
   try {
     const board = JSON.parse(text) as { orch?: { tabs?: Array<Record<string, unknown>> } }
@@ -386,6 +403,9 @@ function BoardScreen() {
   const channelRef = useRef<BroadcastChannel | null>(null)
   /** `adopt`, for the save that runs into another person's save (it is made further down). */
   const adoptRef = useRef<(() => Promise<void>) | null>(null)
+  const rebaseRef = useRef<(() => Promise<void>) | null>(null)
+  /** Saves refused (412) and put onto the server's board since the last one that went through (T-162). */
+  const rebases = useRef(0)
   const saving = useRef<Promise<void>>(Promise.resolve())
   const lastSaveError = useRef(0)
   const [repos, setRepos] = useState<ProjectListing | null>(null)
@@ -476,6 +496,7 @@ function BoardScreen() {
         const version = await api.saveBoard(JSON.parse(text), keepalive, base)
         versionRef.current = version
         lastSaved.current = text
+        rebases.current = 0
         if (inFlight.current === text) inFlight.current = null
         dropUnsaved(text)
         // The other tabs of this browser take the new board (T-083).
@@ -489,6 +510,12 @@ function BoardScreen() {
           // Only this page's camera moved: nothing to ask, take the server's board, which keeps this page's cameras (T-157).
           if (withoutCameras(pending.current) === withoutCameras(lastSaved.current) && adoptRef.current) {
             void adoptRef.current().catch(() => setConflict(true))
+            return
+          }
+          // Someone else saved meanwhile: this page's own changes go onto their board and are sent again (T-162). Twice; then it asks.
+          if (rebases.current < MAX_REBASES && lastSaved.current && rebaseRef.current) {
+            rebases.current += 1
+            void rebaseRef.current().catch(() => setConflict(true))
             return
           }
           setConflict(true)
@@ -529,13 +556,7 @@ function BoardScreen() {
     const { board: raw, version } = got ?? (await api.board())
     // A change made meanwhile is this page's: it goes to the server instead (and asks if it must).
     if (pending.current !== null && !conflictRef.current) return
-    const loaded = fromCanvas(raw)
-    const mine = boardRef.current
-    const named = typeof raw === 'object' && raw !== null && typeof (raw as { orch?: { project?: unknown } }).orch?.project === 'string'
-    if (!named) loaded.meta.project = mine.meta.project
-    const cameras = new Map(mine.meta.tabs.map((tab) => [tab.id, tab.viewport]))
-    loaded.meta.tabs = loaded.meta.tabs.map((tab) => (cameras.get(tab.id) ? { ...tab, viewport: cameras.get(tab.id) } : tab))
-    if (loaded.meta.tabs.some((tab) => tab.id === mine.meta.active)) loaded.meta.active = mine.meta.active
+    const loaded = inPlace(fromCanvas(raw), raw, boardRef.current)
     boardRef.current = loaded
     setBoard(loaded)
     // What this page shows now counts as saved, so it does not send it back (two tabs would echo forever).
@@ -543,11 +564,34 @@ function BoardScreen() {
     pending.current = null
     versionRef.current = version
     conflictRef.current = false
+    rebases.current = 0
     setConflict(false)
   }, [])
   useEffect(() => {
     adoptRef.current = () => adopt()
   }, [adopt])
+
+  /** After a 412: the server's board with this page's own changes on it, shown and sent again (T-162). */
+  const rebaseOnServer = useCallback(async () => {
+    const { board: raw, version } = await api.board()
+    const mineText = pending.current
+    const baseText = lastSaved.current
+    if (!mineText || !baseText) throw new Error('nothing to put on the server board')
+    const mine = boardRef.current
+    const merged = inPlace(fromCanvas(rebase(JSON.parse(baseText), JSON.parse(mineText), raw)), raw, mine)
+    boardRef.current = merged
+    setBoard(merged)
+    // The server's board as this page would show it: the base of what is sent next.
+    lastSaved.current = JSON.stringify(toCanvas(inPlace(fromCanvas(raw), raw, mine)))
+    pending.current = JSON.stringify(toCanvas(merged))
+    versionRef.current = version
+    conflictRef.current = false
+    setConflict(false)
+    void flush()
+  }, [flush])
+  useEffect(() => {
+    rebaseRef.current = rebaseOnServer
+  }, [rebaseOnServer])
 
   /** «Mənimkini saxla»: this page's board over the other tab's (T-083). */
   const keepMine = useCallback(async () => {
@@ -558,6 +602,7 @@ function BoardScreen() {
       lastSaved.current = text
       pending.current = null
       conflictRef.current = false
+      rebases.current = 0
       setConflict(false)
       channelRef.current?.postMessage({ project: projectRef.current, version })
     } catch (error) {
