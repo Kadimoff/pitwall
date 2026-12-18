@@ -349,6 +349,46 @@ async fn each_member_sees_and_saves_their_own_part_of_the_board() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_page_learns_cheaply_whether_its_view_changed() {
+    let server = start().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let (_, b_etag) = server.board(&besir).await;
+
+    // Nothing changed in his view: 304, no body, the same version.
+    let same = server.send("GET", "/api/board", Some(&besir), None, &[("if-none-match", &b_etag)]).await;
+    assert_eq!(same.status, 304);
+    assert!(same.text.is_empty());
+    assert_eq!(same.header("etag"), b_etag);
+
+    // Root saves its own workspace: still nothing in his view.
+    let (mut r_view, r_etag) = server.board(ROOT_TOKEN).await;
+    push(&mut r_view, note("r1", "ws-k4"));
+    let (status, r_etag2) = server.save(ROOT_TOKEN, &r_view, &r_etag).await;
+    assert_eq!(status, 204);
+    let other = server.send("GET", "/api/board", Some(&besir), None, &[("if-none-match", &b_etag)]).await;
+    assert_eq!(other.status, 304, "a save outside his view is not news to him");
+
+    // Root looks around his workspace: a camera is each page's own, not news either.
+    let (mut r_view, _) = server.board(ROOT_TOKEN).await;
+    r_view["orch"]["tabs"][1]["viewport"] = json!({ "x": 120, "y": -40, "zoom": 0.8 });
+    let (status, r_etag3) = server.save(ROOT_TOKEN, &r_view, &r_etag2).await;
+    assert_eq!(status, 204);
+    assert_eq!(r_etag3, r_etag2, "a camera does not change the version");
+    let camera = server.send("GET", "/api/board", Some(&besir), None, &[("if-none-match", &b_etag)]).await;
+    assert_eq!(camera.status, 304, "his page need not take root's camera");
+
+    // Root puts a note on his workspace: his page gets the new view.
+    let (mut r_view, _) = server.board(ROOT_TOKEN).await;
+    push(&mut r_view, note("r2", "ws-besir"));
+    assert_eq!(server.save(ROOT_TOKEN, &r_view, &r_etag2).await.0, 204);
+    let news = server.send("GET", "/api/board", Some(&besir), None, &[("if-none-match", &b_etag)]).await;
+    assert_eq!(news.status, 200);
+    assert_ne!(news.header("etag"), b_etag);
+    assert_eq!(node_ids(&news.body), ["r2"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn projects_are_each_persons_own() {
     let server = start().await;
     let besir = server.add("besir", "Bəşir").await;

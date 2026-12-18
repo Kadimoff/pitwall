@@ -216,6 +216,18 @@ export const api = {
     if (!response.ok) throw new ApiError(response.status, (await response.text()).trim() || `GET /api/board: ${response.status}`)
     return { board: await response.json(), version: response.headers.get('etag') }
   },
+  /**
+   * The board if it is no longer at `version`, else null: the server answers
+   * `If-None-Match` with 304 while nothing this page sees has changed (T-157).
+   */
+  boardSince: async (version: string): Promise<{ board: unknown; version: string | null } | null> => {
+    const response = await fetch('/api/board', { cache: 'no-store', headers: { 'if-none-match': version } })
+    if (response.status === 304) return null
+    if (!response.ok) throw new ApiError(response.status, (await response.text()).trim() || `GET /api/board: ${response.status}`)
+    const now = response.headers.get('etag')
+    if (now === version) return null
+    return { board: await response.json(), version: now }
+  },
   /** A folder of the project, relative to where `orch serve` runs. */
   fsList: (path: string) => call<FsListing>('GET', `/api/fs/list?path=${encodeURIComponent(path)}`),
   /** The start of a project file as text; secrets are refused (403). */

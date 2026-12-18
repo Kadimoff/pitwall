@@ -90,6 +90,9 @@ Yazılış atomikdir (müvəqqəti fayl, sonra `rename`), faylın icazəsi `600`
   - Üzvün yeni yaratdığı tabda `members` `[me]` olur.
   - Mövcud tabın `members`-ini yalnız root və admin dəyişə bilər. Başqasından gələn dəyişiklik sakitcə nəzərə alınmır.
   - `412` qaydası əvvəlki kimidir (§5.22), amma yalnız görünüş üzrə işləyir: Bəşirin saxlaması Öməri narahat etmir.
+- **Canlı yenilənmə (T-157).** Səhifə hər 2 saniyədə `GET /api/board`-u `If-None-Match: <öz versiyası>` ilə soruşur. Görünüşdə dəyişiklik yoxdursa, server boş `304` qaytarır. Dəyişiklik varsa, `200` və yeni görünüş gəlir, səhifə də onu F5-siz götürür. Səhifədə göndərilməmiş dəyişiklik, gedən saxlama və ya açıq konflikt varsa, səhifə gözləyir. Gizli tab soruşmur, görünən olanda dərhal soruşur.
+  - Görünüşün versiyası tabların `viewport`-unu (kameranı) nəzərə almır. Kamera hər səhifənin özünündür: kiminsə ortaq tabda sürüşməsi başqalarına xəbər deyil və onların saxlamasını `412` etmir.
+  - Saxlama `412` alanda göndərilməmiş dəyişiklik yalnız kameradırsa, səhifə konflikt soruşmur. Serverin lövhəsini götürür, öz kamerasını saxlayır.
 - **Qrupları birləşdirmək.** Root (və ya admin) mövcud «workspace birləşdir» əməliyyatını edir. Hədəf tabın `members`-i iki tabın birləşməsi olur. Bundan sonra Bəşir də, Ömər də ortaq tabı və oradakı hər iki üzvün terminallarını görür.
 
 ## 6. Terminallar server rejimində

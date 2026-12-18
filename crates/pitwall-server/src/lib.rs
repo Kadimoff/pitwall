@@ -1278,22 +1278,48 @@ async fn board_bytes(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 
 /// The board, with its version in `ETag`: a page sends it back in `If-Match`
 /// when it saves, so a save over a newer board is refused (T-083). In server
-/// mode, the asker's view of it (`board_view.rs`).
-async fn read_board(State(state): State<Arc<AppState>>, me: Member) -> Response {
+/// mode, the asker's view of it (`board_view.rs`). A page that already has
+/// this version (`If-None-Match`) gets `304` and no body: pages ask every
+/// few seconds whether someone else saved (T-157).
+async fn read_board(State(state): State<Arc<AppState>>, me: Member, headers: HeaderMap) -> Response {
     if state.team.is_some() {
-        return read_board_view(&state, &me).await;
+        return read_board_view(&state, &me, &headers).await;
     }
     let Some(path) = &state.projects.board() else {
         return Json(empty_board()).into_response();
     };
     match board_bytes(path).await {
-        Ok(Some(bytes)) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(board) => ([(header::ETAG, board_version(Some(&bytes)))], Json(board)).into_response(),
-            Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, format!("{} is not JSON: {err}", path.display())),
-        },
-        Ok(None) => ([(header::ETAG, board_version(None))], Json(empty_board())).into_response(),
+        Ok(Some(bytes)) => {
+            let version = board_version(Some(&bytes));
+            if has_version(&headers, &version) {
+                return not_modified(version);
+            }
+            match serde_json::from_slice::<Value>(&bytes) {
+                Ok(board) => ([(header::ETAG, version)], Json(board)).into_response(),
+                Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, format!("{} is not JSON: {err}", path.display())),
+            }
+        }
+        Ok(None) => {
+            let version = board_version(None);
+            if has_version(&headers, &version) {
+                return not_modified(version);
+            }
+            ([(header::ETAG, version)], Json(empty_board())).into_response()
+        }
         Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot read {}: {err}", path.display())),
     }
+}
+
+/// Whether the page's `If-None-Match` names `version`.
+fn has_version(headers: &HeaderMap, version: &str) -> bool {
+    headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|tags| tags.split(',').any(|tag| tag.trim() == version))
+}
+
+fn not_modified(version: String) -> Response {
+    (StatusCode::NOT_MODIFIED, [(header::ETAG, version)]).into_response()
 }
 
 /// Saves the board. It must look like JSON Canvas: an object whose `nodes`
@@ -1376,7 +1402,7 @@ pub(crate) async fn give_workspace(state: &AppState, member: &Member) -> Result<
 }
 
 /// `GET /api/board` in server mode: what `me` sees; their workspace is made at their first visit.
-async fn read_board_view(state: &AppState, me: &Member) -> Response {
+async fn read_board_view(state: &AppState, me: &Member, headers: &HeaderMap) -> Response {
     let path = match team_board(state) {
         Ok(path) => path,
         Err(refused) => return refused,
@@ -1393,7 +1419,11 @@ async fn read_board_view(state: &AppState, me: &Member) -> Response {
         tracing::info!(member = %me.name, "workspace made");
     }
     let view = board_view::view(&board, me);
-    ([(header::ETAG, board_view::version(&view))], Json(view)).into_response()
+    let version = view_version(&view);
+    if has_version(headers, &version) {
+        return not_modified(version);
+    }
+    ([(header::ETAG, version)], Json(view)).into_response()
 }
 
 /// `PUT /api/board` in server mode: `board` replaces `me`'s view; `If-Match`
@@ -1413,7 +1443,7 @@ async fn write_board_view(state: &AppState, me: &Member, headers: &HeaderMap, bo
     };
     board_view::ensure_own_tab(&mut stored, me);
     if let Some(wanted) = headers.get(header::IF_MATCH).and_then(|value| value.to_str().ok()) {
-        let now = board_view::version(&board_view::view(&stored, me));
+        let now = view_version(&board_view::view(&stored, me));
         if wanted.trim() != now && wanted.trim() != "*" {
             return reject(StatusCode::PRECONDITION_FAILED, "the board was saved elsewhere since this page read it (another tab?)");
         }
@@ -1422,7 +1452,20 @@ async fn write_board_view(state: &AppState, me: &Member, headers: &HeaderMap, bo
     if let Err(err) = store_board(path, &merged).await {
         return reject(StatusCode::INTERNAL_SERVER_ERROR, err);
     }
-    (StatusCode::NO_CONTENT, [(header::ETAG, board_view::version(&board_view::view(&merged, me)))]).into_response()
+    (StatusCode::NO_CONTENT, [(header::ETAG, view_version(&board_view::view(&merged, me)))]).into_response()
+}
+
+/// The version of a view, leaving out each workspace's camera (`viewport`):
+/// every page keeps its own, so one person moving around a shared workspace
+/// is not news to the others and does not refuse their next save (T-157).
+fn view_version(view: &Value) -> String {
+    let mut view = view.clone();
+    if let Some(tabs) = view.get_mut("orch").and_then(|o| o.get_mut("tabs")).and_then(Value::as_array_mut) {
+        for tab in tabs.iter_mut().filter_map(Value::as_object_mut) {
+            tab.remove("viewport");
+        }
+    }
+    board_view::version(&view)
 }
 
 #[derive(Debug, Deserialize)]

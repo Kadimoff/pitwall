@@ -136,6 +136,19 @@ const ENTER_DELAY_MS = 120
 const GRID = 8
 const HANDOFF_DIR = '.pitwall/handoff'
 const HANDOFF_POLL_MS = 2000
+/** Server mode: how often a page asks whether someone else saved the board (T-157). */
+const BOARD_POLL_MS = 2000
+
+/** A saved board's text without each workspace's camera: what other people see of it. */
+function withoutCameras(text: string): string {
+  try {
+    const board = JSON.parse(text) as { orch?: { tabs?: Array<Record<string, unknown>> } }
+    for (const tab of board.orch?.tabs ?? []) delete tab.viewport
+    return JSON.stringify(board)
+  } catch {
+    return text
+  }
+}
 const HANDOFF_WAIT_MS = 10 * 60_000
 
 /**
@@ -371,6 +384,8 @@ function BoardScreen() {
   const [conflict, setConflict] = useState(false)
   const conflictRef = useRef(false)
   const channelRef = useRef<BroadcastChannel | null>(null)
+  /** `adopt`, for the save that runs into another person's save (it is made further down). */
+  const adoptRef = useRef<(() => Promise<void>) | null>(null)
   const saving = useRef<Promise<void>>(Promise.resolve())
   const lastSaveError = useRef(0)
   const [repos, setRepos] = useState<ProjectListing | null>(null)
@@ -471,6 +486,11 @@ function BoardScreen() {
           // Another tab saved since this page read the board: ask, never write over it (T-083).
           if (pending.current === null) pending.current = text
           conflictRef.current = true
+          // Only this page's camera moved: nothing to ask, take the server's board, which keeps this page's cameras (T-157).
+          if (withoutCameras(pending.current) === withoutCameras(lastSaved.current) && adoptRef.current) {
+            void adoptRef.current().catch(() => setConflict(true))
+            return
+          }
           setConflict(true)
           return
         }
@@ -501,11 +521,12 @@ function BoardScreen() {
   )
 
   /**
-   * Takes the board as the server has it (another tab saved it), keeping this
-   * page's own place: its workspace and each workspace's camera (T-083).
+   * Takes the board as the server has it (another tab or person saved it),
+   * keeping this page's own place: its workspace and each workspace's camera
+   * (T-083). `got`: the board already fetched.
    */
-  const adopt = useCallback(async () => {
-    const { board: raw, version } = await api.board()
+  const adopt = useCallback(async (got?: { board: unknown; version: string | null }) => {
+    const { board: raw, version } = got ?? (await api.board())
     // A change made meanwhile is this page's: it goes to the server instead (and asks if it must).
     if (pending.current !== null && !conflictRef.current) return
     const loaded = fromCanvas(raw)
@@ -524,6 +545,9 @@ function BoardScreen() {
     conflictRef.current = false
     setConflict(false)
   }, [])
+  useEffect(() => {
+    adoptRef.current = () => adopt()
+  }, [adopt])
 
   /** «Mənimkini saxla»: this page's board over the other tab's (T-083). */
   const keepMine = useCallback(async () => {
@@ -557,6 +581,36 @@ function BoardScreen() {
       channelRef.current = null
     }
   }, [adopt])
+
+  // Server mode: what other people save reaches this page in a few seconds, not
+  // at the next reload, and its own next save is not refused for it (T-157).
+  // The page asks with its version; the server answers 304 while nothing it sees changed.
+  useEffect(() => {
+    if (phase !== 'ready' || me.mode !== 'server') return
+    let asking = false
+    const quiet = () => pending.current === null && inFlight.current === null && !conflictRef.current
+    const look = async () => {
+      const version = versionRef.current
+      if (asking || !version || document.visibilityState !== 'visible' || !quiet()) return
+      asking = true
+      try {
+        const news = await api.boardSince(version)
+        // A change made or sent meanwhile is this page's: it goes to the server first.
+        if (news && quiet() && versionRef.current === version) await adopt(news)
+      } catch {
+        // The sessions poll already shows when the server is away.
+      } finally {
+        asking = false
+      }
+    }
+    const timer = window.setInterval(() => void look(), BOARD_POLL_MS)
+    const wake = () => void look()
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [phase, me.mode, adopt])
 
   // Repos (T-066): opening another one saves this board first, then the page
   // reloads on that repo's board, so nothing of this one (undo included) leaks in.
