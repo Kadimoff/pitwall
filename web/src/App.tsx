@@ -2841,13 +2841,14 @@ function BoardScreen() {
   }, [questions])
 
   /** Types `text` into a session, then Enter a moment later (a TUI takes a quick Enter as part of a paste). */
-  const typeInto = useCallback(async (session: string, text: string) => {
+  /** `from`: an agent's message to another agent (`send_message`); the server decides whether a workspace mate's agent takes it (D-019). */
+  const typeInto = useCallback(async (session: string, text: string, from?: string) => {
     const card = boardRef.current.nodes.filter(isTerminal).find((n) => n.data.session === session)
-    if (card && !canWriteCard(session, card.data.agent)) return
+    if (card && !from && !canWriteCard(session, card.data.agent)) return
     assign(session)
-    await api.input(session, text, false)
+    await api.input(session, text, false, from)
     await sleep(ENTER_DELAY_MS)
-    await api.input(session, '', true)
+    await api.input(session, '', true, from)
   }, [canWriteCard])
 
   // Held commands (P-43): once a question has stayed gone for CLEAR_MS they
@@ -3227,7 +3228,7 @@ function BoardScreen() {
           const shared = hubsOf(caller.id, b.nodes, b.edges).filter((h) => hubsOf(card.id, b.nodes, b.edges).some((x) => x.id === h.id))
           const ends = new Set([caller.id, caller.parentId, card.id, card.parentId].filter(Boolean) as string[])
           pulse(b.edges.filter((e) => isWire(e) && shared.some((h) => h.id === e.source) && ends.has(e.target)).map((e) => e.id))
-          await typeInto(card.data.session as string, `[${caller.data.name}]: ${body}`)
+          await typeInto(card.data.session as string, `[${caller.data.name}]: ${body}`, caller.data.session ?? undefined)
           if (card.data.main && caller.data.lead === card.id && tab === b.meta.active) noteWorkerDone(caller.id)
           addToThread({ kind: 'command', who: caller.data.name, text: `→ ${card.data.name}: ${body}` })
           return `Sent to «${card.data.name}».`

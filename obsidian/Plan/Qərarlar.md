@@ -97,3 +97,11 @@ Burada qəbul edilmiş qərarlar saxlanılır. Qərar dəyişəndə köhnəsi si
 - 2026-12-19 · qəbul (insan)
 - Kitty maskotunun lövhədəki faylları (`web/src/vendor/kitty2d.js`, `web/src/assets/kitty/`, `PixelKitty`, `Kitty.tsx`) `MIT OR Apache-2.0` ilə commit olunur. Q-012-nin lisenziya hissəsi bununla bağlandı, ad sualı açıq qalır.
 - Server rejimi hazır olanda claude işi commit edib `main`-ə push edir, çünki Coolify kodu GitHub-dan qurur. Aidiyyətsiz fayllar (`snake.html`, `landing-3d/` və s.) commit olunmur.
+
+### D-019 — Ortaq workspace: hər kəs öz node-u ilə, rənglə, agentlər tel ilə yazışır
+- 2026-12-19 · qəbul (insan)
+- Komanda eyni workspace-də paralel işləyir. Hər node-un sahibi var (`owner`). Üzv yalnız öz node-larını dəyişir, sürüşdürür və bağlayır. Root və admin hamısını dəyişə bilir. Öz node-undan başqasının node-una tel çəkmək olar.
+- Hər üzvün rəngi avtomatikdir: əlavə olunma sırasına görə 8 fərqli rəngdən biri. Rəng dəyişmir və hamıda eyni görünür.
+- Ortaq tabda tel ilə bağlı agentlər bir-birinə `send_message` ilə yaza bilər, amma yalnız agent terminalına, heç vaxt shell-ə. Mesajın kimdən gəldiyi görünür. Bu, D-015-dəki «yoldaş görə bilər, yaza bilməz» qaydasının agentlər üçün istisnasıdır. İnsanın seçimi riski bilərək edilib: başqasının agentinin yazdığı mətn sənin kompüterindəki agentə əmr kimi gedir.
+- İki nəfər eyni anda saxlayanda səhifə konflikt soruşmur, öz dəyişikliyini serverin lövhəsinin üstünə köçürür (T-162).
+- İşi claude bu sessiyada ardıcıl edir: T-160…T-163 (T-158 və T-159-un işi də bunların içindədir, claude-un frontend rolu olmadığı üçün tapşırıqlar backend roluyla yaradıldı). Hər tapşırıqdan sonra yoxlayıb `main`-ə push edir (D-018).

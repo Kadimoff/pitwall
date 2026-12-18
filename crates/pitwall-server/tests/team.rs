@@ -348,6 +348,93 @@ async fn each_member_sees_and_saves_their_own_part_of_the_board() {
     assert_eq!(ids(&stored["nodes"]).len(), 3);
 }
 
+fn wire(id: &str, from: &str, to: &str) -> Value {
+    json!({ "id": id, "fromNode": from, "toNode": to, "orch": { "kind": "wire" } })
+}
+
+fn node<'a>(board: &'a Value, id: &str) -> Option<&'a Value> {
+    board["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id)
+}
+
+fn edge_ids(board: &Value) -> Vec<String> {
+    let mut ids = ids(&board["edges"]);
+    ids.sort();
+    ids
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_a_shared_workspace_each_person_changes_only_their_own_nodes() {
+    let server = start().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+    server.board(&besir).await;
+    server.board(&omer).await;
+
+    // Root shares Bəşir's workspace with Ömər.
+    let (mut r_view, r_etag) = server.board(ROOT_TOKEN).await;
+    for tab in r_view["orch"]["tabs"].as_array_mut().unwrap() {
+        if tab["id"] == "ws-besir" {
+            tab["members"] = json!(["besir", "omer"]);
+        }
+    }
+    assert_eq!(server.save(ROOT_TOKEN, &r_view, &r_etag).await.0, 204);
+
+    // Bəşir puts two notes there, and a forged owner does not stick.
+    let (mut b_view, b_etag) = server.board(&besir).await;
+    push(&mut b_view, note("b1", "ws-besir"));
+    let mut b2 = note("b2", "ws-besir");
+    b2["orch"]["owner"] = json!("omer");
+    push(&mut b_view, b2);
+    assert_eq!(server.save(&besir, &b_view, &b_etag).await.0, 204);
+    let (o_view, _) = server.board(&omer).await;
+    assert_eq!(node(&o_view, "b1").unwrap()["orch"]["owner"], "besir");
+    assert_eq!(node(&o_view, "b2").unwrap()["orch"]["owner"], "besir", "a new node is its maker's");
+
+    // Ömər cannot change, move or remove them; his own note and a wire from it go in.
+    let (mut o_view, o_etag) = server.board(&omer).await;
+    for n in o_view["nodes"].as_array_mut().unwrap() {
+        if n["id"] == "b1" {
+            n["text"] = json!("changed by omer");
+            n["x"] = json!(500);
+        }
+    }
+    o_view["nodes"].as_array_mut().unwrap().retain(|n| n["id"] != "b2");
+    push(&mut o_view, note("o1", "ws-besir"));
+    o_view["edges"] = json!([wire("w-own", "o1", "b1"), wire("w-theirs", "b1", "b2")]);
+    assert_eq!(server.save(&omer, &o_view, &o_etag).await.0, 204);
+    let (view, _) = server.board(&besir).await;
+    assert_eq!(node_ids(&view), ["b1", "b2", "o1"], "his removal did not land");
+    assert_eq!(node(&view, "b1").unwrap()["text"], "b1", "nor his change");
+    assert_eq!(node(&view, "b1").unwrap()["x"], 0);
+    assert_eq!(node(&view, "o1").unwrap()["orch"]["owner"], "omer");
+    assert_eq!(edge_ids(&view), ["w-own"], "a wire between two of Bəşir's nodes is his to make");
+
+    // Bəşir wires his own two, and takes away Ömər's wire to his note (one end is his).
+    let (mut b_view, b_etag) = server.board(&besir).await;
+    b_view["edges"] = json!([wire("w-theirs", "b1", "b2")]);
+    assert_eq!(server.save(&besir, &b_view, &b_etag).await.0, 204);
+    // Ömər removes the wire between Bəşir's notes: it stays.
+    let (mut o_view, o_etag) = server.board(&omer).await;
+    o_view["edges"] = json!([]);
+    assert_eq!(server.save(&omer, &o_view, &o_etag).await.0, 204);
+    let (view, _) = server.board(&besir).await;
+    assert_eq!(edge_ids(&view), ["w-theirs"]);
+
+    // Root may change anyone's note; it stays Bəşir's.
+    let (mut r_view, r_etag) = server.board(ROOT_TOKEN).await;
+    for n in r_view["nodes"].as_array_mut().unwrap() {
+        if n["id"] == "b1" {
+            n["text"] = json!("root's word");
+            n["orch"].as_object_mut().unwrap().remove("owner");
+        }
+    }
+    assert_eq!(server.save(ROOT_TOKEN, &r_view, &r_etag).await.0, 204);
+    let (view, _) = server.board(&besir).await;
+    assert_eq!(node(&view, "b1").unwrap()["text"], "root's word");
+    assert_eq!(node(&view, "b1").unwrap()["orch"]["owner"], "besir", "a page that drops the owner does not change it");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_learns_cheaply_whether_its_view_changed() {
     let server = start().await;

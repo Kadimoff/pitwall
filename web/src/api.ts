@@ -202,11 +202,12 @@ export const api = {
       ...(name ? { name } : {}),
     }),
   close: (id: string) => call<void>('DELETE', `/api/sessions/${encodeURIComponent(id)}`),
-  input: (id: string, text: string, enter = true) => {
+  /** `from`: the agent session a message comes from (`send_message`), so a workspace mate's wired agent takes it (D-019). */
+  input: (id: string, text: string, enter = true, from?: string) => {
     // What comes after this line is its answer (the output viewer, T-075).
     if (text || enter) markSent(id, !text)
     noteSent(id, text)
-    return call<void>('POST', `/api/sessions/${encodeURIComponent(id)}/input`, { text, enter })
+    return call<void>('POST', `/api/sessions/${encodeURIComponent(id)}/input`, { text, enter, ...(from ? { from } : {}) })
   },
   signal: (id: string, signal: 'INT' | 'STOP' | 'CONT') =>
     call<void>('POST', `/api/sessions/${encodeURIComponent(id)}/signal`, { signal }),

@@ -1153,6 +1153,10 @@ struct Input {
     text: String,
     #[serde(default)]
     enter: bool,
+    /// The agent session a message comes from (`send_message`). With it, a
+    /// workspace mate's agent wired to that one may be written to (D-019).
+    #[serde(default)]
+    from: Option<String>,
 }
 
 async fn session_input(
@@ -1163,7 +1167,13 @@ async fn session_input(
 ) -> Response {
     let live = match find(&state, &me, &id).await {
         Ok(live) => live,
-        Err(refused) => return refused,
+        Err(refused) => match input.from.as_deref() {
+            Some(from) if message_allowed(&state, &me, from, &id).await => match state.sessions.get(&id) {
+                Some(live) if !live.exited() => live,
+                _ => return refused,
+            },
+            _ => return refused,
+        },
     };
     let mut bytes = input.text.into_bytes();
     if input.enter {
@@ -1173,6 +1183,61 @@ async fn session_input(
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => reject(StatusCode::CONFLICT, err),
     }
+}
+
+/// Whether `me`'s agent `from` may type a message into another person's
+/// agent `to` (D-019): both are agents (a shell never takes one), both cards
+/// are on one workspace whose members have both people, and the cards are
+/// wired, through an orchestrator they share or as lead and worker.
+async fn message_allowed(state: &AppState, me: &Member, from: &str, to: &str) -> bool {
+    let (Some(_), Some(path)) = (&state.team, state.config.board.as_deref()) else { return false };
+    let (Some(sender), Some(target)) = (state.sessions.get(from), state.sessions.get(to)) else { return false };
+    let Some(owner) = target.owner() else { return false };
+    if sender.owner() != Some(me.name.as_str()) || sender.agent == "shell" || target.agent == "shell" || sender.exited() {
+        return false;
+    }
+    match stored_board(path).await {
+        Ok(board) => wired_mates(&board, from, to, &me.name, owner),
+        Err(_) => false,
+    }
+}
+
+/// The board part of [`message_allowed`].
+fn wired_mates(board: &Value, from: &str, to: &str, me: &str, owner: &str) -> bool {
+    let nodes = board.get("nodes").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let edges = board.get("edges").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let field = |node: &Value, key: &str| node.get("orch").and_then(|o| o.get(key)).and_then(Value::as_str).map(str::to_string);
+    let card = |sid: &str| nodes.iter().find(|n| field(n, "session").as_deref() == Some(sid));
+    let (Some(a), Some(b)) = (card(from), card(to)) else { return false };
+    let id = |n: &Value| n.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let Some(tab) = field(a, "tab").filter(|t| field(b, "tab").as_deref() == Some(t.as_str())) else { return false };
+    let shared = board
+        .get("orch")
+        .and_then(|o| o.get("tabs"))
+        .and_then(Value::as_array)
+        .and_then(|tabs| tabs.iter().find(|t| t.get("id").and_then(Value::as_str) == Some(tab.as_str())))
+        .and_then(|t| t.get("members"))
+        .and_then(Value::as_array)
+        .is_some_and(|m| [me, owner].iter().all(|who| m.iter().any(|x| x.as_str() == Some(*who))));
+    if !shared {
+        return false;
+    }
+    if field(a, "lead").as_deref() == Some(id(b).as_str()) || field(b, "lead").as_deref() == Some(id(a).as_str()) {
+        return true;
+    }
+    // The orchestrators wired to a card, or to its group.
+    let hubs = |card: &Value| -> HashSet<String> {
+        let ends: Vec<String> = std::iter::once(id(card)).chain(field(card, "group")).collect();
+        edges
+            .iter()
+            .filter(|e| e.get("orch").and_then(|o| o.get("kind")).and_then(Value::as_str) == Some("wire"))
+            .filter(|e| e.get("toNode").and_then(Value::as_str).is_some_and(|t| ends.iter().any(|end| end == t)))
+            .filter_map(|e| e.get("fromNode").and_then(Value::as_str))
+            .filter(|hub| nodes.iter().any(|n| n.get("id").and_then(Value::as_str) == Some(*hub) && field(n, "kind").as_deref() == Some("orchestrator")))
+            .map(str::to_string)
+            .collect()
+    };
+    !hubs(a).is_disjoint(&hubs(b))
 }
 
 /// Whose asks a page takes: in server mode its member's (`desk.rs`).
@@ -1442,13 +1507,17 @@ async fn write_board_view(state: &AppState, me: &Member, headers: &HeaderMap, bo
         Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err),
     };
     board_view::ensure_own_tab(&mut stored, me);
+    // A terminal card is its session's owner's (D-019), also one from before owners.
+    let session_owner = |sid: &str| state.sessions.get(sid).and_then(|live| live.owner().map(str::to_string));
+    board_view::stamp_owners(&mut stored, session_owner);
     if let Some(wanted) = headers.get(header::IF_MATCH).and_then(|value| value.to_str().ok()) {
         let now = view_version(&board_view::view(&stored, me));
         if wanted.trim() != now && wanted.trim() != "*" {
             return reject(StatusCode::PRECONDITION_FAILED, "the board was saved elsewhere since this page read it (another tab?)");
         }
     }
-    let merged = board_view::apply(&stored, board, me);
+    let mut merged = board_view::apply(&stored, board, me);
+    board_view::stamp_owners(&mut merged, session_owner);
     if let Err(err) = store_board(path, &merged).await {
         return reject(StatusCode::INTERNAL_SERVER_ERROR, err);
     }
@@ -1866,6 +1935,58 @@ async fn review_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shared tab: Bəşir's and Ömər's agents wired to one orchestrator,
+    /// Ömər's second agent in a group wired to it, a loose card, and a card
+    /// on Bəşir's own tab.
+    fn wired_board() -> Value {
+        let card = |id: &str, sid: &str, tab: &str, more: Value| {
+            let mut orch = json!({ "kind": "terminal", "tab": tab, "session": sid });
+            for (k, v) in more.as_object().unwrap() {
+                orch[k] = v.clone();
+            }
+            json!({ "id": id, "type": "text", "orch": orch })
+        };
+        let wire = |id: &str, from: &str, to: &str| json!({ "id": id, "fromNode": from, "toNode": to, "orch": { "kind": "wire" } });
+        json!({
+            "nodes": [
+                { "id": "hub", "type": "text", "orch": { "kind": "orchestrator", "tab": "ws-team" } },
+                card("b1", "s-b1", "ws-team", json!({})),
+                card("o1", "s-o1", "ws-team", json!({})),
+                { "id": "g", "type": "group", "orch": { "kind": "group", "tab": "ws-team" } },
+                card("o2", "s-o2", "ws-team", json!({ "group": "g" })),
+                card("loose", "s-loose", "ws-team", json!({})),
+                card("w", "s-w", "ws-team", json!({ "lead": "b1" })),
+                card("own", "s-own", "ws-besir", json!({})),
+            ],
+            "edges": [
+                wire("e1", "hub", "b1"),
+                wire("e2", "hub", "o1"),
+                wire("e3", "hub", "g"),
+                { "id": "e4", "fromNode": "loose", "toNode": "b1", "orch": { "kind": "arrow" } },
+            ],
+            "orch": { "tabs": [
+                { "id": "ws-team", "members": ["besir", "omer"] },
+                { "id": "ws-besir", "members": ["besir"] },
+            ] },
+        })
+    }
+
+    #[test]
+    fn a_message_goes_only_along_wires_on_a_shared_workspace() {
+        let board = wired_board();
+        assert!(wired_mates(&board, "s-b1", "s-o1", "besir", "omer"), "one orchestrator");
+        assert!(wired_mates(&board, "s-b1", "s-o2", "besir", "omer"), "through the group it is in");
+        assert!(wired_mates(&board, "s-w", "s-b1", "omer", "besir"), "a worker and its lead");
+        assert!(!wired_mates(&board, "s-loose", "s-b1", "omer", "besir"), "an arrow is not a wire");
+        assert!(!wired_mates(&board, "s-own", "s-o1", "besir", "omer"), "another workspace");
+        assert!(!wired_mates(&board, "s-b1", "s-o1", "besir", "kamil"), "the target's owner is not on the workspace");
+        assert!(!wired_mates(&board, "s-b1", "s-missing", "besir", "omer"), "no card");
+
+        let mut alone = board.clone();
+        alone["orch"]["tabs"][0]["members"] = json!(["besir"]);
+        assert!(!wired_mates(&alone, "s-b1", "s-o1", "besir", "omer"), "not shared any more");
+    }
 
     fn terminal(id: &str, agent: &str, started_ms: u64) -> sessions::Info {
         sessions::Info {

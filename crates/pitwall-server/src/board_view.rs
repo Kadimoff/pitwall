@@ -13,6 +13,11 @@
 //!   goes, its nodes move), the target also gets the members of the tab
 //!   that went, so both people see the shared tab.
 //! - [`ensure_tab`]: every member has a tab of their own, `ws-<name>`.
+//! - Owners (D-019): every node keeps its maker in `orch.owner`. A member's
+//!   save cannot change or remove another person's node, nor a wire whose
+//!   two ends are other people's; root and admins change anything. Nodes
+//!   from before owners are open to everyone in their tab. A terminal card
+//!   is always its session's owner's ([`stamp_owners`]).
 //!
 //! The open tab is each person's own: root's is `orch.active`, the others'
 //! are kept in `orch.active_of`, which no view shows.
@@ -58,6 +63,35 @@ fn tab_of(node: &Value) -> Option<&str> {
 
 fn session_of(node: &Value) -> Option<&str> {
     node.get("orch").and_then(|o| o.get("session")).and_then(Value::as_str)
+}
+
+/// Who made the node (`orch.owner`, D-019); `None` for a node from before.
+pub fn owner_of(node: &Value) -> Option<&str> {
+    node.get("orch").and_then(|o| o.get("owner")).and_then(Value::as_str)
+}
+
+fn set_owner(node: &mut Value, owner: Option<&str>) {
+    let Some(object) = node.as_object_mut() else { return };
+    let orch = object.entry("orch").or_insert_with(|| json!({}));
+    if let Some(orch) = orch.as_object_mut() {
+        match owner {
+            Some(owner) => orch.insert("owner".into(), Value::String(owner.to_string())),
+            None => orch.remove("owner"),
+        };
+    }
+}
+
+/// A terminal card is its session's owner's, whoever put it on the board:
+/// gives each card whose session is known that owner.
+pub fn stamp_owners(board: &mut Value, session_owner: impl Fn(&str) -> Option<String>) {
+    let Some(nodes) = board.get_mut("nodes").and_then(Value::as_array_mut) else { return };
+    for node in nodes.iter_mut() {
+        if let Some(owner) = session_of(node).and_then(&session_owner)
+            && owner_of(node) != Some(owner.as_str())
+        {
+            set_owner(node, Some(&owner));
+        }
+    }
 }
 
 fn ends_of(edge: &Value) -> (Option<&str>, Option<&str>) {
@@ -199,7 +233,8 @@ fn add_members(into: &mut Vec<String>, more: &[String]) {
 
 /// `stored` after `me` saved `incoming`, their whole view (§5).
 pub fn apply(stored: &Value, incoming: Value, me: &Member) -> Value {
-    let mut out = if me.sees_all() { apply_all(stored, incoming, me) } else { apply_member(stored, incoming, me) };
+    let out = if me.sees_all() { apply_all(stored, incoming, me) } else { apply_member(stored, incoming, me) };
+    let mut out = keep_owners(stored, out, me);
     // Each person's open tab is their own.
     let stored_orch = stored.get("orch");
     let mut active_of = stored_orch.and_then(|o| o.get(ACTIVE_OF)).and_then(Value::as_object).cloned().unwrap_or_default();
@@ -221,6 +256,61 @@ pub fn apply(stored: &Value, incoming: Value, me: &Member) -> Value {
         orch_mut(&mut out).insert(ACTIVE_OF.into(), Value::Object(active_of));
     } else if let Some(orch) = out.get_mut("orch").and_then(Value::as_object_mut) {
         orch.remove(ACTIVE_OF);
+    }
+    out
+}
+
+/// Owners (D-019) on what a save made of the board: a new node is its
+/// maker's, whatever it was sent with; a node keeps the owner it had. A
+/// member's save leaves other people's nodes as they were, and the wires
+/// between two of them: changed back, removed ones put back (while their
+/// tab is there), added ones dropped.
+fn keep_owners(stored: &Value, mut out: Value, me: &Member) -> Value {
+    let before: HashMap<&str, &Value> = nodes_of(stored).iter().filter_map(|n| Some((id_of(n)?, n))).collect();
+    let foreign: HashSet<&str> = if me.sees_all() {
+        HashSet::new()
+    } else {
+        before.iter().filter(|(_, n)| owner_of(n).is_some_and(|o| o != me.name)).map(|(id, _)| *id).collect()
+    };
+    let tabs: HashSet<String> = tabs_of(&out).iter().filter_map(id_of).map(str::to_string).collect();
+    let mut nodes: Vec<Value> = nodes_of(&out).to_vec();
+    for node in nodes.iter_mut() {
+        let Some(id) = id_of(node).map(str::to_string) else { continue };
+        match before.get(id.as_str()) {
+            None => set_owner(node, Some(&me.name)),
+            Some(old) if foreign.contains(id.as_str()) => *node = (*old).clone(),
+            Some(old) => set_owner(node, owner_of(old)),
+        }
+    }
+    let present: HashSet<String> = nodes.iter().filter_map(id_of).map(str::to_string).collect();
+    for id in &foreign {
+        let old = before[id];
+        if !present.contains(*id) && tab_of(old).is_some_and(|t| tabs.contains(t)) {
+            nodes.push(old.clone());
+        }
+    }
+
+    let theirs = |e: &Value| matches!(ends_of(e), (Some(a), Some(b)) if foreign.contains(a) && foreign.contains(b));
+    let stored_theirs: HashMap<&str, &Value> = edges_of(stored).iter().filter(|e| theirs(e)).filter_map(|e| Some((id_of(e)?, e))).collect();
+    let mut edges: Vec<Value> = Vec::new();
+    for edge in edges_of(&out) {
+        if !theirs(edge) {
+            edges.push(edge.clone());
+        } else if let Some(old) = id_of(edge).and_then(|id| stored_theirs.get(id)) {
+            edges.push((*old).clone());
+        }
+    }
+    let kept: HashSet<String> = edges.iter().filter_map(id_of).map(str::to_string).collect();
+    let exists: HashSet<String> = nodes.iter().filter_map(id_of).map(str::to_string).collect();
+    for (id, old) in &stored_theirs {
+        if !kept.contains(*id) && matches!(ends_of(old), (Some(a), Some(b)) if exists.contains(a) && exists.contains(b)) {
+            edges.push((*old).clone());
+        }
+    }
+
+    if let Some(object) = out.as_object_mut() {
+        object.insert("nodes".into(), Value::Array(nodes));
+        object.insert("edges".into(), Value::Array(edges));
     }
     out
 }
