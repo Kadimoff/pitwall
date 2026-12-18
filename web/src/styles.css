@@ -4373,6 +4373,44 @@ button {
   background: var(--surface-2);
 }
 
+.tab-menu-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.tab-menu-check:hover {
+  background: var(--surface-2);
+}
+
+.tab-menu-check.is-locked {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.tab-menu-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.tab-menu-faint {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.tab-menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--line);
+}
+
 .layer-name-input {
   flex: 1;
   min-width: 0;

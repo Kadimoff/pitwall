@@ -2397,6 +2397,31 @@ function BoardScreen() {
     [update],
   )
 
+  // Root or an admin shares a workspace with a person, or stops (T-163).
+  const setTabMember = useCallback(
+    (id: string, name: string, on: boolean) =>
+      update((b) => ({
+        ...b,
+        meta: {
+          ...b.meta,
+          tabs: b.meta.tabs.map((t) => {
+            if (t.id !== id) return t
+            const members = (t.members ?? []).filter((m) => m !== name)
+            if (!on && members.length === 0) return t
+            return { ...t, members: on ? [...members, name] : members }
+          }),
+        },
+      })),
+    [update],
+  )
+  const invite = useMemo(
+    () =>
+      me.mode === 'server' && (me.role === 'root' || me.role === 'admin') && membersList.length > 0
+        ? { people: membersList.map((m) => ({ name: m.name, display: m.display, role: m.role })), onToggle: setTabMember }
+        : undefined,
+    [me.mode, me.role, membersList, setTabMember],
+  )
+
   const closeTab = useCallback(
     async (id: string) => {
       const current = boardRef.current
@@ -3396,6 +3421,7 @@ function BoardScreen() {
   const tabs = board.meta.tabs.map((t) => ({
     id: t.id,
     name: t.name,
+    members: t.members,
     count: board.nodes.filter((n) => isTerminal(n) && n.data.tab === t.id).length,
     waiting: waitingCards.filter((card) => card.data.tab === t.id).length,
   }))
@@ -3519,6 +3545,7 @@ function BoardScreen() {
           onRename={renameTab}
           onClose={(id) => void closeTab(id)}
           onMerge={mergeTab}
+          invite={invite}
           questions={questions}
           onAnswer={(id, answer) => void answerQuestion(id, answer)}
           onDismiss={dismissQuestion}

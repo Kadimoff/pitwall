@@ -10,7 +10,10 @@ import { Bell } from './Bell'
 import { UsageLabels } from './Usage'
 import type { Question } from '../App'
 
-export type TabSummary = { id: string; name: string; count: number; /** Consoles there that wait for the person. */ waiting?: number }
+export type TabSummary = { id: string; name: string; count: number; /** Consoles there that wait for the person. */ waiting?: number; /** Server mode: the people it is shared with. */ members?: string[] }
+
+/** Server mode, root or an admin: the team, to share a workspace with (T-163). */
+export type Invite = { people: { name: string; display: string; role: string }[]; onToggle: (tab: string, name: string, on: boolean) => void }
 
 type Props = {
   project: string
@@ -45,6 +48,7 @@ type Props = {
   me?: MeInfo
   onLogout?: () => void
   onMembers?: () => void
+  invite?: Invite
 }
 
 /** Which repo the board is on, and a quick way to another (T-066). */
@@ -182,10 +186,34 @@ function InlineName({ value, onCommit, className, label }: { value: string; onCo
 /** The tab being dragged onto another to merge them. */
 const TAB_DRAG = 'application/x-orch-tab'
 
-function TabButton({ tab, active, closable, others, onSwitch, onRename, onClose, onMerge }: {
+/** Who a workspace is shared with, for root and admins (T-163). Root sees every
+ *  workspace anyway, a person keeps their own, and a workspace keeps one person. */
+function InviteList({ tab, invite }: { tab: TabSummary; invite: Invite }) {
+  const members = tab.members ?? []
+  return (
+    <>
+      <span className="tab-menu-head">{L('Kimlər görür:', 'Shared with:')}</span>
+      {invite.people.map((person) => {
+        const on = members.includes(person.name)
+        const locked = person.role === 'root' || tab.id === `ws-${person.name}` || (on && members.length === 1)
+        const why = person.role === 'root' ? L('Root hər workspace-i görür', 'Root sees every workspace') : tab.id === `ws-${person.name}` ? L('Öz workspace-idir', 'Their own workspace') : on && members.length === 1 ? L('Workspace-də ən azı bir nəfər qalır', 'A workspace keeps one person') : undefined
+        return (
+          <label key={person.name} className={`tab-menu-check${locked ? ' is-locked' : ''}`} title={why} data-testid="tab-invite">
+            <input type="checkbox" checked={on} disabled={locked} onChange={(event) => invite.onToggle(tab.id, person.name, event.target.checked)} data-name={person.name} />
+            <span>{person.display || person.name}</span>
+            {person.display && person.display !== person.name && <span className="tab-menu-faint">{person.name}</span>}
+          </label>
+        )
+      })}
+    </>
+  )
+}
+
+function TabButton({ tab, active, closable, others, invite, onSwitch, onRename, onClose, onMerge }: {
   tab: TabSummary
   active: boolean
   closable: boolean
+  invite?: Invite
   /** The other workspaces, to merge this one into. */
   others: TabSummary[]
   onSwitch: () => void
@@ -241,7 +269,7 @@ function TabButton({ tab, active, closable, others, onSwitch, onRename, onClose,
         }
       }}
       onContextMenu={(event) => {
-        if (others.length === 0) return
+        if (others.length === 0 && !invite) return
         event.preventDefault()
         setMenu(true)
       }}
@@ -249,7 +277,9 @@ function TabButton({ tab, active, closable, others, onSwitch, onRename, onClose,
     >
       {menu && (
         <div className="tab-menu" role="menu" onClick={(event) => event.stopPropagation()} data-testid="tab-menu">
-          <span className="tab-menu-head">{L(`«${tab.name}»-i birləşdir:`, `Merge «${tab.name}»:`)}</span>
+          {invite && <InviteList tab={tab} invite={invite} />}
+          {invite && others.length > 0 && <span className="tab-menu-sep" />}
+          {others.length > 0 && <span className="tab-menu-head">{L(`«${tab.name}»-i birləşdir:`, `Merge «${tab.name}»:`)}</span>}
           {others.map((other) => (
             <button
               key={other.id}
@@ -353,6 +383,7 @@ export function TopBar(props: Props) {
               active={tab.id === props.active}
               closable={props.tabs.length > 1}
               others={props.tabs.filter((t) => t.id !== tab.id)}
+              invite={props.invite}
               onSwitch={() => props.onSwitch(tab.id)}
               onRename={(name) => props.onRename(tab.id, name)}
               onClose={() => props.onClose(tab.id)}

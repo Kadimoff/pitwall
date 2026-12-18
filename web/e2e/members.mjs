@@ -30,7 +30,9 @@ const members = [
   { name: 'omer', display: 'Ömər', role: 'member', admin_until: null, online: false, runners: [] },
 ]
 
-const boardDoc = {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+let boardVersion = 1
+let boardDoc = {
   nodes: [
     { id: 't-besir', type: 'text', text: 'besir-claude', x: 80, y: 80, width: 520, height: 320, orch: { kind: 'terminal', tab: 'ws-team', name: 'besir-claude', agent: 'claude', session: 's-besir' } },
     { id: 't-omer', type: 'text', text: 'omer-codex', x: 640, y: 80, width: 520, height: 320, orch: { kind: 'terminal', tab: 'ws-team', name: 'omer-codex', agent: 'codex', session: 's-omer' } },
@@ -99,8 +101,19 @@ const server = createServer(async (req, res) => {
       members.push({ name: body.name, display: body.display, role: 'member', admin_until: null, online: false, runners: [] })
       return json(201, { name: body.name, token: `pitwall_m_${body.name}_secret` })
     }
-    if (path === '/api/board' && req.method === 'GET') return json(200, boardDoc, { etag: '"v1"' })
-    if (path === '/api/board' && req.method === 'PUT') return json(200, {}, { etag: '"v2"' })
+    if (path === '/api/board' && req.method === 'GET') {
+      if (req.headers['if-none-match'] === `"v${boardVersion}"`) {
+        res.writeHead(304, { etag: `"v${boardVersion}"` })
+        res.end()
+        return
+      }
+      return json(200, boardDoc, { etag: `"v${boardVersion}"` })
+    }
+    if (path === '/api/board' && req.method === 'PUT') {
+      boardDoc = await readBody()
+      boardVersion += 1
+      return json(200, {}, { etag: `"v${boardVersion}"` })
+    }
     if (path === '/api/sessions' && req.method === 'GET') return json(200, sessionsDoc)
     if (path === '/api/sessions' && req.method === 'POST') {
       const body = await readBody()
@@ -199,6 +212,12 @@ try {
   if ((await besirCard.getByTestId('card-readonly').count()) !== 0) fail('own card should not be read-only')
   console.log('✓ Other member card shows owner, view-only, and disconnected badges')
 
+  // 3a. A member's tab menu has no invite list (T-163).
+  await page.getByTestId('tab').first().dispatchEvent('contextmenu', { button: 2 })
+  await sleep(300)
+  if ((await page.getByTestId('tab-invite').count()) !== 0) fail('a member should not see the invite list')
+  console.log('✓ A member sees no invite list in the tab menu')
+
   // 3b. Duplicate own card sends card name and worktree to POST /api/sessions.
   await besirCard.getByTestId('card-duplicate').click({ force: true })
   await until('session started', async () => startedLog.length === 1)
@@ -239,6 +258,23 @@ try {
   await page.getByTestId('runner-cmd-linux').waitFor()
   await page.getByTestId('runner-cmd-windows').waitFor()
   console.log('✓ Logout, root agent write access, and Members panel add + token + runner commands verified')
+
+  // 7. Root shares the workspace from the tab menu (T-163).
+  await page.getByTestId('members-close').click()
+  await page.getByTestId('tab').first().dispatchEvent('contextmenu', { button: 2 })
+  const invites = page.getByTestId('tab-invite')
+  await until('invite list', async () => (await invites.count()) === 4)
+  const box = (name) => page.locator(`[data-testid="tab-invite"] input[data-name="${name}"]`)
+  if (!(await box('k4').isDisabled())) fail('root cannot be taken off a workspace')
+  if (!(await box('omer').isChecked()) || (await box('eli').isChecked())) fail('the boxes should show who the workspace is shared with')
+  const sharedWith = () => (boardDoc.orch?.tabs ?? []).find((t) => t.id === 'ws-team')?.members ?? []
+  await box('omer').uncheck()
+  await until('Ömər taken off', async () => !sharedWith().includes('omer'))
+  await box('eli').check()
+  await until('Əli invited', async () => sharedWith().includes('eli'))
+  if (!(await box('eli').isChecked()) || (await box('omer').isChecked())) fail('the boxes should follow the change')
+  if (sharedWith().join(',') !== 'besir,k4,eli') fail(`unexpected members: ${sharedWith().join(',')}`)
+  console.log('✓ Root shares and unshares the workspace from the tab menu; root cannot be taken off')
 } finally {
   await browser.close()
   server.close()
