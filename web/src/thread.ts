@@ -75,3 +75,119 @@ function subscribe(listener: () => void) {
 export function useThread(): readonly ThreadEntry[] {
   return useSyncExternalStore(subscribe, () => entries)
 }
+
+export type ThreadQuestion = {
+  id: string
+  card: string
+  name: string
+  text: string
+  options: string[]
+  at: number
+}
+
+const MASCOT_KEY = 'orch.mascot'
+let mascotOn = (() => {
+  try {
+    return window.localStorage.getItem(MASCOT_KEY) !== '0'
+  } catch {
+    return true
+  }
+})()
+const mascotListeners = new Set<() => void>()
+
+export function mascotEnabled(): boolean {
+  return mascotOn
+}
+
+export function setMascot(on: boolean): void {
+  if (on === mascotOn) return
+  mascotOn = on
+  try {
+    window.localStorage.setItem(MASCOT_KEY, on ? '1' : '0')
+  } catch {
+    // Private mode: still applies in memory.
+  }
+  for (const listener of mascotListeners) listener()
+}
+
+export function useMascot(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      mascotListeners.add(listener)
+      return () => mascotListeners.delete(listener)
+    },
+    () => mascotOn,
+  )
+}
+
+type LiveState = {
+  status: string
+  questions: readonly ThreadQuestion[]
+}
+
+let live: LiveState = { status: '', questions: [] }
+let answerHandler: ((id: string, answer: string) => void) | null = null
+let dismissHandler: ((id: string) => void) | null = null
+const liveListeners = new Set<() => void>()
+
+export function syncThreadLive(next: {
+  status: string
+  questions: readonly ThreadQuestion[]
+  onAnswer: (id: string, answer: string) => void
+  onDismiss: (id: string) => void
+}): void {
+  answerHandler = next.onAnswer
+  dismissHandler = next.onDismiss
+  if (live.status === next.status && live.questions === next.questions) return
+  live = { status: next.status, questions: next.questions }
+  for (const listener of liveListeners) listener()
+}
+
+export function useThreadLive(): LiveState {
+  return useSyncExternalStore(
+    (listener) => {
+      liveListeners.add(listener)
+      return () => liveListeners.delete(listener)
+    },
+    () => live,
+  )
+}
+
+export function answerThreadQuestion(id: string, answer: string): void {
+  answerHandler?.(id, answer)
+}
+
+export function dismissThreadQuestion(id: string): void {
+  dismissHandler?.(id)
+}
+
+export type ThreadGroup = {
+  id: number
+  at: number
+  command?: ThreadEntry
+  reports: ThreadEntry[]
+}
+
+/** Local hour key (`YYYY-MM-DD-HH`) so hour dividers split across days too. */
+export function hourBucket(at: number): string {
+  const d = new Date(at)
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`
+}
+
+/** Groups consecutive reports under the command that preceded them. */
+export function groupThread(list: readonly ThreadEntry[]): ThreadGroup[] {
+  const groups: ThreadGroup[] = []
+  for (const entry of list) {
+    if (entry.kind === 'command') {
+      groups.push({ id: entry.id, at: entry.at, command: entry, reports: [] })
+      continue
+    }
+    const last = groups.at(-1)
+    if (last) {
+      last.reports.push(entry)
+    } else {
+      groups.push({ id: entry.id, at: entry.at, reports: [entry] })
+    }
+  }
+  return groups
+}

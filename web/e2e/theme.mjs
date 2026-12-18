@@ -88,6 +88,21 @@ await scenario(
     await page.mouse.click(1100, 700)
     await sleep(400)
     const onPaper = await tools('light')
+    const mascotContrast = await contrastOf(page.getByTestId('mascot-toggle'))
+    if (mascotContrast < 3) fail(`in light theme mascot-toggle is ${mascotContrast}:1, under 3:1`)
+    await page.getByTestId('kitty').click()
+    const thread = page.getByTestId('thread')
+    await thread.waitFor()
+    for (const [name, loc] of [
+      ['thread-hero-name', thread.locator('.thread-hero-name')],
+      ['thread-status', thread.getByTestId('thread-status')],
+      ['thread-title', thread.locator('.thread-title')],
+    ]) {
+      const ratio = await contrastOf(loc, { icon: null })
+      if (ratio < 3) fail(`in light theme ${name} is ${ratio}:1, under 3:1`)
+    }
+    await page.getByTestId('kitty').click()
+    await until('thread closed', async () => (await thread.count()) === 0)
     await shot('1-light.png')
     // More of the board on paper, for a person to look over.
     await quickAdd(page, 'orchestrator')

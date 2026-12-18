@@ -17,5 +17,5 @@ mod vault;
 
 pub use error::{Error, Result};
 pub use globs::overlap as files_overlap;
-pub use model::{Actor, Meta, Role, Status, is_valid_agent_name};
+pub use model::{Actor, Meta, Role, Status, is_valid_agent_name, owner_matches};
 pub use vault::{CONTEXT_LIMIT, Listing, NewTask, Task, Vault, Verdict};

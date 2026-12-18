@@ -100,11 +100,35 @@ impl Actor {
 }
 
 /// Agent names are written into YAML unquoted, so they stay simple:
-/// lowercase ASCII letters, digits, `-` and `_`, starting with a letter.
+/// lowercase ASCII letters, digits, `-` and `_`, starting with a letter. In
+/// server mode a member's agent is named `<agent>@<member>` (`claude@besir`),
+/// the member being a team name: a lowercase letter, then up to 31 lowercase
+/// letters, digits and `-`.
 pub fn is_valid_agent_name(name: &str) -> bool {
+    match name.split_once('@') {
+        Some((agent, member)) => is_plain_agent_name(agent) && is_member_name(member),
+        None => is_plain_agent_name(name),
+    }
+}
+
+fn is_plain_agent_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+fn is_member_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= 32
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Whether a task's `owner` is the agent `name`: the same name, or an owner
+/// without a member (`claude`) for every member's agent of that kind
+/// (`claude@besir`). An owner with a member (`claude@besir`) is that agent only.
+pub fn owner_matches(owner: &str, name: &str) -> bool {
+    owner == name || (!owner.contains('@') && name.split_once('@').is_some_and(|(agent, _)| agent == owner))
 }
 
 /// A task's frontmatter. Fields the format does not know are ignored here and
@@ -169,6 +193,28 @@ mod tests {
         for bad in ["", "Claude", "1agy", "a b", "agy:", "-x", "ağ"] {
             assert!(!is_valid_agent_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_members_agent_is_named_with_the_member() {
+        for ok in ["claude@besir", "agy@omer-2", "gemini-cli@k4"] {
+            assert!(is_valid_agent_name(ok), "{ok}");
+        }
+        let long = format!("claude@{}", "a".repeat(33));
+        for bad in ["claude@", "@besir", "claude@Besir", "claude@1x", "claude@be_sir", "a@b@c", "claude@be sir", long.as_str()] {
+            assert!(!is_valid_agent_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_owner_without_a_member_is_every_members_agent() {
+        assert!(owner_matches("claude", "claude"));
+        assert!(owner_matches("claude", "claude@besir"));
+        assert!(owner_matches("claude@besir", "claude@besir"));
+        assert!(!owner_matches("claude@besir", "claude"));
+        assert!(!owner_matches("claude@besir", "claude@omer"));
+        assert!(!owner_matches("claude", "agy@besir"));
+        assert!(!owner_matches("clau", "claude@besir"));
     }
 
     #[test]

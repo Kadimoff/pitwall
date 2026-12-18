@@ -27,7 +27,7 @@ path = "src/bin/orch.rs"
 workspace = true
 
 [dependencies]
-clap = { version = "4.6.10", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
 pitwall-core = { version = "0.1.0", path = "../pitwall-core" }
 pitwall-mcp = { version = "0.1.0", path = "../pitwall-mcp" }
 pitwall-server = { version = "0.1.0", path = "../pitwall-server" }

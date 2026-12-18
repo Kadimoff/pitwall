@@ -23,7 +23,7 @@ export const SNAP = 8
 export const GROUP_PAD = 16
 export const GROUP_HEAD = 34
 
-export type Tab = { id: string; name: string; viewport?: Viewport }
+export type Tab = { id: string; name: string; viewport?: Viewport; members?: string[] }
 
 export type Meta = {
   project: string
@@ -307,11 +307,15 @@ export function fromCanvas(raw: unknown): Board {
 
   const orch = isObject(raw.orch) ? raw.orch : {}
   const tabs: Tab[] = Array.isArray(orch.tabs)
-    ? orch.tabs.filter(isObject).map((tab, i) => ({
-        id: str(tab.id, `w${i + 1}`),
-        name: str(tab.name, `Workspace ${i + 1}`),
-        viewport: parseViewport(tab.viewport),
-      }))
+    ? orch.tabs.filter(isObject).map((tab, i) => {
+        const members = Array.isArray(tab.members) ? tab.members.filter((m): m is string => typeof m === 'string') : undefined
+        return {
+          id: str(tab.id, `w${i + 1}`),
+          name: str(tab.name, `Workspace ${i + 1}`),
+          viewport: parseViewport(tab.viewport),
+          ...(members ? { members } : {}),
+        }
+      })
     : []
   if (tabs.length > 0) board.meta.tabs = tabs
   board.meta.project = str(orch.project, board.meta.project)
@@ -634,6 +638,7 @@ export function toCanvas(board: Board): Json {
       tabs: board.meta.tabs.map((tab) => ({
         id: tab.id,
         name: tab.name,
+        ...(tab.members ? { members: tab.members } : {}),
         ...(tab.viewport && {
           viewport: {
             x: round(tab.viewport.x),

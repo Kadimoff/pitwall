@@ -4,6 +4,7 @@ import type { BoardNode, Wire } from '../board'
 import { useBoardApi, type BoardApi } from '../boardApi'
 import { useActive, usePulse } from '../motion'
 import { L } from '../i18n'
+import '../kitty-agent.css'
 
 /** `side` is the height where a wire meets the left or right edge. */
 type Box = { x: number; y: number; w: number; h: number; side: number }
@@ -82,6 +83,19 @@ export function WireEdge({ id, source, target, selected }: EdgeProps<Wire>) {
         */}
         <svg className={`wire-over${leaving ? ' is-leaving' : ''}`} aria-hidden="true">
           <path d={path} className="wire-over-line" />
+          <path
+            d={path}
+            fill="none"
+            pathLength={1}
+            className={`wire-born-surge${hubIsTarget ? ' is-reverse' : ''}`}
+          />
+          {live && (
+            <path
+              d={path}
+              fill="none"
+              className={`wire-data${hubIsTarget ? ' is-reverse' : ''}`}
+            />
+          )}
           {light && (
             <path
               key={light.at}
@@ -94,8 +108,8 @@ export function WireEdge({ id, source, target, selected }: EdgeProps<Wire>) {
           )}
         </svg>
       </EdgeLabelRenderer>
-      <circle className="wire-end" cx={ends.sourceX} cy={ends.sourceY} r={3.5} />
-      <circle className="wire-end" cx={ends.targetX} cy={ends.targetY} r={3.5} />
+      <circle className={`wire-end${live ? ' is-live' : ''}`} cx={ends.sourceX} cy={ends.sourceY} r={3.5} />
+      <circle className={`wire-end${live ? ' is-live' : ''}`} cx={ends.targetX} cy={ends.targetY} r={3.5} />
       {selected && (
         <EdgeLabelRenderer>
           <button

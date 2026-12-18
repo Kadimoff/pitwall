@@ -1,0 +1,42 @@
+# The build context holds only what the image needs: the Rust workspace, the
+# board's sources and the one vault template the CLI builds in. Everything else
+# stays out: build output, dependencies, the vault, local state and secrets.
+# Later lines win, so the exceptions at the end come last.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/
+!web/
+
+# Build output and dependencies: rebuilt inside the image.
+target/
+**/target/
+web/node_modules/
+web/dist/
+web/e2e/
+**/*.log
+
+# The vault and local state: they live in /data, never in the image.
+obsidian/
+.pitwall/
+**/.pitwall/
+.orch/
+**/.orch/
+.claude/
+.git/
+
+# Secrets: keys, tokens, env files.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/agents.yaml
+**/runner.toml
+**/team.json
+**/id_rsa*
+**/id_ed25519*
+
+# The task template `pitwall init` writes (crates/pitwall-cli/src/init.rs).
+!obsidian/Şablonlar/Tapşırıq.md

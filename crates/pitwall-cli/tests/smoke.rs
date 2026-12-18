@@ -363,8 +363,10 @@ impl Cli {
             .arg("--agents")
             .arg(self.dir.path().join("agents.yaml"))
             .env("PATH", &self.bin)
-            // `connect agy --apply` writes agy's settings under the home folder.
+            // `connect agy --apply` writes agy's settings under the home folder,
+            // `connect opencode --apply` opencode's config under ~/.config.
             .env("HOME", self.dir.path())
+            .env_remove("XDG_CONFIG_HOME")
             .env("ORCH_TEST_LOG", self.dir.path().join("calls.log"))
             .env("NO_COLOR", "1")
             .output()
@@ -427,6 +429,59 @@ fn connect_apply_registers_the_server() {
     );
 }
 
+/// opencode: agents.yaml from before it was listed gets its token, and its
+/// config gets the server with that token; nothing prints the token.
+#[cfg(unix)]
+#[test]
+fn connect_apply_writes_opencode_config() {
+    let cli = Cli::new();
+    let agents = cli.dir.path().join("agents.yaml");
+    let config = cli.dir.path().join(".config/opencode/opencode.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, r#"{"model": "nvidia/m", "provider": {"nvidia": {"options": {"baseURL": "https://x"}}}}"#).unwrap();
+
+    // Without a token for opencode, showing says how to get one and changes nothing.
+    let shown = cli.run(&["connect", "opencode"]);
+    assert!(shown.status.success(), "{shown:?}");
+    let text = stdout(&shown);
+    assert!(text.contains("has no agent named opencode yet") && text.contains("connect opencode --apply` adds it"), "{text}");
+    assert!(!std::fs::read_to_string(&agents).unwrap().contains("opencode"), "showing changes nothing");
+    assert!(!std::fs::read_to_string(&config).unwrap().contains("mcp"), "showing changes nothing");
+
+    let output = cli.run(&["connect", "opencode", "--apply"]);
+    assert!(output.status.success(), "{output:?}");
+    let token = cli.run(&["token", "opencode"]);
+    let token = stdout(&token).trim().to_string();
+    assert!(token.starts_with("pitwall_") && token.len() == 72, "{token}");
+    let printed = format!("{}{}", stdout(&output), String::from_utf8_lossy(&output.stderr));
+    assert!(!printed.contains(&token) && printed.contains("restart it"), "{printed}");
+
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+    assert_eq!(written["model"], "nvidia/m");
+    assert_eq!(written["provider"]["nvidia"]["options"]["baseURL"], "https://x");
+    let tasks = &written["mcp"]["tasks"];
+    assert_eq!(tasks["type"], "remote");
+    assert_eq!(tasks["url"], "http://127.0.0.1:7777/mcp");
+    assert_eq!(tasks["headers"]["Authorization"], format!("Bearer {token}"));
+    assert_eq!(tasks["headers"]["X-Pitwall-Session"], "{env:PITWALL_SESSION}");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&config).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // The other agents keep their tokens; opencode runs nothing.
+    assert_eq!(stdout(&cli.run(&["token", "agy"])), format!("{AGY}\n"));
+    assert_eq!(cli.calls(), "");
+
+    // Again: the same token, nothing new.
+    let again = cli.run(&["connect", "opencode", "--apply"]);
+    assert!(again.status.success() && stdout(&again).contains("opencode already has it"), "{again:?}");
+    assert_eq!(stdout(&cli.run(&["token", "opencode"])).trim(), token);
+
+    // Now it has a token, the entry is shown with the token read from the environment.
+    let shown = stdout(&cli.run(&["connect", "opencode"]));
+    assert!(shown.contains("Bearer {env:PITWALL_TOKEN}") && !shown.contains(&token), "{shown}");
+}
+
 /// T-056: agy calls Pitwall's tools without asking, except starting and ending
 /// agents; its other settings and rules stay as they were.
 #[cfg(unix)]
@@ -485,11 +540,147 @@ fn connect_explains_what_is_missing() {
     )
     .unwrap();
     let output = cli.run(&["connect", "codex"]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("agents.yaml has no agent named codex"));
+    assert!(output.status.success());
+    assert!(stdout(&output).contains("has no agent named codex yet"));
+    let tok = cli.run(&["token", "codex"]);
+    assert!(!tok.status.success());
+    assert!(String::from_utf8_lossy(&tok.stderr).contains("agents.yaml has no agent named codex"));
 
     std::fs::remove_file(cli.bin.join("claude")).unwrap();
     let output = cli.run(&["connect", "claude", "--apply"]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("claude is not installed or not on PATH"));
+}
+
+// ── server mode (T-149) ────────────────────────────────────────
+
+/// `pitwall` with none of server mode's variables from the test's own environment.
+fn pitwall(args: &[&str], dir: &Path) -> Command {
+    let mut command = Command::new(ORCH);
+    command
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "info")
+        .env_remove("PITWALL_PUBLIC_URL")
+        .env_remove("PITWALL_DATA")
+        .env_remove("PITWALL_LISTEN")
+        .env_remove("PITWALL_ROOT")
+        .env_remove("PITWALL_ROOT_TOKEN");
+    command
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+const ROOT_TOKEN: &str = "smoke-root-token-0123456789-0123456789";
+
+#[test]
+fn serve_needs_a_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = pitwall(&["serve"], dir.path()).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let err = stderr(&output);
+    assert!(err.contains("--local") && err.contains("--public-url"), "{err}");
+}
+
+#[test]
+fn server_mode_needs_its_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let data_arg = data.to_str().unwrap();
+    let cases: [(&[&str], Option<&str>, &str); 5] = [
+        (&["serve", "--public-url", "https://pitwall.example.com", "--data", data_arg], None, "PITWALL_ROOT_TOKEN"),
+        (&["serve", "--public-url", "https://pitwall.example.com", "--data", data_arg], Some("too-short"), "at least 32"),
+        (&["serve", "--public-url", "https://pitwall.example.com"], Some(ROOT_TOKEN), "--data"),
+        (&["serve", "--public-url", "pitwall.example.com", "--data", data_arg], Some(ROOT_TOKEN), "https://"),
+        (&["serve", "--public-url", "https://pitwall.example.com/board", "--data", data_arg], Some(ROOT_TOKEN), "without a path"),
+    ];
+    for (args, token, says) in cases {
+        let mut command = pitwall(args, dir.path());
+        if let Some(token) = token {
+            command.env("PITWALL_ROOT_TOKEN", token);
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {}", stderr(&output));
+        assert!(stderr(&output).contains(says), "{args:?} should say {says}: {}", stderr(&output));
+    }
+    assert!(!data.exists(), "nothing is made before the settings are right");
+}
+
+/// One HTTP/1.1 request, the whole reply as text.
+fn http(port: u16, request: &str) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
+}
+
+#[test]
+fn server_mode_makes_its_data_folder_and_asks_for_a_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let mut child = pitwall(
+        &["serve", "--public-url", "http://127.0.0.1:7777", "--listen", "127.0.0.1:0", "--web-dir", "no-web", "--data"],
+        dir.path(),
+    )
+    .arg(&data)
+    .env("PITWALL_ROOT", "boss")
+    .env("PITWALL_ROOT_TOKEN", ROOT_TOKEN)
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (port_tx, port_rx) = mpsc::channel();
+    let log = Arc::new(Mutex::new(String::new()));
+    let log_writer = Arc::clone(&log);
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            log_writer.lock().unwrap().push_str(&format!("{line}\n"));
+            if let Some(rest) = line.split("listening on http://127.0.0.1:").nth(1) {
+                let port: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                let _ = port_tx.send(port.parse::<u16>().unwrap());
+            }
+        }
+    });
+    let port = port_rx.recv_timeout(Duration::from_secs(20));
+    let port = match port {
+        Ok(port) => port,
+        Err(_) => {
+            let _ = child.kill();
+            panic!("server mode did not start:\n{}", log.lock().unwrap());
+        }
+    };
+
+    for path in ["team.json", "board.canvas", "agents.yaml", "vault/obsidian/Tapşırıqlar", "vault/obsidian/Jurnal", "vault/obsidian/Başla.md"] {
+        assert!(data.join(path).exists(), "{path} is made");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(data.join("team.json")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    assert!(!std::fs::read_to_string(data.join("team.json")).unwrap().contains(ROOT_TOKEN));
+
+    let me = http(port, "GET /api/me HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    assert!(me.starts_with("HTTP/1.1 401"), "{me}");
+    let body = format!("{{\"token\": \"{ROOT_TOKEN}\"}}");
+    let login = http(
+        port,
+        &format!(
+            "POST /api/login HTTP/1.1\r\nHost: x\r\nOrigin: http://127.0.0.1:7777\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(login.starts_with("HTTP/1.1 200"), "{login}");
+    assert!(login.contains("\"name\":\"boss\"") && login.contains("HttpOnly; Secure; SameSite=Strict"), "{login}");
+    let board = http(port, &format!("GET /api/board HTTP/1.1\r\nHost: x\r\nCookie: pitwall={ROOT_TOKEN}\r\nConnection: close\r\n\r\n"));
+    assert!(board.starts_with("HTTP/1.1 200") && board.contains("ws-boss"), "{board}");
+    let _ = child.kill();
+    let _ = child.wait();
 }

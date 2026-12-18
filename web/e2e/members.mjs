@@ -1,0 +1,245 @@
+// Browser check for server mode (T-144): login, logout, member badges,
+// read-only terminal cards for other members (and writable agent cards for root),
+// directory picker, 409 runner prompt, and root/admin Members panel.
+//
+//   npm --prefix web run build && node web/e2e/members.mjs
+
+import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { extname, join } from 'node:path'
+import { chromium } from 'playwright-core'
+import { fail, root, until } from './harness.mjs'
+
+const dist = join(root, 'web/dist')
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+}
+
+let currentUser = null // null => 401 on /api/me
+const inputLog = []
+const startedLog = []
+let openedProject = null
+const members = [
+  { name: 'k4', display: 'k4', role: 'root', admin_until: null, online: true, runners: [{ id: 'k4/desk', host: 'desk', os: 'linux', agents: ['claude', 'codex'] }] },
+  { name: 'besir', display: 'Bəşir', role: 'member', admin_until: null, online: true, runners: [{ id: 'besir/laptop', host: 'laptop', os: 'linux', agents: ['claude'] }] },
+  { name: 'omer', display: 'Ömər', role: 'member', admin_until: null, online: false, runners: [] },
+]
+
+const boardDoc = {
+  nodes: [
+    { id: 't-besir', type: 'text', text: 'besir-claude', x: 80, y: 80, width: 520, height: 320, orch: { kind: 'terminal', tab: 'ws-team', name: 'besir-claude', agent: 'claude', session: 's-besir' } },
+    { id: 't-omer', type: 'text', text: 'omer-codex', x: 640, y: 80, width: 520, height: 320, orch: { kind: 'terminal', tab: 'ws-team', name: 'omer-codex', agent: 'codex', session: 's-omer' } },
+  ],
+  edges: [],
+  orch: {
+    version: 1,
+    project: 'TeamBoard',
+    active: 'ws-team',
+    paused: [],
+    tabs: [{ id: 'ws-team', name: 'Team', members: ['besir', 'omer', 'k4'] }],
+  },
+}
+
+const sessionsDoc = [
+  { id: 's-besir', agent: 'claude', pid: 1001, status: 'idle', exit_code: null, started_ms: Date.now() - 60_000, quiet_ms: 5000, owner: 'besir', runner: 'besir/laptop', host: 'laptop', online: true },
+  { id: 's-omer', agent: 'codex', pid: 1002, status: 'idle', exit_code: null, started_ms: Date.now() - 120_000, quiet_ms: 8000, owner: 'omer', runner: 'omer/pc', host: 'pc', online: false },
+]
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+  const path = url.pathname
+  const readBody = async () => {
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+  }
+  const json = (code, data, extraHeaders = {}) => {
+    res.writeHead(code, { 'content-type': 'application/json', ...extraHeaders })
+    res.end(JSON.stringify(data))
+  }
+
+  if (path === '/api/me') {
+    if (!currentUser) return json(401, { error: 'unauthorized' })
+    return json(200, { mode: 'server', name: currentUser.name, display: currentUser.display, role: currentUser.role, admin_until: currentUser.admin_until })
+  }
+  if (path === '/api/login' && req.method === 'POST') {
+    const body = await readBody()
+    if (body.token === 'tok-besir') {
+      currentUser = members[1]
+      return json(200, { name: currentUser.name, display: currentUser.display, role: currentUser.role })
+    }
+    if (body.token === 'tok-root') {
+      currentUser = members[0]
+      return json(200, { name: currentUser.name, display: currentUser.display, role: currentUser.role })
+    }
+    res.writeHead(401)
+    res.end('invalid token')
+    return
+  }
+  if (path === '/api/logout' && req.method === 'POST') {
+    currentUser = null
+    res.writeHead(204)
+    res.end()
+    return
+  }
+  if (path.startsWith('/api/')) {
+    if (!currentUser) {
+      res.writeHead(401)
+      res.end('unauthorized')
+      return
+    }
+    if (path === '/api/members' && req.method === 'GET') return json(200, members)
+    if (path === '/api/members' && req.method === 'POST') {
+      const body = await readBody()
+      members.push({ name: body.name, display: body.display, role: 'member', admin_until: null, online: false, runners: [] })
+      return json(201, { name: body.name, token: `pitwall_m_${body.name}_secret` })
+    }
+    if (path === '/api/board' && req.method === 'GET') return json(200, boardDoc, { etag: '"v1"' })
+    if (path === '/api/board' && req.method === 'PUT') return json(200, {}, { etag: '"v2"' })
+    if (path === '/api/sessions' && req.method === 'GET') return json(200, sessionsDoc)
+    if (path === '/api/sessions' && req.method === 'POST') {
+      const body = await readBody()
+      startedLog.push(body)
+      return json(201, {
+        id: `s-new-${startedLog.length}`,
+        agent: body.agent,
+        pid: 1003,
+        status: 'idle',
+        exit_code: null,
+        started_ms: Date.now(),
+        quiet_ms: 0,
+        owner: currentUser.name,
+        runner: `${currentUser.name}/laptop`,
+        host: 'laptop',
+        online: true,
+      })
+    }
+    if (path.startsWith('/api/sessions/') && path.endsWith('/input') && req.method === 'POST') {
+      const sid = path.split('/')[3]
+      inputLog.push({ sid, body: await readBody() })
+      res.writeHead(204)
+      res.end()
+      return
+    }
+    if (path === '/api/projects') return json(200, { current: { path: '/home/besir/app', name: 'app', home: true }, projects: [{ path: '/home/besir/app', name: 'app', home: true }] })
+    if (path === '/api/projects/open' && req.method === 'POST') {
+      const body = await readBody()
+      openedProject = body.path
+      return json(200, { path: body.path, name: body.path.split('/').pop() })
+    }
+    if (path === '/api/fs/dirs') {
+      const dir = url.searchParams.get('path') || '/home/besir'
+      if (dir === '/home/besir') {
+        return json(200, {
+          path: '/home/besir',
+          parent: '/home',
+          dirs: [
+            { name: 'pitwall', path: '/home/besir/pitwall', git: true },
+            { name: 'notes', path: '/home/besir/notes', git: false },
+          ],
+        })
+      }
+      return json(200, { path: dir, parent: '/home/besir', dirs: [] })
+    }
+    if (path === '/api/agents') return json(200, [])
+    if (path === '/api/tasks') return json(200, { tasks: [], problems: [], off: true })
+    if (path === '/api/docs') return json(200, { notes: [], off: true })
+    if (path === '/api/loops') return json(200, { loops: [] })
+    if (path === '/api/usage') return json(200, { since_ms: 0, now_ms: Date.now(), agents: [] })
+    if (path === '/api/desk') return json(200, { asks: [] })
+    return json(404, { error: 'not found' })
+  }
+
+  const file = path === '/' ? join(dist, 'index.html') : join(dist, path.slice(1))
+  try {
+    const content = readFileSync(file)
+    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' })
+    res.end(content)
+  } catch {
+    res.writeHead(404)
+    res.end('not found')
+  }
+})
+
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const port = server.address().port
+const baseUrl = `http://127.0.0.1:${port}`
+const browser = await chromium.launch({ headless: true })
+
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await page.goto(baseUrl)
+
+  // 1. Login screen appears on 401; wrong token shows error.
+  await page.getByTestId('login-screen').waitFor()
+  await page.getByTestId('login-token').fill('wrong')
+  await page.getByTestId('login-submit').click()
+  await page.getByTestId('login-error').waitFor()
+  console.log('✓ 401 shows login screen and wrong token shows error')
+
+  // 2. Valid member login shows board and topbar identity.
+  await page.getByTestId('login-token').fill('tok-besir')
+  await page.getByTestId('login-submit').click()
+  await until('me chip visible', async () => (await page.getByTestId('me-chip').innerText()).includes('Bəşir'))
+  console.log('✓ Member login opens board and shows display name in topbar')
+
+  // 3. Other member's card has owner, view-only, and offline badges; own card does not.
+  const cards = page.locator('[data-testid="terminal-card"]')
+  await until('two cards', async () => (await cards.count()) === 2)
+  const besirCard = cards.nth(0)
+  const omerCard = cards.nth(1)
+  await omerCard.getByTestId('card-owner').waitFor()
+  await omerCard.getByTestId('card-readonly').waitFor()
+  await omerCard.getByTestId('card-offline').waitFor()
+  if ((await besirCard.getByTestId('card-readonly').count()) !== 0) fail('own card should not be read-only')
+  console.log('✓ Other member card shows owner, view-only, and disconnected badges')
+
+  // 3b. Duplicate own card sends card name and worktree to POST /api/sessions.
+  await besirCard.getByTestId('card-duplicate').click({ force: true })
+  await until('session started', async () => startedLog.length === 1)
+  if (!startedLog[0].name) fail(`POST /api/sessions missing name: ${JSON.stringify(startedLog[0])}`)
+  if (startedLog[0].worktree !== true) fail(`POST /api/sessions expected worktree=true: ${JSON.stringify(startedLog[0])}`)
+  console.log(`✓ POST /api/sessions receives card name («${startedLog[0].name}») and worktree=true`)
+
+  // 4. Mission map shows owner and offline status.
+  await page.getByTestId('mission-toggle').click()
+  await page.getByTestId('mission').waitFor()
+  await page.getByTestId('mission-offline').waitFor()
+  console.log('✓ Mission map shows owner and offline status')
+
+  // 5. Directory picker in HomeScreen navigates and opens a .git folder.
+  await page.getByTestId('home-button').click()
+  await page.getByTestId('dir-picker').waitFor()
+  await page.getByTestId('dir-git').waitFor()
+  await page.locator('[data-testid="dir-entry"][data-path="/home/besir/pitwall"] [data-testid="dir-open"]').click()
+  await until('project opened', async () => openedProject === '/home/besir/pitwall')
+  console.log('✓ Directory picker lists .git folders and opens selected path')
+
+  // 6. Logout returns to login screen; root login unlocks Members panel and agent write access.
+  await page.getByTestId('logout-button').click()
+  await page.getByTestId('login-screen').waitFor()
+  await page.getByTestId('login-token').fill('tok-root')
+  await page.getByTestId('login-submit').click()
+  await until('root me chip', async () => (await page.getByTestId('me-chip').innerText()).includes('k4'))
+  if ((await omerCard.getByTestId('card-readonly').count()) !== 0) fail('root should be able to write to another member agent card')
+
+  await page.getByTestId('members-open').click()
+  await page.getByTestId('members-panel').waitFor()
+  await page.getByTestId('member-add-name').fill('eli')
+  await page.getByTestId('member-add-display').fill('Əli')
+  await page.getByTestId('member-add-submit').click()
+  await page.getByTestId('member-token-box').waitFor()
+  const tok = await page.getByTestId('member-token-value').innerText()
+  if (!tok.includes('pitwall_m_eli_secret')) fail(`unexpected token: ${tok}`)
+  await page.getByTestId('runner-cmd-linux').waitFor()
+  await page.getByTestId('runner-cmd-windows').waitFor()
+  console.log('✓ Logout, root agent write access, and Members panel add + token + runner commands verified')
+} finally {
+  await browser.close()
+  server.close()
+}

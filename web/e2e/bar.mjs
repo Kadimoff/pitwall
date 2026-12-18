@@ -12,6 +12,7 @@ await scenario('bar', Number(process.env.ORCH_E2E_PORT ?? 7783), async ({ page, 
   const cards = page.locator('[data-testid="terminal-card"]')
 
   await page.getByTestId('empty').waitFor()
+  await page.getByTestId('mascot-toggle').click()
   const orb = await page.getByTestId('orb').evaluate((el) => ({
     self: getComputedStyle(el).animationName,
     spin: getComputedStyle(el, '::before').animationName,

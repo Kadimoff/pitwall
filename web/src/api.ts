@@ -24,7 +24,43 @@ export type SessionInfo = {
    * Older servers omit it.
    */
   tools?: 'yes' | 'waiting' | 'no' | 'off'
+  /** Server mode: member who owns this session, its runner id, host, and whether the runner is online. */
+  owner?: string
+  runner?: string
+  host?: string
+  online?: boolean
 }
+
+export type Role = 'root' | 'admin' | 'member'
+
+export type MeInfo = {
+  mode: 'local' | 'server'
+  name: string
+  display: string
+  role: Role
+  admin_until?: number | null
+}
+
+export type RunnerInfo = {
+  id: string
+  host: string
+  os: string
+  agents: string[]
+}
+
+export type MemberInfo = {
+  name: string
+  display: string
+  role: Role
+  admin_until: number | null
+  online: boolean
+  runners: RunnerInfo[]
+}
+
+export type CreatedMember = { name: string; token: string }
+
+export type DirEntry = { name: string; path: string; git: boolean }
+export type DirListing = { path: string; parent: string | null; dirs: DirEntry[]; truncated?: boolean }
 
 export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'done'
 
@@ -81,7 +117,7 @@ export type UsageTokens = { input: number; output: number; cache_read: number; c
 export type UsageHour = UsageTokens & { h: number }
 export type UsageLimit = { used_percent: number; window_minutes?: number; resets_ms?: number }
 export type UsageAgent = {
-  agent: 'claude' | 'codex' | 'agy'
+  agent: 'claude' | 'codex' | 'agy' | 'opencode'
   /** Whether the log gives tokens; agy's gives prompts only. */
   tokens: boolean
   found: boolean
@@ -95,7 +131,7 @@ export type UsageReport = { since_ms: number; now_ms: number; agents: UsageAgent
 
 /** A repo the board works on (`/api/projects`, T-066). */
 export type ProjectInfo = { path: string; name: string; home?: boolean; opened_ms?: number }
-export type ProjectListing = { current: ProjectInfo; projects: ProjectInfo[] }
+export type ProjectListing = { current: ProjectInfo | null; projects: ProjectInfo[] }
 
 let boardProject: string | null = null
 /** The project this page's board belongs to. Saves name it, so a page left
@@ -138,9 +174,33 @@ export type DeskAsk = {
 }
 
 export const api = {
+  me: () => call<MeInfo>('GET', '/api/me'),
+  login: (token: string) => call<{ name: string; display: string; role: Role }>('POST', '/api/login', { token }),
+  logout: () => call<void>('POST', '/api/logout'),
+  members: () => call<MemberInfo[]>('GET', '/api/members'),
+  addMember: (name: string, display: string) => call<CreatedMember>('POST', '/api/members', { name, display }),
+  rotateMemberToken: (name: string) => call<CreatedMember>('POST', `/api/members/${encodeURIComponent(name)}/token`),
+  setMemberAdmin: (name: string, minutes: number | null) => call<void>('POST', `/api/members/${encodeURIComponent(name)}/admin`, { minutes }),
+  deleteMember: (name: string) => call<void>('DELETE', `/api/members/${encodeURIComponent(name)}`),
+  fsDirs: (path = '', runner?: string) =>
+    call<DirListing>('GET', `/api/fs/dirs?path=${encodeURIComponent(path)}${runner ? `&runner=${encodeURIComponent(runner)}` : ''}`),
   sessions: () => call<SessionInfo[]>('GET', '/api/sessions'),
-  start: (agent: string, cols: number, rows: number, { yolo = false, resume = false } = {}) =>
-    call<SessionInfo>('POST', '/api/sessions', { agent, cols, rows, ...(yolo ? { yolo } : {}), ...(resume ? { resume } : {}) }),
+  start: (
+    agent: string,
+    cols: number,
+    rows: number,
+    { yolo = false, resume = false, runner, worktree, name }: { yolo?: boolean; resume?: boolean; runner?: string; worktree?: boolean; name?: string } = {},
+  ) =>
+    call<SessionInfo>('POST', '/api/sessions', {
+      agent,
+      cols,
+      rows,
+      ...(yolo ? { yolo } : {}),
+      ...(resume ? { resume } : {}),
+      ...(runner ? { runner } : {}),
+      ...(worktree !== undefined ? { worktree } : {}),
+      ...(name ? { name } : {}),
+    }),
   close: (id: string) => call<void>('DELETE', `/api/sessions/${encodeURIComponent(id)}`),
   input: (id: string, text: string, enter = true) => {
     // What comes after this line is its answer (the output viewer, T-075).

@@ -74,13 +74,34 @@ Sonra brauzerdə `http://127.0.0.1:7777` aç.
 ### `pitwall serve` bayraqları
 | Bayraq | Default | Nə edir |
 |---|---|---|
-| `--local` | — | Yalnız `127.0.0.1`-də dinləyir, giriş yoxdur. Server rejimi olana qədər məcburidir. |
+| `--local` | — | Lokal rejim: yalnız `127.0.0.1`-də dinləyir, giriş yoxdur. `--local` və ya `--public-url`-dan biri məcburidir. |
+| `--public-url <URL>` | env `PITWALL_PUBLIC_URL` | Server rejimi (komanda serveri): girişlə, üzvlərlə, runner-lərlə. Bax «Komanda serveri» aşağıda. |
+| `--data <DIR>` | env `PITWALL_DATA` | Server rejimində bütün vəziyyətin qovluğu: `team.json`, lövhə, `agents.yaml`, vault. |
+| `--listen <ADDR>` | env `PITWALL_LISTEN`, `0.0.0.0:7777` | Server rejimində dinlənilən ünvan. |
 | `--port <PORT>` | `7777` | Port |
 | `--web-dir <DIR>` | `web/dist` | Lövhənin build olunmuş faylları. Qovluq yoxdursa, binarın içindəki lövhə verilir (§5.24). |
 | `--tasks <DIR>` | `obsidian/Tapşırıqlar` | Tapşırıq qovluğu. Onun valideyni «Sənədlər» panelinin vault-udur. |
 | `--journal <DIR>` | `obsidian/Jurnal` | Hər status keçidi günün jurnal faylına yazılır |
 | `--board <FILE>` | `.pitwall/board.canvas` | Lövhənin vəziyyəti (JSON Canvas) |
 | `--agents <FILE>` | `~/.config/pitwall/agents.yaml` | Agentlərin tokenləri və rolları |
+
+### Komanda serveri (server rejimi)
+Komanda bir serverdə işləyir, hər üzvün terminalları isə öz kompüterində açılır (D-014, D-015, D-016). Ətraflı müqavilə: [`docs/server-rejimi.md`](server-rejimi.md). Coolify-da qurulum: [`docs/coolify.md`](coolify.md).
+
+- **Server.** Bunu işlədir: `PITWALL_ROOT=k4 PITWALL_ROOT_TOKEN=<gizli> pitwall serve --public-url https://board.example.com --data /data`. Lövhə, tapşırıqlar və üzvlər `/data`-dadır. Server terminal açmır.
+- **Runner.** Hər üzv öz kompüterində `pitwall-runner`-i işlədir (Linux və Windows). O, `wss://…/ws/runner`-ə üzvün tokeni ilə qoşulur və onun terminallarını yerli olaraq açır. Server yenidən başlayanda terminallar ölmür: runner yenidən qoşulur və ekranı geri göndərir.
+- **Rollar.**
+  - `root` (env-dən, həmişə Main) hamını görür.
+  - `admin`-i root müvəqqəti verir.
+  - `member` yalnız öz workspace-ini (`ws-<ad>`) və terminallarını görür.
+  - Root workspace-ləri birləşdirəndə üzvlər bir-birinin kartlarını görür, amma başqasının terminalına yazmaq olmur. Root yalnız agent kartlarına yaza bilər, shell-lərə yox.
+- **Giriş.**
+  - Hər üzvün tokeni var (`pitwall_m_…`). Root onu «Üzvlər» panelində yaradır. Serverdə yalnız tokenin SHA-256-sı saxlanır.
+  - Brauzer `HttpOnly; Secure; SameSite=Strict` cookie alır, proqramlar `Authorization: Bearer` göndərir.
+- **Bir qovluqda qarışmadan.**
+  - Hər agent kartı öz git worktree-sində işləyir: `<repo>/.pitwall/worktrees/<kart>`, branch `pitwall/<üzv>/<kart>`. Üzvün öz checkout-u dəyişmir.
+  - Tapşırıqlarda agent `claude@besir` kimi görünür. `claim_task` eyni faylları paralel götürməyə icazə vermir.
+- **Qovluq seçici.** «Layihələr»də yol əl ilə yazılmır: qovluqlar üzvün öz kompüterindən, runner vasitəsilə göstərilir.
 
 ### Digər əmrlər
 | Əmr | Nə edir |
@@ -271,6 +292,7 @@ Tam siyahını sağ paneldəki klaviatura düyməsi göstərir.
 | Səs dili | Mikrofonla yazmağın dili: `az-AZ`, `tr-TR`, `en-US`, `ru-RU` |
 | Səs tanıma | Mühərrik: «Avtomatik» (brauzer dinləyə bilirsə brauzer, yoxsa Whisper), «Brauzer», «Whisper» ([§5.26](#526-whisper-ilə-səslə-yazmaq-t-106)). Altında indiki mühərrik və ya nəyin çatmadığı yazılır. |
 | Tema | Yuxarı paneldəki düymə: açıq və ya tünd |
+| Maskot | Yuxarı paneldəki pişik düyməsi (`orch.mascot`): açıq olanda əmr sətrində Kitty görünür, söndürüləndə klassik orb qayıdır |
 
 Bu seçimlər brauzerin `localStorage`-ında `orch.*` açarları ilə saxlanılır.
 
@@ -566,6 +588,28 @@ Firefox və LibreWolf-da Web Speech yoxdur. Orada mikrofon səsi yazır, `pitwal
   - `web/e2e/whisper.mjs`: brauzerin tanıması silinir, mikrofon osilator tonudur, `ffmpeg` realdır, `whisper-cli` saxta skriptdir.
   - Ardıcıllıq: model yoxdursa mikrofon sönülüdür. Model qoyulanda ayarlar «İndi: Whisper (lokal, small modeli)» deyir. Ton və sükut yazını özü dayandırır, «salam dünya» «@Backend»-in arxasına düşür, `-l az` gedir, `-ac` getmir. İkinci klik dayandırır. İngiliscə seçiləndə `-l en` gedir. Whisper düşəndə səbəb göstərilir. Sükut serverə getmir.
   - Rust testləri: dil kodu, alətlərin axtarışı və çatmayanın adı, işarələrin silinməsi, düşən alətin səbəbi.
+
+### 5.27 Kitty maskotu və Thread söhbəti (T-139, T-140, T-141)
+Əmr sətrinin solundakı orb-un yerində `<kitty-2d>` veb komponenti (`web/src/vendor/kitty2d.js`, lisenziyası insan qərarını gözləyir) Main-in canlı vəziyyətini göstərir; klikləmək Thread panelini açır.
+
+- **Vəziyyət maşını (`web/src/mainMood.ts`):**
+
+| Vəziyyət | Nə zaman görünür | `aria-label` |
+|---|---|---|
+| `sleep` | Aktiv workspace-də Main kartı yoxdur və ya «Hamısını dayandır» basılıb | `Main: yatır` |
+| `thinking` | Main-ə əmr göndərilib, hələ agent açmayıb | `Main: düşünür` |
+| `working` | Main `spawn_agent` çağırıb və açdığı agentlər işləyir | `Main: işləyir` |
+| `debug` | Main `read_terminal` çağırıb (~4 s, sonra əvvəlki vəziyyətə qayıdır) | `Main: yoxlayır` |
+| `success` | Main-in açdığı agentlərin hamısı bitib və ya hesabat verib (~3 s, sonra `idle`) | `Main: bitirdi` |
+| `error` | Main-in agenti xəta ilə çıxıb və ya Main «ALƏTSİZ»-dir | `Main: xəta` |
+| `idle` | Main hazırdır, qalan hallar | `Main: hazırdır` |
+
+- **Thread söhbəti (`web/src/components/Thread.tsx`, `web/src/thread.css`):**
+  - Başlıqda böyük Kitty və bir sətirlik canlı vəziyyət görünür (məs. «3 agent işləyir: Backend, Frontend, Test», «Hamısı bitdi», «Sual gözləyir»).
+  - İnsanın əmrləri sağda qabarcıq, agent hesabatları solda nişan və `done`/`waiting`/`exited` ikonu ilə qruplaşır («N hesabat» açılıb-bağlanır), saat ayırıcıları və boş vəziyyət var.
+  - Main `ask_human` çağıranda sual həm zəngin altında, həm də Thread-də cavab düymələri və mətn sahəsi olan kart kimi görünür; birindən cavablananda və ya bağlananda o biri də sinxron bağlanır.
+- **Ayar (`TopBar.tsx`):** tema düyməsinin yanındakı «Maskot» açarı (`orch.mascot` `localStorage`-da) söndürüləndə əmr sətrində klassik `.orb` qayıdır.
+- **Yoxlama:** `web/e2e/kitty.mjs` (vəziyyət keçidləri, Thread başlığı, `ask_human` kartı, Maskot açarı), `web/e2e/thread.mjs` (sağ/sol söhbət, qruplaşma, filtrlər, tünd/açıq tema), `web/e2e/theme.mjs` (açıq temada Maskot düyməsi və Thread başlıq/status kontrastı ≥ 3:1).
 
 ---
 
@@ -900,11 +944,16 @@ npm --prefix web run e2e                               # 54 Playwright ssenarisi
 | İstifadə paneli «Loglar oxunur…» deyir | İlk oxuma: loglar böyükdür | Bir neçə saniyə gözlə; sonra keşdən oxunur |
 | İstifadə etiketi görünmür | CLI-ın logu yoxdur və ya son 14 gündə işlənməyib | Paneldə «Log tapılmadı» yazısına bax |
 | Disk dolur | `target/debug` böyüyür | `cargo clean` və ya `target/debug/incremental`-ı sil |
+| Lövhə «Runner qoşulmayıb» deyir, terminal açılmır (`409`) | Üzvün kompüterində `pitwall-runner` işləmir | Üzvlər panelindəki əmrlə runner-i işə sal: `pitwall-runner --server https://…`, token `runner.toml`-da |
+| Runner «refused» deyib çıxır | Token səhvdir, yenilənib və ya üzv silinib | Root «Üzvlər»də tokeni yeniləyir, üzv onu `runner.toml`-a yazır |
 
 ---
 
 ## 16. Məhdudiyyətlər
-- Yalnız lokal rejim var: giriş, çox istifadəçi və uzaq server yoxdur.
+- Server rejimində:
+  - Windows runner-ində «dayandır» və «davam et» siqnalları yoxdur (server `400` qaytarır);
+  - runner prosesi dayananda onun terminalları da bağlanır, yalnız server restart-ından sağ çıxırlar;
+  - worktree-lər avtomatik silinmir (`git worktree remove` ilə əl ilə).
 - Lövhə alətləri üçün səhifə açıq olmalıdır.
 - Hələ yoxdur:
   - Agentin özünün loop yaratması (MCP) və loop-ların server yenidən başlayanda saxlanması;

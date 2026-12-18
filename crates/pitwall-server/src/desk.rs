@@ -10,8 +10,13 @@
 //! `read_terminal` asks the page only which session a card name stands for,
 //! then reads the screen here, from the session's recent output, so it works
 //! for cards the page is not showing.
+//!
+//! In server mode each member has their own pages: an ask goes to the page
+//! of the member whose terminal made the call (the session's owner; else the
+//! member in the agent's name, `claude@besir`; else root), and «the board is
+//! not open» means that member's.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -49,17 +54,25 @@ pub struct Ask {
 
 struct Open {
     ask: Ask,
+    /// Whose pages may take it; `None`: any (local mode).
+    member: Option<String>,
     taken: bool,
     reply: oneshot::Sender<Result<String, String>>,
+}
+
+/// The pages of one member (or, in local mode, all pages).
+#[derive(Default)]
+struct Pages {
+    /// Polls waiting now; while one waits a page is there.
+    polling: usize,
+    last_poll: Option<Instant>,
 }
 
 #[derive(Default)]
 struct Inner {
     next: u64,
     open: VecDeque<Open>,
-    /// Polls waiting now; while one waits a page is there.
-    polling: usize,
-    last_poll: Option<Instant>,
+    pages: HashMap<Option<String>, Pages>,
 }
 
 #[derive(Default)]
@@ -73,27 +86,32 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Counts a poll as waiting until it is dropped (answered or cancelled).
-struct Polling<'a>(&'a Desk);
+struct Polling<'a>(&'a Desk, Option<String>);
 
 impl Drop for Polling<'_> {
     fn drop(&mut self) {
         let mut inner = lock(&self.0.inner);
-        inner.polling -= 1;
-        inner.last_poll = Some(Instant::now());
+        let pages = inner.pages.entry(self.1.take()).or_default();
+        pages.polling -= 1;
+        pages.last_poll = Some(Instant::now());
     }
 }
 
 impl Desk {
-    fn page_there(inner: &Inner) -> bool {
-        inner.polling > 0 || inner.last_poll.is_some_and(|at| at.elapsed() < PAGE_GONE)
+    fn page_there(inner: &Inner, member: Option<&str>) -> bool {
+        inner
+            .pages
+            .get(&member.map(str::to_string))
+            .is_some_and(|pages| pages.polling > 0 || pages.last_poll.is_some_and(|at| at.elapsed() < PAGE_GONE))
     }
 
-    /// Hands `tool` to a page and waits for its answer.
-    pub async fn ask(&self, caller: &BoardCaller, tool: &str, args: Value, timeout: Duration) -> Result<String, String> {
+    /// Hands `tool` to a page of `member` (server mode; `None`: any page)
+    /// and waits for its answer.
+    pub async fn ask_for(&self, member: Option<&str>, caller: &BoardCaller, tool: &str, args: Value, timeout: Duration) -> Result<String, String> {
         let (reply, answer) = oneshot::channel();
         let id = {
             let mut inner = lock(&self.inner);
-            if !Self::page_there(&inner) {
+            if !Self::page_there(&inner, member) {
                 return Err("the board is not open in a browser: ask the person to open Pitwall's page, then try again".into());
             }
             inner.next += 1;
@@ -105,7 +123,7 @@ impl Desk {
                 session: caller.session.clone(),
                 args,
             };
-            inner.open.push_back(Open { ask, taken: false, reply });
+            inner.open.push_back(Open { ask, member: member.map(str::to_string), taken: false, reply });
             id
         };
         self.changed.notify_waiters();
@@ -119,11 +137,13 @@ impl Desk {
         }
     }
 
-    /// The asks no page has taken yet, waiting up to `wait` for one; they
-    /// are this page's now. Empty when the wait runs out.
-    pub async fn poll(&self, wait: Duration) -> Vec<Ask> {
-        lock(&self.inner).polling += 1;
-        let _polling = Polling(self);
+    /// The asks for `member` (server mode; `None`: all) no page has taken
+    /// yet, waiting up to `wait` for one; they are this page's now. Empty
+    /// when the wait runs out.
+    pub async fn poll_for(&self, member: Option<&str>, wait: Duration) -> Vec<Ask> {
+        let member = member.map(str::to_string);
+        lock(&self.inner).pages.entry(member.clone()).or_default().polling += 1;
+        let _polling = Polling(self, member.clone());
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             // Registered before looking, so an ask made in between still wakes us.
@@ -135,7 +155,7 @@ impl Desk {
                 let fresh: Vec<Ask> = inner
                     .open
                     .iter_mut()
-                    .filter(|open| !open.taken)
+                    .filter(|open| !open.taken && open.member == member)
                     .map(|open| {
                         open.taken = true;
                         open.ask.clone()
@@ -151,11 +171,12 @@ impl Desk {
         }
     }
 
-    /// The page's answer to ask `id`. False if there is no such open ask.
-    pub fn answer(&self, id: u64, result: Result<String, String>) -> bool {
+    /// The answer of a page of `member` to ask `id`. False if there is no
+    /// such open ask for them.
+    pub fn answer_for(&self, member: Option<&str>, id: u64, result: Result<String, String>) -> bool {
         let open = {
             let mut inner = lock(&self.inner);
-            let Some(index) = inner.open.iter().position(|open| open.ask.id == id) else {
+            let Some(index) = inner.open.iter().position(|open| open.ask.id == id && open.member.as_deref() == member) else {
                 return false;
             };
             inner.open.remove(index)
@@ -168,20 +189,36 @@ impl Desk {
 pub struct DeskBoard {
     pub desk: Arc<Desk>,
     pub sessions: Arc<Sessions>,
+    /// Server mode: root's name, whose pages take the asks of agents
+    /// without a member. `None`: local mode, any page takes any ask.
+    pub root: Option<String>,
+}
+
+impl DeskBoard {
+    /// Whose pages take `caller`'s asks: the owner of its terminal, else the
+    /// member in its name (`claude@besir`), else root. `None` in local mode.
+    fn member_of(&self, caller: &BoardCaller) -> Option<String> {
+        let root = self.root.as_ref()?;
+        let owner = caller.session.as_deref().and_then(|id| self.sessions.get(id)).and_then(|live| live.owner().map(str::to_string));
+        let named = caller.agent.split_once('@').map(|(_, member)| member.to_string());
+        Some(owner.or(named).unwrap_or_else(|| root.clone()))
+    }
 }
 
 impl Board for DeskBoard {
     fn call(&self, caller: BoardCaller, tool: &'static str, args: Value) -> BoardFuture<'_> {
         Box::pin(async move {
+            let member = self.member_of(&caller);
+            let member = member.as_deref();
             if tool != "read_terminal" {
-                return self.desk.ask(&caller, tool, args, ASK_TIMEOUT).await;
+                return self.desk.ask_for(member, &caller, tool, args, ASK_TIMEOUT).await;
             }
             let lines = args
                 .get("lines")
                 .and_then(Value::as_u64)
                 .map_or(SCREEN_LINES, |n| (n as usize).clamp(1, SCREEN_LINES_MAX));
             let name = args.get("name").cloned().unwrap_or(Value::Null);
-            let session = self.desk.ask(&caller, "resolve", json!({ "name": name }), ASK_TIMEOUT).await?;
+            let session = self.desk.ask_for(member, &caller, "resolve", json!({ "name": name }), ASK_TIMEOUT).await?;
             let live = self
                 .sessions
                 .get(session.trim())
@@ -206,7 +243,7 @@ mod tests {
     #[tokio::test]
     async fn without_a_page_an_ask_fails_at_once() {
         let desk = Desk::default();
-        let err = desk.ask(&caller(), "board_status", json!({}), ASK_TIMEOUT).await.unwrap_err();
+        let err = desk.ask_for(None, &caller(), "board_status", json!({}), ASK_TIMEOUT).await.unwrap_err();
         assert!(err.contains("not open"), "{err}");
     }
 
@@ -216,19 +253,19 @@ mod tests {
         let page = {
             let desk = Arc::clone(&desk);
             tokio::spawn(async move {
-                let asks = desk.poll(Duration::from_secs(5)).await;
+                let asks = desk.poll_for(None, Duration::from_secs(5)).await;
                 assert_eq!(asks.len(), 1);
                 assert_eq!(asks[0].tool, "send_message");
                 assert_eq!(asks[0].session.as_deref(), Some("1-1"));
                 // A second page sees nothing: the ask is taken.
-                assert!(desk.poll(Duration::from_millis(50)).await.is_empty());
-                assert!(desk.answer(asks[0].id, Ok("sent".into())));
-                assert!(!desk.answer(asks[0].id, Ok("again".into())));
+                assert!(desk.poll_for(None, Duration::from_millis(50)).await.is_empty());
+                assert!(desk.answer_for(None, asks[0].id, Ok("sent".into())));
+                assert!(!desk.answer_for(None, asks[0].id, Ok("again".into())));
             })
         };
         // Let the page start polling.
         tokio::time::sleep(Duration::from_millis(50)).await;
-        let result = desk.ask(&caller(), "send_message", json!({"to": "x"}), ASK_TIMEOUT).await;
+        let result = desk.ask_for(None, &caller(), "send_message", json!({"to": "x"}), ASK_TIMEOUT).await;
         assert_eq!(result.as_deref(), Ok("sent"));
         page.await.unwrap();
     }
@@ -238,22 +275,51 @@ mod tests {
         let desk = Arc::new(Desk::default());
         let poller = {
             let desk = Arc::clone(&desk);
-            tokio::spawn(async move { desk.poll(Duration::from_secs(5)).await })
+            tokio::spawn(async move { desk.poll_for(None, Duration::from_secs(5)).await })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
         let err = desk
-            .ask(&caller(), "spawn_agent", json!({}), Duration::from_millis(100))
+            .ask_for(None, &caller(), "spawn_agent", json!({}), Duration::from_millis(100))
             .await
             .unwrap_err();
         assert!(err.contains("in time"), "{err}");
         let taken = poller.await.unwrap();
-        assert!(!desk.answer(taken[0].id, Ok("late".into())));
+        assert!(!desk.answer_for(None, taken[0].id, Ok("late".into())));
     }
 
     #[tokio::test]
     async fn a_page_that_stopped_polling_is_gone() {
         let desk = Desk::default();
-        lock(&desk.inner).last_poll = Some(Instant::now() - PAGE_GONE - Duration::from_secs(1));
-        assert!(desk.ask(&caller(), "board_status", json!({}), ASK_TIMEOUT).await.is_err());
+        lock(&desk.inner).pages.entry(None).or_default().last_poll = Some(Instant::now() - PAGE_GONE - Duration::from_secs(1));
+        assert!(desk.ask_for(None, &caller(), "board_status", json!({}), ASK_TIMEOUT).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn each_member_takes_only_their_own_asks() {
+        let desk = Arc::new(Desk::default());
+        let besir = BoardCaller { agent: "claude@besir".into(), session: None };
+        // Ömər's page is open, Bəşir's is not: Bəşir's agent hears so at once.
+        let omer_page = {
+            let desk = Arc::clone(&desk);
+            tokio::spawn(async move { desk.poll_for(Some("omer"), Duration::from_millis(300)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let err = desk.ask_for(Some("besir"), &besir, "board_status", json!({}), ASK_TIMEOUT).await.unwrap_err();
+        assert!(err.contains("not open"), "{err}");
+
+        let besir_page = {
+            let desk = Arc::clone(&desk);
+            tokio::spawn(async move {
+                let asks = desk.poll_for(Some("besir"), Duration::from_secs(5)).await;
+                assert_eq!(asks.len(), 1);
+                assert!(!desk.answer_for(Some("omer"), asks[0].id, Ok("not mine".into())), "another member cannot answer it");
+                assert!(desk.answer_for(Some("besir"), asks[0].id, Ok("done".into())));
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let result = desk.ask_for(Some("besir"), &besir, "board_status", json!({}), ASK_TIMEOUT).await;
+        assert_eq!(result.as_deref(), Ok("done"));
+        besir_page.await.unwrap();
+        assert!(omer_page.await.unwrap().is_empty(), "Ömər's page saw none of it");
     }
 }

@@ -1,0 +1,442 @@
+/* Thread chat panel: commands on the right, grouped agent reports on the left. */
+
+.thread-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.thread-kitty {
+  flex: none;
+  width: 54px;
+  max-height: 58px;
+  display: block;
+}
+
+.thread-hero-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.thread-hero-name {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.thread-status {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-header-slot:empty {
+  display: none;
+}
+
+.thread-header-slot {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.thread-list > li {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  animation: toast-in 200ms ease backwards;
+}
+
+.thread-divider {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.thread-divider::before,
+.thread-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.thread-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Right-aligned command bubble. */
+.thread-command {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  align-self: flex-end;
+  gap: 3px;
+  max-width: 82%;
+}
+
+.thread-command .thread-who {
+  max-width: 180px;
+  padding-right: 4px;
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.thread-bubble {
+  display: inline-flex;
+  flex: initial;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-radius: 12px 12px 3px 12px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.thread-bubble .thread-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.thread-bubble:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+}
+
+.thread-bubble svg {
+  opacity: 0.45;
+}
+
+.thread-bubble:hover svg {
+  opacity: 1;
+}
+
+.thread-command .thread-time {
+  padding-right: 4px;
+}
+
+/* Left-aligned grouped agent reports. */
+.thread-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: flex-start;
+  gap: 5px;
+  max-width: 90%;
+}
+
+.thread-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.thread-group-toggle:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.thread-group-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.thread-group-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.thread-group-dot.tone-done {
+  background: var(--ok);
+}
+
+.thread-group-dot.tone-waiting {
+  background: var(--warn);
+}
+
+.thread-group-dot.tone-exited {
+  background: var(--danger);
+}
+
+.thread-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+}
+
+.thread-report {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px 12px 12px 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.thread-report.tone-done {
+  border-color: color-mix(in srgb, var(--ok) 30%, var(--line));
+}
+
+.thread-report.tone-waiting {
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--line));
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface-2));
+  color: var(--text);
+}
+
+.thread-report.tone-exited {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface-2));
+}
+
+.thread-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--chip);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.thread-report-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.thread-report-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.thread-agent {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-tone-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--muted);
+}
+
+.tone-done .thread-tone-icon {
+  color: var(--ok);
+}
+
+.tone-waiting .thread-tone-icon {
+  color: var(--warn);
+}
+
+.tone-exited .thread-tone-icon {
+  color: var(--danger);
+}
+
+.thread-report-head .thread-time {
+  margin-left: auto;
+}
+
+.thread-report .thread-text {
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.thread-report.tone-waiting .thread-text {
+  color: var(--text);
+}
+
+.thread-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 28px 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.thread-empty-icon {
+  color: var(--muted);
+}
+
+/* Interactive ask_human question card inside Thread. */
+.thread-question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 48%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--warn) 9%, var(--surface-2));
+  color: var(--text);
+}
+
+.thread-question-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.thread-question-head .thread-tone-icon {
+  color: var(--warn);
+}
+
+.thread-question-head .thread-time {
+  margin-left: auto;
+}
+
+.thread-question-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.thread-question-dismiss:hover {
+  background: var(--chip);
+  color: var(--text);
+}
+
+.thread-question-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.thread-question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.thread-question-option {
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.thread-question-option:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.thread-question-form {
+  display: flex;
+  gap: 6px;
+}
+
+.thread-question-form input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.thread-question-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.thread-question-send:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

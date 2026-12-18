@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
-import { Bot, Feather, Goal, MousePointer2, SquareTerminal, Terminal, Waypoints } from 'lucide-react'
-import { AntigravityLogo, ClaudeLogo, CodexLogo, GeminiLogo, type AgentIcon } from './logos'
+import { Bot, Feather, Goal, MousePointer2, SquareTerminal, Waypoints } from 'lucide-react'
+import { AntigravityLogo, ClaudeLogo, CodexLogo, GeminiLogo, OpenCodeLogo, type AgentIcon } from './logos'
 import { L } from './i18n'
 
 /** An agent's id in the server's catalog (`GET /api/agents`), or `shell`. */
@@ -32,6 +32,7 @@ export const AGENTS: readonly Agent[] = [
   { id: 'claude', label: 'Claude Code', blurb: 'Plan, review, backend', icon: ClaudeLogo, tint: '#d97757', yolo: true, resume: true, found: true },
   { id: 'agy', label: 'Antigravity', blurb: 'Frontend (agy)', icon: AntigravityLogo, tint: '#3186ff', yolo: true, resume: true, found: true },
   { id: 'codex', label: 'Codex', blurb: 'Backend', icon: CodexLogo, tint: '#7a9dff', yolo: true, resume: true, found: true },
+  { id: 'opencode', label: 'OpenCode', blurb: 'OpenRouter & NVIDIA', icon: OpenCodeLogo, tint: '#efb45c', yolo: true, resume: true, found: true },
 ]
 
 /** How the other catalog agents look on the board. */
@@ -39,7 +40,7 @@ const LOOKS: Record<string, { icon: AgentIcon; tint: string; blurb: string }> = 
   gemini: { icon: GeminiLogo, tint: '#3186ff', blurb: 'Google Gemini CLI' },
   qwen: { icon: Waypoints, tint: '#a78bfa', blurb: 'Qwen Code' },
   cursor: { icon: MousePointer2, tint: '#d4d4d8', blurb: L('Cursor-un terminal agenti', "Cursor's terminal agent") },
-  opencode: { icon: Terminal, tint: '#efb45c', blurb: L('Açıq mənbəli terminal agenti', 'An open-source terminal agent') },
+  opencode: { icon: OpenCodeLogo, tint: '#efb45c', blurb: 'OpenRouter & NVIDIA' },
   goose: { icon: Feather, tint: '#c4e86b', blurb: L('Block-un açıq agenti', "Block's open agent") },
   aider: { icon: Goal, tint: '#4cc38a', blurb: L('Git ilə cüt proqramlaşdırma', 'Pair programming with git') },
 }

@@ -1,18 +1,27 @@
 //! Terminal sessions that outlive the browser page.
 //!
-//! Each session runs on its own PTY until it exits or is deleted. Its recent
-//! output is kept, so a page that comes back (after a refresh, or in another
-//! tab) sees the screen it left. Any number of sockets may watch a session.
-//! Its process finds its own id in `PITWALL_SESSION` (and `ORCH_SESSION`, the
-//! old name that agent configs from before the rename read), for the board tools.
+//! Each session runs until it exits or is deleted. Its recent output is kept,
+//! so a page that comes back (after a refresh, or in another tab) sees the
+//! screen it left. Any number of sockets may watch a session. Its process
+//! finds its own id in `PITWALL_SESSION` (and, here, `ORCH_SESSION`, the old
+//! name that agent configs from before the rename read), for the board tools.
+//!
+//! A session runs in one of two places, behind the same [`Live`]:
+//! - **local**: on a PTY of this server (local mode);
+//! - **remote**: on a member's runner (server mode, `runners.rs`). Input,
+//!   resizes, signals and stops go to the runner through whichever socket
+//!   it has now ([`Wire`]); its output and exit come back to [`Live::feed`]
+//!   and [`Live::finish`]. While the runner is away the session stays,
+//!   `online: false`, and typing into it fails.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
+use pitwall_proto::ToRunner;
 use pitwall_pty::{Output, Session, Signal, Size, Spec};
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -29,13 +38,35 @@ const EVENT_BUFFER: usize = 1024;
 /// How long to wait for the exit code once the terminal closes.
 const EXIT_CODE_WAIT: Duration = Duration::from_millis(500);
 
-/// Sessions running at once, so a stuck page cannot start processes forever.
+/// Sessions running at once (in server mode: per member), so a stuck page
+/// cannot start processes forever.
 pub const MAX_SESSIONS: usize = 64;
+
+/// How long after a runner came back its replayed output may still arrive
+/// (see [`Live::await_replay`]).
+const REPLAY_WINDOW: Duration = Duration::from_secs(5);
+
+/// What a terminal's screen starts over from: a full reset.
+const RESET: &[u8] = b"\x1bc";
 
 #[derive(Debug, Clone)]
 pub enum Event {
     Data(Bytes),
+    /// The whole history again, in place of what came before (a runner's
+    /// replay after the server restarted): a watcher starts its screen over.
+    Reset(Bytes),
     Exit(Option<u32>),
+}
+
+impl Event {
+    /// The bytes to send a watching terminal for this event; none for an exit.
+    pub fn bytes(&self) -> Option<Bytes> {
+        match self {
+            Self::Data(bytes) => Some(bytes.clone()),
+            Self::Reset(bytes) => Some([RESET, bytes].concat().into()),
+            Self::Exit(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -76,6 +107,18 @@ pub struct Info {
     pub quiet_ms: u64,
     /// Whether it has the board tools; `/api/sessions` fills it in.
     pub tools: Tools,
+    /// Server mode: the member who started it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Server mode: the runner it runs on (`besir/laptop`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
+    /// Server mode: that runner's computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Server mode: whether its runner is connected now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub online: Option<bool>,
 }
 
 struct State {
@@ -94,14 +137,59 @@ pub struct Flags {
     pub resumed: bool,
 }
 
+/// How remote sessions reach their runner: through whichever socket it has
+/// now. `runners.rs` implements it.
+pub trait Wire: Send + Sync {
+    /// Whether the runner is connected.
+    fn online(&self, runner: &str) -> bool;
+    /// Sends a message; fails while the runner is away or not keeping up.
+    /// A [`ToRunner::Stop`] for a runner that is away goes out when it is back.
+    fn send(&self, runner: &str, message: ToRunner) -> Result<(), String>;
+    /// Typed input for session `sid`.
+    fn input(&self, runner: &str, sid: &str, bytes: &[u8]) -> Result<(), String>;
+}
+
+/// Where a remote session runs.
+pub struct Remote {
+    /// The member who started it.
+    pub owner: String,
+    /// `member/host`.
+    pub runner: String,
+    pub host: String,
+    /// The folder it was started in, on the member's computer.
+    pub cwd: String,
+    /// The runner is on Windows: no stop or continue signals there.
+    pub windows: bool,
+    wire: Weak<dyn Wire>,
+    /// While a replay may still come (see [`Live::await_replay`]): the
+    /// output since the runner came back, and until when.
+    replay: Mutex<Option<(Vec<u8>, Instant)>>,
+}
+
+impl Remote {
+    pub fn new(owner: String, runner: String, host: String, cwd: String, windows: bool, wire: Weak<dyn Wire>) -> Self {
+        Self { owner, runner, host, cwd, windows, wire, replay: Mutex::new(None) }
+    }
+
+    fn send(&self, message: ToRunner) -> Result<(), String> {
+        let wire = self.wire.upgrade().ok_or("the server is stopping")?;
+        wire.send(&self.runner, message)
+    }
+}
+
+enum Backend {
+    /// `None` once stopped: dropping the session ends the process.
+    Local(Mutex<Option<Session>>),
+    Remote(Remote),
+}
+
 pub struct Live {
     pub id: String,
     pub agent: String,
     pub flags: Flags,
-    started: SystemTime,
+    started_ms: u64,
     pid: Option<u32>,
-    /// `None` once stopped: dropping the session ends the process.
-    session: Mutex<Option<Session>>,
+    backend: Backend,
     state: Mutex<State>,
     events: broadcast::Sender<Event>,
 }
@@ -118,7 +206,41 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+fn to_proto(signal: Signal) -> pitwall_proto::Signal {
+    match signal {
+        Signal::Interrupt => pitwall_proto::Signal::Interrupt,
+        Signal::Stop => pitwall_proto::Signal::Stop,
+        Signal::Continue => pitwall_proto::Signal::Continue,
+    }
+}
+
+/// What a runner that is away answers.
+const AWAY: &str = "the runner of this terminal is not connected";
+
 impl Live {
+    fn new(id: String, agent: String, flags: Flags, started_ms: u64, pid: Option<u32>, size: Size, backend: Backend) -> Self {
+        let (events, _) = broadcast::channel(EVENT_BUFFER);
+        Self {
+            id,
+            agent,
+            flags,
+            started_ms,
+            pid,
+            backend,
+            state: Mutex::new(State {
+                history: VecDeque::new(),
+                size,
+                last_output: Instant::now(),
+                exit: None,
+            }),
+            events,
+        }
+    }
+
     pub fn info(&self) -> Info {
         let state = lock(&self.state);
         let quiet = state.last_output.elapsed();
@@ -127,6 +249,7 @@ impl Live {
             None if quiet < ACTIVE_WINDOW => Status::Running,
             None => Status::Idle,
         };
+        let remote = self.remote();
         Info {
             id: self.id.clone(),
             agent: self.agent.clone(),
@@ -135,9 +258,34 @@ impl Live {
             exit_code: state.exit.flatten(),
             yolo: self.flags.yolo,
             resumed: self.flags.resumed,
-            started_ms: self.started.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64),
+            started_ms: self.started_ms,
             quiet_ms: quiet.as_millis() as u64,
             tools: Tools::Off,
+            owner: remote.map(|r| r.owner.clone()),
+            runner: remote.map(|r| r.runner.clone()),
+            host: remote.map(|r| r.host.clone()),
+            online: remote.map(|_| self.online()),
+        }
+    }
+
+    /// Where it runs, if on a runner.
+    pub fn remote(&self) -> Option<&Remote> {
+        match &self.backend {
+            Backend::Remote(remote) => Some(remote),
+            Backend::Local(_) => None,
+        }
+    }
+
+    /// The member who started it; `None` for a local session.
+    pub fn owner(&self) -> Option<&str> {
+        self.remote().map(|r| r.owner.as_str())
+    }
+
+    /// Whether its process can be reached now: always for a local session.
+    pub fn online(&self) -> bool {
+        match &self.backend {
+            Backend::Local(_) => true,
+            Backend::Remote(remote) => remote.wire.upgrade().is_some_and(|wire| wire.online(&remote.runner)),
         }
     }
 
@@ -150,11 +298,20 @@ impl Live {
         }
     }
 
-    /// Typed input. Fails once the process has ended.
+    /// Typed input. Fails once the process has ended, or while its runner is away.
     pub fn write(&self, bytes: impl Into<Vec<u8>>) -> Result<(), String> {
-        match &*lock(&self.session) {
-            Some(session) => session.write(bytes).map_err(|err| err.to_string()),
-            None => Err("the session has ended".into()),
+        match &self.backend {
+            Backend::Local(session) => match &*lock(session) {
+                Some(session) => session.write(bytes).map_err(|err| err.to_string()),
+                None => Err("the session has ended".into()),
+            },
+            Backend::Remote(remote) => {
+                if self.exited() {
+                    return Err("the session has ended".into());
+                }
+                let wire = remote.wire.upgrade().ok_or("the server is stopping")?;
+                wire.input(&remote.runner, &self.id, &bytes.into())
+            }
         }
     }
 
@@ -176,17 +333,30 @@ impl Live {
 
     pub fn resize(&self, size: Size) {
         lock(&self.state).size = size;
-        if let Some(session) = &*lock(&self.session)
-            && let Err(err) = session.resize(size)
-        {
+        let result = match &self.backend {
+            Backend::Local(session) => match &*lock(session) {
+                Some(session) => session.resize(size).map_err(|err| err.to_string()),
+                None => Ok(()),
+            },
+            Backend::Remote(remote) => remote.send(ToRunner::Resize { sid: self.id.clone(), cols: size.cols, rows: size.rows }),
+        };
+        if let Err(err) = result {
             tracing::warn!(id = %self.id, %err, "resize failed");
         }
     }
 
     pub fn signal(&self, signal: Signal) -> Result<(), String> {
-        match &*lock(&self.session) {
-            Some(session) => session.signal(signal).map_err(|err| err.to_string()),
-            None => Err("the session has ended".into()),
+        match &self.backend {
+            Backend::Local(session) => match &*lock(session) {
+                Some(session) => session.signal(signal).map_err(|err| err.to_string()),
+                None => Err("the session has ended".into()),
+            },
+            Backend::Remote(remote) => {
+                if !self.online() {
+                    return Err(AWAY.into());
+                }
+                remote.send(ToRunner::Signal { sid: self.id.clone(), signal: to_proto(signal) })
+            }
         }
     }
 
@@ -194,10 +364,91 @@ impl Live {
         lock(&self.state).exit.is_some()
     }
 
-    /// Ends the process; watchers get the exit event from the pump.
+    /// Output that came: into the history and out to watchers.
+    fn push(&self, bytes: Bytes) {
+        let mut state = lock(&self.state);
+        state.history.extend(bytes.iter());
+        let excess = state.history.len().saturating_sub(HISTORY_BYTES);
+        state.history.drain(..excess);
+        state.last_output = Instant::now();
+        // Sent under the lock, so `attach` never sees a chunk twice or not at all.
+        let _ = self.events.send(Event::Data(bytes));
+    }
+
+    /// The whole history, in place of the one kept.
+    fn replace(&self, bytes: &[u8]) {
+        let mut state = lock(&self.state);
+        let start = bytes.len().saturating_sub(HISTORY_BYTES);
+        state.history = bytes[start..].iter().copied().collect();
+        state.last_output = Instant::now();
+        let _ = self.events.send(Event::Reset(Bytes::copy_from_slice(&bytes[start..])));
+    }
+
+    /// The process ended; the first call counts.
+    pub fn finish(&self, code: Option<u32>) {
+        let mut state = lock(&self.state);
+        if state.exit.is_some() {
+            return;
+        }
+        state.exit = Some(code);
+        let _ = self.events.send(Event::Exit(code));
+        drop(state);
+        tracing::info!(id = %self.id, agent = %self.agent, ?code, "session ended");
+    }
+
+    /// Output from the session's runner.
+    ///
+    /// A runner that comes back sends what its terminals printed while it
+    /// was away, then their new output; a session this server did not know
+    /// (it restarted) also gets one frame with all the output the runner
+    /// keeps, asked for with `Replay`. Frames carry no mark of which is
+    /// which, but the replay always ends with everything sent since the
+    /// runner came back: while one may come, a frame that does takes the
+    /// history's place instead of adding to it, so nothing shows twice.
+    pub fn feed(&self, bytes: &[u8]) {
+        if let Some(remote) = self.remote() {
+            let mut replay = lock(&remote.replay);
+            if replay.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
+                *replay = None;
+            }
+            if let Some((since, _)) = replay.as_mut() {
+                if bytes.ends_with(since) {
+                    *since = bytes.to_vec();
+                    drop(replay);
+                    self.replace(bytes);
+                    return;
+                }
+                since.extend_from_slice(bytes);
+                if since.len() > pitwall_proto::HISTORY_BYTES {
+                    // Longer than any replay: it is not coming.
+                    *replay = None;
+                }
+            }
+        }
+        self.push(Bytes::copy_from_slice(bytes));
+    }
+
+    /// A replay of this session's output was asked for: see [`Live::feed`].
+    pub fn await_replay(&self) {
+        if let Some(remote) = self.remote() {
+            *lock(&remote.replay) = Some((Vec::new(), Instant::now() + REPLAY_WINDOW));
+        }
+    }
+
+    /// Ends the process; watchers get the exit event.
     fn stop(&self) {
-        let session = lock(&self.session).take();
-        drop(session);
+        match &self.backend {
+            Backend::Local(session) => {
+                let session = lock(session).take();
+                drop(session);
+            }
+            Backend::Remote(remote) => {
+                if let Err(err) = remote.send(ToRunner::Stop { sid: self.id.clone() }) {
+                    tracing::warn!(id = %self.id, %err, "stop not sent");
+                }
+                self.finish(None);
+            }
+        }
     }
 }
 
@@ -205,29 +456,30 @@ impl Live {
 /// the exit once the terminal closes.
 async fn pump(live: Arc<Live>, mut output: Output) {
     while let Some(chunk) = output.recv().await {
-        let bytes = Bytes::from(chunk);
-        let mut state = lock(&live.state);
-        state.history.extend(bytes.iter());
-        let excess = state.history.len().saturating_sub(HISTORY_BYTES);
-        state.history.drain(..excess);
-        state.last_output = Instant::now();
-        // Sent under the lock, so `attach` never sees a chunk twice or not at all.
-        let _ = live.events.send(Event::Data(bytes));
+        live.push(Bytes::from(chunk));
     }
-
+    let Backend::Local(session) = &live.backend else { return };
     let deadline = Instant::now() + EXIT_CODE_WAIT;
     let code = loop {
-        let code = lock(&live.session).as_mut().and_then(Session::try_exit_code);
+        let code = lock(session).as_mut().and_then(Session::try_exit_code);
         if code.is_some() || Instant::now() >= deadline {
             break code;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     };
-    let mut state = lock(&live.state);
-    state.exit = Some(code);
-    let _ = live.events.send(Event::Exit(code));
-    drop(state);
-    tracing::info!(id = %live.id, agent = %live.agent, ?code, "session ended");
+    live.finish(code);
+}
+
+/// A remote session as it is put in the table.
+pub struct RemoteStart {
+    pub id: String,
+    pub agent: String,
+    pub flags: Flags,
+    pub pid: Option<u32>,
+    pub size: Size,
+    /// Its start, ms since the epoch; `None`: now.
+    pub started_ms: Option<u64>,
+    pub remote: Remote,
 }
 
 pub struct Sessions {
@@ -240,47 +492,72 @@ pub struct Sessions {
 
 impl Default for Sessions {
     fn default() -> Self {
-        let run = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         Self {
             live: Mutex::new(BTreeMap::new()),
-            run,
+            run: now_ms(),
             next: AtomicU64::new(1),
         }
     }
 }
 
 impl Sessions {
-    /// Starts `spec` as a new session. Needs a Tokio runtime.
+    /// A session id no session of this or an earlier run of the server has.
+    pub fn new_id(&self) -> String {
+        format!("{:x}-{}", self.run, self.next.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Starts `spec` as a new session on this server. Needs a Tokio runtime.
     pub fn start(&self, agent: &str, flags: Flags, spec: &Spec) -> Result<Arc<Live>, String> {
         let mut live = lock(&self.live);
         if live.len() >= MAX_SESSIONS {
             return Err(format!("too many sessions (at most {MAX_SESSIONS}); close some first"));
         }
-        let id = format!("{:x}-{}", self.run, self.next.fetch_add(1, Ordering::Relaxed));
+        let id = self.new_id();
         let mut spec = spec.clone();
         spec.env.push(("PITWALL_SESSION".into(), id.clone().into()));
         spec.env.push(("ORCH_SESSION".into(), id.clone().into()));
         let (session, output) = Session::spawn(&spec).map_err(|err| err.to_string())?;
-        let (events, _) = broadcast::channel(EVENT_BUFFER);
-        let session = Arc::new(Live {
-            id: id.clone(),
-            agent: agent.into(),
+        let pid = session.pid();
+        let session = Arc::new(Live::new(
+            id.clone(),
+            agent.into(),
             flags,
-            started: SystemTime::now(),
-            pid: session.pid(),
-            session: Mutex::new(Some(session)),
-            state: Mutex::new(State {
-                history: VecDeque::new(),
-                size: spec.size,
-                last_output: Instant::now(),
-                exit: None,
-            }),
-            events,
-        });
+            now_ms(),
+            pid,
+            spec.size,
+            Backend::Local(Mutex::new(Some(session))),
+        ));
         live.insert(id.clone(), Arc::clone(&session));
         drop(live);
         tokio::spawn(pump(Arc::clone(&session), output));
-        tracing::info!(%id, %agent, yolo = flags.yolo, resumed = flags.resumed, pid = ?session.pid, "session started");
+        tracing::info!(%id, %agent, yolo = flags.yolo, resumed = flags.resumed, ?pid, "session started");
+        Ok(session)
+    }
+
+    /// Puts a session that runs on a runner in the table. Fails if the id is
+    /// taken, or its member has [`MAX_SESSIONS`] already.
+    pub fn insert_remote(&self, start: RemoteStart) -> Result<Arc<Live>, String> {
+        let mut live = lock(&self.live);
+        if live.contains_key(&start.id) {
+            return Err(format!("session {} exists", start.id));
+        }
+        let owned = live.values().filter(|l| l.owner() == Some(start.remote.owner.as_str())).count();
+        if owned >= MAX_SESSIONS {
+            return Err(format!("too many sessions (at most {MAX_SESSIONS}); close some first"));
+        }
+        let RemoteStart { id, agent, flags, pid, size, started_ms, remote } = start;
+        let runner = remote.runner.clone();
+        let session = Arc::new(Live::new(
+            id.clone(),
+            agent,
+            flags,
+            started_ms.unwrap_or_else(now_ms),
+            pid,
+            size,
+            Backend::Remote(remote),
+        ));
+        live.insert(id.clone(), Arc::clone(&session));
+        tracing::info!(%id, agent = %session.agent, %runner, ?pid, "remote session in place");
         Ok(session)
     }
 
@@ -288,9 +565,18 @@ impl Sessions {
         lock(&self.live).get(id).cloned()
     }
 
-    pub fn list(&self) -> Vec<Info> {
-        let live: Vec<_> = lock(&self.live).values().cloned().collect();
-        live.iter().map(|session| session.info()).collect()
+    pub fn all(&self) -> Vec<Arc<Live>> {
+        lock(&self.live).values().cloned().collect()
+    }
+
+    /// The sessions on `runner` (`member/host`).
+    pub fn of_runner(&self, runner: &str) -> Vec<Arc<Live>> {
+        self.all().into_iter().filter(|l| l.remote().is_some_and(|r| r.runner == runner)).collect()
+    }
+
+    /// The sessions `member` started.
+    pub fn of_owner(&self, member: &str) -> Vec<Arc<Live>> {
+        self.all().into_iter().filter(|l| l.owner() == Some(member)).collect()
     }
 
     /// Ends the process and forgets the session. False if there is none.
@@ -308,9 +594,101 @@ impl Sessions {
 }
 
 impl Drop for Sessions {
+    /// Local processes end with the server; remote ones stay on their runner
+    /// for the next run to find (`Hello.sessions`).
     fn drop(&mut self) {
         for session in lock(&self.live).values() {
-            session.stop();
+            if session.remote().is_none() {
+                session.stop();
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Away;
+
+    impl Wire for Away {
+        fn online(&self, _: &str) -> bool {
+            false
+        }
+        fn send(&self, _: &str, _: ToRunner) -> Result<(), String> {
+            Err(AWAY.into())
+        }
+        fn input(&self, _: &str, _: &str, _: &[u8]) -> Result<(), String> {
+            Err(AWAY.into())
+        }
+    }
+
+    fn remote(wire: &Arc<dyn Wire>) -> Arc<Live> {
+        let sessions = Sessions::default();
+        let start = RemoteStart {
+            id: "a-1".into(),
+            agent: "claude".into(),
+            flags: Flags::default(),
+            pid: Some(7),
+            size: Size::default(),
+            started_ms: Some(5),
+            remote: Remote::new("besir".into(), "besir/laptop".into(), "laptop".into(), "/home/besir/app".into(), false, Arc::downgrade(wire)),
+        };
+        sessions.insert_remote(start).unwrap()
+    }
+
+    fn history(live: &Live) -> String {
+        String::from_utf8(live.attach().history).unwrap()
+    }
+
+    #[test]
+    fn a_remote_session_says_where_it_runs() {
+        let wire: Arc<dyn Wire> = Arc::new(Away);
+        let live = remote(&wire);
+        let info = serde_json::to_value(live.info()).unwrap();
+        assert_eq!(info["owner"], "besir");
+        assert_eq!(info["runner"], "besir/laptop");
+        assert_eq!(info["host"], "laptop");
+        assert_eq!(info["online"], false);
+        assert_eq!(info["started_ms"], 5);
+        assert!(live.write("x").unwrap_err().contains("not connected"));
+        live.finish(Some(3));
+        live.finish(Some(4));
+        assert_eq!(live.info().exit_code, Some(3), "the first exit counts");
+        assert_eq!(live.write("x").unwrap_err(), "the session has ended");
+    }
+
+    #[test]
+    fn a_replay_takes_the_place_of_what_came_before_it() {
+        let wire: Arc<dyn Wire> = Arc::new(Away);
+        // The runner's missed output, then new output, then the replay of all of it.
+        let live = remote(&wire);
+        live.await_replay();
+        let mut events = live.attach().events;
+        live.feed(b"missed ");
+        live.feed(b"new ");
+        live.feed(b"before restart: missed new ");
+        assert_eq!(history(&live), "before restart: missed new ");
+        live.feed(b"after");
+        assert_eq!(history(&live), "before restart: missed new after");
+        assert!(matches!(events.try_recv(), Ok(Event::Reset(_))), "the first frame may be the replay");
+        assert!(matches!(events.try_recv(), Ok(Event::Data(_))));
+        match events.try_recv() {
+            Ok(event @ Event::Reset(_)) => assert!(event.bytes().unwrap().starts_with(RESET)),
+            other => panic!("not a reset: {other:?}"),
+        }
+
+        // The replay first: what comes after adds to it.
+        let live = remote(&wire);
+        live.await_replay();
+        live.feed(b"all of it ");
+        live.feed(b"then this");
+        assert_eq!(history(&live), "all of it then this");
+
+        // Without a replay asked for, nothing is taken for one.
+        let live = remote(&wire);
+        live.feed(b"ab");
+        live.feed(b"ab");
+        assert_eq!(history(&live), "abab");
     }
 }

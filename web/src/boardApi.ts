@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { AgentId } from './agents'
-import type { SessionInfo } from './api'
+import type { MeInfo, MemberInfo, SessionInfo } from './api'
 import type { GroupNode, ImageNode, InkNode, NoteNode, OrchestratorNode, TerminalNode } from './board'
 import type { Live } from './motion'
 import { L, lang } from './i18n'
@@ -88,6 +88,11 @@ export type BoardApi = {
   /** Runs a command typed into an orchestrator; true if it went out. */
   orchestrate: (orchestratorId: string, text: string) => Promise<boolean>
   refreshSessions: () => void
+  /** Current user and mode (`/api/me`), plus team members in server mode. */
+  me: MeInfo
+  members: readonly MemberInfo[]
+  /** Whether the current user may write to / control this terminal card. */
+  canWrite: (sessionId: string | null, agentId: string) => boolean
 }
 
 export const BoardApiContext = createContext<BoardApi | null>(null)

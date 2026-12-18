@@ -1,0 +1,51 @@
+/* Main's mascot Kitty in the command bar (T-139). */
+
+.kitty-btn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+
+.kitty-btn:hover,
+.kitty-btn.is-on {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.kitty-btn:active {
+  transform: scale(0.96);
+}
+
+.kitty-btn:focus-visible {
+  outline: 2px solid rgba(255, 122, 69, 0.7);
+  outline-offset: 2px;
+}
+
+.kitty-btn kitty-2d {
+  width: 38px;
+  max-height: 40px;
+  display: block;
+  pointer-events: none;
+}
+
+.mascot-toggle.is-on {
+  color: var(--accent-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kitty-btn {
+    transition: none;
+  }
+  .kitty-btn:active {
+    transform: none;
+  }
+}

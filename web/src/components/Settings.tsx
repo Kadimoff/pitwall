@@ -65,8 +65,8 @@ export function Settings({ yolo, onYolo }: Props) {
               <div className="setting-name">{L('Yolo rejimi', 'Yolo mode')}</div>
               <div className="setting-hint">
                 {L(
-                  'Yeni claude, agy və codex kartları hər addımda icazə soruşmadan başlayır. Shell-ə təsir etmir.',
-                  'New claude, agy and codex cards start without asking for permission at each step. Shells are not affected.',
+                  'Yeni claude, agy, codex və opencode kartları hər addımda icazə soruşmadan başlayır. Shell-ə təsir etmir.',
+                  'New claude, agy, codex and opencode cards start without asking for permission at each step. Shells are not affected.',
                 )}
               </div>
             </div>

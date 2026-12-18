@@ -95,3 +95,25 @@ export function GeminiLogo({ size, className }: IconProps) {
     </svg>
   )
 }
+
+/** OpenCode: the geometric frame with a nested core, in warm amber. */
+export function OpenCodeLogo({ size, className }: IconProps) {
+  const id = useId()
+  const s = box(size)
+  return (
+    <svg width={s} height={s} viewBox="0 0 24 24" className={className} aria-hidden data-logo="opencode">
+      <defs>
+        <linearGradient id={id} x1="2" x2="22" y1="2" y2="22" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#F5CA7B" />
+          <stop offset="1" stopColor="#E69D35" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3 5v8h8V8H8Zm2.5 2.5h3v3h-3v-3Z"
+        fill={`url(#${id})`}
+        fillRule="evenodd"
+        clipRule="evenodd"
+      />
+    </svg>
+  )
+}

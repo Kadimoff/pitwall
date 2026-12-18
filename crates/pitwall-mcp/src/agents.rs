@@ -19,7 +19,14 @@ const DEFAULT_AGENTS: &[(&str, &[Role])] = &[
     ("claude", &[Role::Planner, Role::Reviewer, Role::Backend]),
     ("agy", &[Role::Frontend]),
     ("codex", &[Role::Backend]),
+    ("opencode", &[Role::Backend]),
 ];
+
+/// The roles a fresh `agents.yaml` gives the agent `name`; `None` for a name
+/// it does not list.
+pub fn default_roles(name: &str) -> Option<&'static [Role]> {
+    DEFAULT_AGENTS.iter().find(|(n, _)| *n == name).map(|(_, roles)| *roles)
+}
 
 /// An authenticated agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,6 +177,60 @@ impl Agents {
         Ok(agents)
     }
 
+    /// Adds the agent `name` with `roles` and a fresh token to the
+    /// `agents.yaml` at `path`, keeping every other line as it is; for a file
+    /// from before that agent was listed (opencode). Does nothing if the
+    /// agent is there. The file is replaced whole and stays readable by the
+    /// owner only. Errors never contain a token.
+    pub fn add(path: &Path, name: &str, roles: &[Role]) -> io::Result<Self> {
+        let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", path.display()));
+        let text = std::fs::read_to_string(path)?;
+        let agents = Self::parse(&text).map_err(invalid)?;
+        if agents.token_of(name).is_some() {
+            return Ok(agents);
+        }
+        if !is_valid_agent_name(name) || roles.is_empty() {
+            return Err(invalid(format!("cannot add '{name}': a bad name or no roles")));
+        }
+        // Indent the new entry as the file indents its agents.
+        let indent = text
+            .lines()
+            .skip_while(|line| !line.starts_with("agents:"))
+            .skip(1)
+            .find(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+            .map_or(2, |line| line.len() - line.trim_start_matches(' ').len())
+            .max(1);
+        let (outer, inner) = (" ".repeat(indent), " ".repeat(indent * 2));
+        let token = new_token()?;
+        let role_names: Vec<&str> = roles.iter().map(|r| r.as_str()).collect();
+        let mut new_text = text.clone();
+        if !new_text.is_empty() && !new_text.ends_with('\n') {
+            new_text.push('\n');
+        }
+        new_text.push_str(&format!("{outer}{name}:\n{inner}roles: [{}]\n{inner}token: {token}\n", role_names.join(", ")));
+        // The file may be laid out so that the entry lands elsewhere: check before writing.
+        let added = Self::parse(&new_text)
+            .ok()
+            .filter(|added| added.entries.len() == agents.entries.len() + 1 && added.token_of(name) == Some(token.as_str()))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "cannot add '{name}' to this layout; add `{name}: {{roles: [{}], token: <32+ characters>}}` under `agents:` by hand",
+                    role_names.join(", ")
+                ))
+            })?;
+        let staged = path.with_extension("yaml.pitwall-new");
+        let _ = std::fs::remove_file(&staged);
+        let written = create_private_file(&staged).and_then(|mut file| {
+            file.write_all(new_text.as_bytes())?;
+            file.sync_all()
+        });
+        if let Err(err) = written.and_then(|()| std::fs::rename(&staged, path)) {
+            let _ = std::fs::remove_file(&staged);
+            return Err(err);
+        }
+        Ok(added)
+    }
+
     /// The agent holding `token`. Compares against every entry in constant
     /// time, so response timing does not reveal how much of a token matched.
     pub fn authenticate(&self, token: &str) -> Option<&Agent> {
@@ -221,7 +282,7 @@ fn new_token() -> io::Result<String> {
     Ok(format!("pitwall_{hex}"))
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -352,7 +413,7 @@ mod tests {
         let created = Agents::create_default(&path).unwrap();
         let loaded = Agents::load(&path).unwrap();
         let names: Vec<&str> = loaded.agents().map(|a| a.name.as_str()).collect();
-        assert_eq!(names, ["agy", "claude", "codex"]);
+        assert_eq!(names, ["agy", "claude", "codex", "opencode"]);
         for name in names {
             let token = loaded.token_of(name).unwrap();
             assert_eq!(created.token_of(name), Some(token));
@@ -368,5 +429,45 @@ mod tests {
             assert_eq!(mode(path.parent().unwrap()), 0o700);
         }
         assert!(!format!("{loaded:?}").contains("pitwall_"));
+    }
+
+    #[test]
+    fn an_older_file_gets_the_missing_agent_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.yaml");
+        let old = format!("# mine\n{}# end", yaml(&[("claude", "planner", TOKEN_A), ("codex", "backend", TOKEN_B)]));
+        std::fs::write(&path, &old).unwrap();
+        let roles = default_roles("opencode").unwrap();
+        assert_eq!(roles, [Role::Backend]);
+        let added = Agents::add(&path, "opencode", roles).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(&old), "every old line stays: {text}");
+        let loaded = Agents::load(&path).unwrap();
+        let token = loaded.token_of("opencode").unwrap();
+        assert!(token.starts_with("pitwall_"));
+        assert_eq!(added.token_of("opencode"), Some(token));
+        assert_eq!(loaded.token_of("claude"), Some(TOKEN_A));
+        assert_eq!(loaded.authenticate(token).unwrap().roles, [Role::Backend]);
+        // A second time changes nothing.
+        Agents::add(&path, "opencode", roles).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+
+        // Four spaces: the new entry follows them.
+        std::fs::write(&path, "agents:\n    claude:\n        roles: [planner]\n        token: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n").unwrap();
+        Agents::add(&path, "opencode", roles).unwrap();
+        assert!(Agents::load(&path).unwrap().token_of("opencode").is_some());
+
+        // A layout the entry cannot follow is left alone.
+        let flow = format!("agents: {{claude: {{roles: [planner], token: {TOKEN_A}}}}}\n");
+        std::fs::write(&path, &flow).unwrap();
+        let err = Agents::add(&path, "opencode", roles).unwrap_err().to_string();
+        assert!(err.contains("by hand") && !err.contains(TOKEN_A), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), flow);
+        assert!(!dir.path().join("agents.yaml.pitwall-new").exists());
     }
 }

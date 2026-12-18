@@ -9,17 +9,18 @@ import { L, lang } from '../i18n'
  * reads the CLIs' own logs and gives hours; days here are the page's own.
  */
 
-const NAMES: Record<UsageAgent['agent'], string> = { claude: 'Claude', codex: 'Codex', agy: 'agy' }
+const NAMES: Record<UsageAgent['agent'], string> = { claude: 'Claude', codex: 'Codex', agy: 'agy', opencode: 'OpenCode' }
 /** Chart steps of the agents' hues, checked for contrast and colour blindness on both themes. */
 const SERIES = [
   { agent: 'claude' as const, color: '#d9733f' },
   { agent: 'codex' as const, color: '#3aa57a' },
 ]
-const TINT: Record<UsageAgent['agent'], string> = { claude: '#e8875b', codex: '#5cc59a', agy: '#6f9cf0' }
+const TINT: Record<UsageAgent['agent'], string> = { claude: '#e8875b', codex: '#5cc59a', agy: '#6f9cf0', opencode: '#efb45c' }
 const LOGS: Record<UsageAgent['agent'], string> = {
   claude: '~/.claude/projects',
   codex: '~/.codex/sessions',
   agy: '~/.gemini/antigravity-cli/history.jsonl',
+  opencode: '~/.local/share/opencode',
 }
 
 const compact = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 })
@@ -66,7 +67,7 @@ export function byDay(report: UsageReport, days: number): Day[] {
   for (let i = days - 1; i >= 0; i--) {
     const d = new Date(start)
     d.setDate(start.getDate() - i)
-    const day: Day = { key: dayKey(d.getTime()), label: dayLabel.format(d), by: { claude: zero(), codex: zero(), agy: zero() } }
+    const day: Day = { key: dayKey(d.getTime()), label: dayLabel.format(d), by: { claude: zero(), codex: zero(), agy: zero(), opencode: zero() } }
     out.push(day)
     index.set(day.key, day)
   }
@@ -411,7 +412,7 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
                           <span className="usage-limit-value">{fmt(total(a.window.tokens))} {L('token', 'tokens')}</span>
                         </div>
                         <div className="usage-limit-foot">
-                          {L(`${hhmm(a.window.started_ms)}-dan`, `from ${hhmm(a.window.started_ms)}`)} · {a.window.tokens.messages} {L('cavab', 'answers')} ·{' '}
+                          {L(`başlanğıc ${hhmm(a.window.started_ms)}`, `from ${hhmm(a.window.started_ms)}`)} · {a.window.tokens.messages} {L('cavab', 'answers')} ·{' '}
                           {L('sıfırlanır', 'resets')} {resetsAt(a.window.resets_ms, report.now_ms)}
                         </div>
                       </div>

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
-import { FolderGit2, FolderOpen, House, X } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { ArrowUp, Folder, FolderGit2, FolderOpen, House, X } from 'lucide-react'
 import { L } from '../i18n'
-import { ApiError, describe, type ProjectInfo, type ProjectListing } from '../api'
+import { api, ApiError, describe, type DirListing, type ProjectInfo, type ProjectListing } from '../api'
 import { OrchMark } from './TopBar'
 
 function ago(ms?: number): string {
@@ -20,11 +20,13 @@ function ago(ms?: number): string {
  */
 export function HomeScreen({
   listing,
+  serverMode = false,
   onOpen,
   onClose,
   onBack,
 }: {
   listing: ProjectListing | null
+  serverMode?: boolean
   onOpen: (path: string) => Promise<void>
   onClose: (project: ProjectInfo) => Promise<void>
   onBack: () => void
@@ -33,6 +35,25 @@ export function HomeScreen({
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [dirs, setDirs] = useState<DirListing | null>(null)
+  const [dirsLoading, setDirsLoading] = useState(false)
+  const [dirsError, setDirsError] = useState('')
+
+  const browse = useCallback(async (target = '') => {
+    setDirsLoading(true)
+    setDirsError('')
+    try {
+      setDirs(await api.fsDirs(target))
+    } catch (err) {
+      setDirsError(describe(err))
+    } finally {
+      setDirsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (serverMode) void browse('')
+  }, [serverMode, browse])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -75,7 +96,7 @@ export function HomeScreen({
         </header>
         <ul className="home-list">
           {(listing?.projects ?? []).map((project) => {
-            const current = project.path === listing?.current.path
+            const current = project.path === listing?.current?.path
             return (
               <li key={project.path} className={`home-row${current ? ' is-current' : ''}`} data-testid="home-row" data-path={project.path}>
                 <span className="home-icon">{project.home ? <House size={16} /> : <FolderGit2 size={16} />}</span>
@@ -142,6 +163,70 @@ export function HomeScreen({
             {L('Aç', 'Open')}
           </button>
         </form>
+        {serverMode && (
+          <div className="dir-picker" data-testid="dir-picker">
+            <div className="dir-picker-head">
+              <button
+                type="button"
+                className="button"
+                disabled={dirsLoading || !dirs?.parent}
+                onClick={() => dirs?.parent && void browse(dirs.parent)}
+                data-testid="dir-up"
+              >
+                <ArrowUp size={13} /> {L('Yuxarı', 'Up')}
+              </button>
+              <code className="dir-picker-path" data-testid="dir-current-path">
+                {dirs?.path || L('Ev qovluğu', 'Home folder')}
+              </code>
+              {dirs?.path && (
+                <button
+                  type="button"
+                  className="button button-accent"
+                  disabled={busy}
+                  onClick={() => void run(() => onOpen(dirs.path))}
+                  data-testid="dir-open-current"
+                >
+                  {L('Bu qovluğu aç', 'Open this folder')}
+                </button>
+              )}
+            </div>
+            {dirsError ? (
+              <p className="home-error" data-testid="dir-error">
+                {dirsError}
+              </p>
+            ) : (
+              <ul className="dir-picker-list">
+                {dirsLoading && <li className="dir-picker-empty">{L('Yüklənir…', 'Loading…')}</li>}
+                {!dirsLoading && dirs && dirs.dirs.length === 0 && (
+                  <li className="dir-picker-empty">{L('Alt qovluq yoxdur.', 'No subfolders.')}</li>
+                )}
+                {!dirsLoading &&
+                  dirs?.dirs.map((d) => (
+                    <li key={d.path} className="dir-picker-row" data-testid="dir-entry" data-path={d.path}>
+                      <button type="button" className="dir-picker-nav" onClick={() => void browse(d.path)}>
+                        {d.git ? <FolderGit2 size={14} className="dir-git-icon" /> : <Folder size={14} />}
+                        <span className="dir-picker-name">{d.name}</span>
+                        {d.git && (
+                          <span className="home-badge is-git" data-testid="dir-git">
+                            .git
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="button"
+                        disabled={busy}
+                        onClick={() => void run(() => onOpen(d.path))}
+                        data-testid="dir-open"
+                      >
+                        {L('Aç', 'Open')}
+                      </button>
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </div>
+        )}
         {error && (
           <p className="home-error" data-testid="home-error">
             {error}

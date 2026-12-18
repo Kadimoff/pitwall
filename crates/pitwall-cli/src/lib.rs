@@ -40,11 +40,24 @@ struct InitArgs {
 
 #[derive(Args)]
 struct ServeArgs {
-    /// Local mode: listen on 127.0.0.1 only, no login. Required until server mode exists.
+    /// Local mode: listen on 127.0.0.1 only, no login
     #[arg(long)]
     local: bool,
 
-    /// Port to listen on
+    /// Server mode: the address people open, e.g. https://pitwall.example.com (the only allowed Origin).
+    /// Needs --data, and PITWALL_ROOT_TOKEN in the environment
+    #[arg(long, env = "PITWALL_PUBLIC_URL", value_name = "URL")]
+    public_url: Option<String>,
+
+    /// Server mode: the folder that keeps everything (team.json, board.canvas, vault/); made if missing
+    #[arg(long, env = "PITWALL_DATA", value_name = "DIR")]
+    data: Option<PathBuf>,
+
+    /// Server mode: the address to listen on
+    #[arg(long, env = "PITWALL_LISTEN", default_value = "0.0.0.0:7777", value_name = "ADDR")]
+    listen: SocketAddr,
+
+    /// Local mode: the port to listen on
     #[arg(long, default_value_t = pitwall_server::DEFAULT_PORT)]
     port: u16,
 
@@ -65,7 +78,8 @@ struct ServeArgs {
     board: PathBuf,
 
     /// Agent tokens and roles; created with fresh tokens if missing
-    /// [default: ~/.config/pitwall/agents.yaml, else the old ~/.config/orch/agents.yaml]
+    /// [default: ~/.config/pitwall/agents.yaml, else the old ~/.config/orch/agents.yaml;
+    /// in server mode <data>/agents.yaml]
     #[arg(long)]
     agents: Option<PathBuf>,
 }
@@ -150,7 +164,7 @@ fn make_folders(dir: &Path) -> ExitCode {
     println!();
     println!("Next, in {}:", dir.display());
     println!("  pitwall serve --local              # the board: http://127.0.0.1:{}", pitwall_server::DEFAULT_PORT);
-    println!("  pitwall connect claude --apply     # once per agent CLI: claude, codex, agy");
+    println!("  pitwall connect claude --apply     # once per agent CLI: claude, codex, agy, opencode");
     println!();
     println!("Point your agents at the rules, e.g. in AGENTS.md or CLAUDE.md:");
     println!("  Manage tasks with the `tasks` MCP tools; the rules are in obsidian/Proses/Agent protokolu.md.");
@@ -158,28 +172,61 @@ fn make_folders(dir: &Path) -> ExitCode {
 }
 
 fn connect(args: ConnectArgs) -> ExitCode {
-    let agents = match load_agents(args.agents.as_deref()) {
+    let path = match agents_file(args.agents.as_deref()) {
+        Ok(path) => path,
+        Err(message) => return fail(&message),
+    };
+    let agents = match load_agents_at(&path) {
         Ok(agents) => agents,
         Err(message) => return fail(&message),
     };
     let name = args.agent.name();
-    let Some(token) = agents.token_of(name) else {
-        return fail(&format!("agents.yaml has no agent named {name}"));
-    };
     let orch = connect::self_command();
+    // A file from before this CLI was listed (opencode) has no token for it:
+    // `--apply` adds one; showing needs none, and says how to get one.
+    let token = match (agents.token_of(name), args.apply) {
+        (Some(token), _) => Some(token.to_owned()),
+        (None, true) => match add_agent(&path, name) {
+            Ok(token) => Some(token),
+            Err(message) => return fail(&message),
+        },
+        (None, false) => None,
+    };
     let connect = Connect {
         cli: args.agent,
         server: &args.name,
         url: &args.url,
-        token,
+        token: token.as_deref().unwrap_or_default(),
         orch: &orch,
     };
     if args.apply {
         connect.apply()
     } else {
         println!("{}", connect.instructions());
+        if token.is_none() {
+            println!(
+                "\n{} has no agent named {name} yet: `{orch} connect {name} --apply` adds it with a fresh token.",
+                path.display()
+            );
+        }
         ExitCode::SUCCESS
     }
+}
+
+/// Adds `name` to `agents.yaml` at `path` with its default roles and a fresh
+/// token; returns the token, which is never printed.
+fn add_agent(path: &Path, name: &str) -> Result<String, String> {
+    let roles = pitwall_mcp::default_roles(name).ok_or_else(|| format!("agents.yaml has no agent named {name}"))?;
+    let agents = pitwall_mcp::Agents::add(path, name, roles).map_err(|err| format!("cannot add {name} to agents.yaml: {err}"))?;
+    let token = agents.token_of(name).ok_or_else(|| format!("agents.yaml has no agent named {name}"))?;
+    let roles: Vec<&str> = roles.iter().map(|r| r.as_str()).collect();
+    println!(
+        "Added {name} to {} with a fresh token (roles: {}). A running `pitwall serve` reads tokens when it starts: \
+         restart it so {name} can use the task tools.",
+        path.display(),
+        roles.join(", ")
+    );
+    Ok(token.to_owned())
 }
 
 fn token(args: TokenArgs) -> ExitCode {
@@ -201,12 +248,136 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// The usage error of `pitwall serve` without a mode.
+const NO_MODE: &str = "pitwall serve needs a mode:\n  \
+    pitwall serve --local                                    # this computer only, no login\n  \
+    pitwall serve --public-url https://… --data <folder>     # server mode, with PITWALL_ROOT_TOKEN set";
+
 async fn serve(args: ServeArgs) -> ExitCode {
-    if !args.local {
-        eprintln!("pitwall: server mode is not built yet; run `pitwall serve --local`");
+    if args.local {
+        if args.public_url.is_some() || args.data.is_some() {
+            tracing::warn!("--local: --public-url and --data (or PITWALL_PUBLIC_URL, PITWALL_DATA) are for server mode; not used");
+        }
+        return serve_local(args).await;
+    }
+    match args.public_url.clone() {
+        Some(public_url) => serve_team(args, public_url).await,
+        None => {
+            eprintln!("pitwall: {NO_MODE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// The board built into the binary, or the `--web-dir` folder, if either is there.
+fn web_dir_of(dir: PathBuf) -> Option<PathBuf> {
+    if dir.is_dir() {
+        Some(dir)
+    } else if pitwall_server::web::built_in() {
+        tracing::info!(
+            path = %dir.display(),
+            files = pitwall_server::web::file_count(),
+            "no web UI folder here; serving the board built into this binary"
+        );
+        Some(dir)
+    } else {
+        tracing::warn!(
+            path = %dir.display(),
+            "web UI not found, and this binary has no board built in: run `npm --prefix web run build`, \
+             then build pitwall again (or pass --web-dir). Serving terminals only."
+        );
+        None
+    }
+}
+
+/// Server mode (`docs/server-rejimi.md` §3): everything lives in `--data`;
+/// root is `PITWALL_ROOT` (default k4) with the token `PITWALL_ROOT_TOKEN`.
+async fn serve_team(args: ServeArgs, public_url: String) -> ExitCode {
+    let Some(data) = args.data.clone() else {
+        eprintln!("pitwall: server mode needs --data <folder> (or PITWALL_DATA): where team.json, the board and the vault live");
+        return ExitCode::from(2);
+    };
+    if let Err(why) = pitwall_server::public_origin(&public_url) {
+        eprintln!("pitwall: {why}");
         return ExitCode::from(2);
     }
+    let root = std::env::var("PITWALL_ROOT").ok().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| pitwall_server::DEFAULT_ROOT.into());
+    let Some(root_token) = std::env::var("PITWALL_ROOT_TOKEN").ok().filter(|t| !t.is_empty()) else {
+        eprintln!(
+            "pitwall: server mode needs PITWALL_ROOT_TOKEN, root's login token ({}+ characters), in the environment",
+            pitwall_server::MIN_ROOT_TOKEN
+        );
+        return ExitCode::from(2);
+    };
+    if let Some(problem) = pitwall_server::root_token_problem(&root_token) {
+        eprintln!("pitwall: {problem}");
+        return ExitCode::from(2);
+    }
+    let board = match prepare_data(&data) {
+        Ok(board) => board,
+        Err(message) => return fail(&message),
+    };
+    let team = match pitwall_server::Team::open(&pitwall_server::TeamConfig {
+        public_url: public_url.clone(),
+        data: data.clone(),
+        root: root.clone(),
+        root_token,
+    }) {
+        Ok(team) => team,
+        Err(err) => return fail(&format!("cannot start server mode: {err}")),
+    };
 
+    let obsidian = data.join(VAULT).join("obsidian");
+    let agents = args.agents.clone().unwrap_or_else(|| data.join("agents.yaml"));
+    let mcp = match mcp_config(&obsidian.join("Tapşırıqlar"), &obsidian.join("Jurnal"), Some(&agents)) {
+        Ok(mcp) => mcp,
+        Err(message) => return fail(&message),
+    };
+    let listener = match tokio::net::TcpListener::bind(args.listen).await {
+        Ok(listener) => listener,
+        Err(err) => return fail(&format!("cannot listen on {}: {err}", args.listen)),
+    };
+    let addr = listener.local_addr().unwrap_or(args.listen);
+    tracing::info!(root = %root, data = %data.display(), "server mode: the board at {public_url}");
+    tracing::info!("listening on http://{addr}");
+    let config = pitwall_server::Config {
+        web_dir: web_dir_of(args.web_dir),
+        // The server opens no terminal of its own in server mode.
+        default_cwd: data,
+        mcp,
+        board: Some(board),
+    };
+    let shutdown = async {
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("shutting down");
+    };
+    match pitwall_server::serve_with(listener, config, pitwall_server::Mode::Team(Arc::new(team)), shutdown).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => fail(&format!("server error: {err}")),
+    }
+}
+
+/// The vault folder inside `--data`.
+const VAULT: &str = "vault";
+
+/// Makes what server mode keeps in `data` (§3) and is missing: the folder,
+/// `board.canvas` and the vault (`pitwall init <data>/vault`). `team.json` is
+/// made by the server. Returns the board file.
+fn prepare_data(data: &Path) -> Result<PathBuf, String> {
+    let vault = data.join(VAULT);
+    std::fs::create_dir_all(&vault).map_err(|err| format!("cannot make {}: {err}", vault.display()))?;
+    let made = init::init(&vault).map_err(|err| format!("cannot make the vault in {}: {err}", vault.display()))?;
+    if !made.created.is_empty() {
+        tracing::info!(path = %vault.display(), files = made.created.len(), "made the vault");
+    }
+    let board = data.join("board.canvas");
+    if !board.exists() {
+        std::fs::write(&board, "{\"nodes\": [], \"edges\": []}\n").map_err(|err| format!("cannot make {}: {err}", board.display()))?;
+    }
+    Ok(board)
+}
+
+async fn serve_local(args: ServeArgs) -> ExitCode {
     if args.board == Path::new(BOARD) {
         carry_old_state(Path::new(OLD_STATE), Path::new(BOARD).parent().unwrap_or(Path::new(".")));
     }
@@ -218,23 +389,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let web_dir = if args.web_dir.is_dir() {
-        Some(args.web_dir)
-    } else if pitwall_server::web::built_in() {
-        tracing::info!(
-            path = %args.web_dir.display(),
-            files = pitwall_server::web::file_count(),
-            "no web UI folder here; serving the board built into this binary"
-        );
-        Some(args.web_dir)
-    } else {
-        tracing::warn!(
-            path = %args.web_dir.display(),
-            "web UI not found, and this binary has no board built in: run `npm --prefix web run build`, \
-             then build pitwall again (or pass --web-dir). Serving terminals only."
-        );
-        None
-    };
+    let web_dir = web_dir_of(args.web_dir);
 
     let mcp = match mcp_config(&args.tasks, &args.journal, args.agents.as_deref()) {
         Ok(mcp) => mcp,
@@ -302,17 +457,26 @@ fn mcp_config(tasks: &Path, journal: &Path, agents: Option<&Path>) -> Result<Opt
     }))
 }
 
+/// `agents.yaml`: `path` if given, else the default one.
+fn agents_file(path: Option<&Path>) -> Result<PathBuf, String> {
+    match path {
+        Some(path) => Ok(path.to_path_buf()),
+        None => pitwall_mcp::default_path().ok_or_else(|| "cannot find a config folder: set HOME or pass --agents".into()),
+    }
+}
+
 /// Reads `agents.yaml`, creating it with fresh tokens if it is missing.
 fn load_agents(path: Option<&Path>) -> Result<pitwall_mcp::Agents, String> {
-    let path = match path {
-        Some(path) => path.to_path_buf(),
-        None => pitwall_mcp::default_path().ok_or("cannot find a config folder: set HOME or pass --agents")?,
-    };
+    load_agents_at(&agents_file(path)?)
+}
+
+/// Reads the `agents.yaml` at `path`, creating it with fresh tokens if it is missing.
+fn load_agents_at(path: &Path) -> Result<pitwall_mcp::Agents, String> {
     if path.exists() {
-        return pitwall_mcp::Agents::load(&path).map_err(|err| format!("cannot read agent tokens: {err}"));
+        return pitwall_mcp::Agents::load(path).map_err(|err| format!("cannot read agent tokens: {err}"));
     }
     let agents =
-        pitwall_mcp::Agents::create_default(&path).map_err(|err| format!("cannot create {}: {err}", path.display()))?;
+        pitwall_mcp::Agents::create_default(path).map_err(|err| format!("cannot create {}: {err}", path.display()))?;
     tracing::info!(path = %path.display(), "created agent tokens (keep this file private)");
     Ok(agents)
 }

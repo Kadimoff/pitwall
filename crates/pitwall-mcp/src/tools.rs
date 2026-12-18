@@ -345,7 +345,7 @@ fn claim_next(vault: &Vault, agent: &Agent, workspace: Option<&str>) -> Result<T
         meta.status == Status::Todo
             && in_workspace(meta, workspace)
             && match &meta.owner {
-                Some(owner) => *owner == agent.name,
+                Some(owner) => pitwall_core::owner_matches(owner, &agent.name),
                 None => agent.roles.contains(&meta.role),
             }
     });

@@ -195,6 +195,37 @@ impl Projects {
     }
 }
 
+// ── server mode (§8) ──────────────────────────────────────────
+// A person's projects are folders on their own computer, kept in
+// `team.json`: the server cannot look at them, so it only checks the form of
+// the path (Unix or Windows), and nothing is "home".
+
+/// Whether `path` is a full path on Linux, macOS or Windows (`C:\…`, `\\server\…`).
+pub fn looks_absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || path.starts_with("\\\\")
+        || (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/'))
+}
+
+/// A project of a person, as the page sees it.
+pub fn info_of(path: &str) -> Info {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let name = trimmed.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(path);
+    Info { path: PathBuf::from(path), name: name.to_string(), home: false, opened_ms: None }
+}
+
+/// `GET /api/projects` in server mode: `current` is `null` while no project is open.
+#[derive(Debug, Serialize)]
+pub struct PersonListing {
+    pub current: Option<Info>,
+    pub projects: Vec<Info>,
+}
+
+pub fn listing_of(projects: &[String], open: Option<&str>) -> PersonListing {
+    PersonListing { current: open.map(info_of), projects: projects.iter().map(|p| info_of(p)).collect() }
+}
+
 /// The terminal sessions a board file's cards are attached to.
 pub fn sessions_on(board: &[u8]) -> Vec<String> {
     let Ok(canvas) = serde_json::from_slice::<serde_json::Value>(board) else {
@@ -223,6 +254,22 @@ mod tests {
         assert!(theirs.starts_with(dir.path().join(".pitwall/boards")), "{}", theirs.display());
         assert_ne!(theirs, board);
         assert_eq!(projects.board_of(&canonical(other.path())), Some(theirs), "the same folder, the same board");
+    }
+
+    #[test]
+    fn a_persons_paths_may_be_unix_or_windows() {
+        for ok in ["/home/besir/app", "C:\\Users\\besir\\app", "d:/code", "\\\\nas\\share"] {
+            assert!(looks_absolute(ok), "{ok}");
+        }
+        for bad in ["", "app", "./app", "C:", "C:app", "~/app"] {
+            assert!(!looks_absolute(bad), "{bad}");
+        }
+        assert_eq!(info_of("C:\\Users\\besir\\app\\").name, "app");
+        assert_eq!(info_of("/home/besir/app").name, "app");
+        assert_eq!(info_of("/").name, "/");
+        let listing = listing_of(&["/a/b".into()], None);
+        assert!(listing.current.is_none());
+        assert_eq!(listing.projects[0].name, "b");
     }
 
     #[test]

@@ -1,0 +1,33 @@
+[package]
+name = "pitwall-runner"
+description = "Runs a Pitwall team member's terminals on their own computer, for a Pitwall server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+pitwall-proto = { path = "../pitwall-proto" }
+pitwall-pty = { path = "../pitwall-pty" }
+# ring, not aws-lc: no cmake, and it builds for Windows with a plain C compiler.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["io-std", "io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+webpki-roots = "1.0.12"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }

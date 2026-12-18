@@ -16,9 +16,9 @@ import {
   type NodeChangeset,
   type Viewport,
 } from '@xyflow/react'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, X } from 'lucide-react'
 import { agentIds, agentOf, knownAgent, type AgentId } from './agents'
-import { ApiError, api, describe, setBoardProject, type DeskAsk, type ProjectInfo, type ProjectListing, type SessionInfo } from './api'
+import { ApiError, api, describe, setBoardProject, type DeskAsk, type MeInfo, type MemberInfo, type ProjectInfo, type ProjectListing, type SessionInfo } from './api'
 import { dropUnsaved, keepUnsaved, takeUnsaved } from './unsaved'
 import {
   CARD_H,
@@ -76,7 +76,8 @@ import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLiv
 import { assign, glide, liveOf, pulse, useLives } from './motion'
 import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, isHeld, START_MS, take, useHeld } from './held'
 import { asksPerson } from './status'
-import { addToThread, openThread } from './thread'
+import { addToThread, openThread, syncThreadLive } from './thread'
+import { noteMainCommand, noteMainReadTerminal, noteMainSpawn, noteMainTool, noteWorkerDone, syncMainBoard, useMainMood } from './mainMood'
 import { ThreadWatcher } from './components/ThreadWatcher'
 import { handle, parseCommand } from './commands'
 import type { Guess } from './components/CommandBar'
@@ -106,6 +107,8 @@ import { MissionMap } from './components/MissionMap'
 import { DocsPanel } from './components/DocsPanel'
 import { LoopLayer } from './components/LoopPanel'
 import { HomeScreen } from './components/HomeScreen'
+import { LoginScreen } from './components/LoginScreen'
+import { MembersPanel, runnerCommand } from './components/MembersPanel'
 import { Layers } from './components/Layers'
 import { TerminalCard } from './components/TerminalCard'
 import { OrchMark, TopBar } from './components/TopBar'
@@ -280,8 +283,15 @@ function BoardScreen() {
     boardRef.current = next
     setBoard(next)
   }, [])
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [phase, setPhase] = useState<'loading' | 'auth' | 'ready' | 'error'>('loading')
   const [loadError, setLoadError] = useState('')
+  const [me, setMe] = useState<MeInfo>({ mode: 'local', name: 'local', display: '', role: 'root' })
+  const meRef = useRef(me)
+  meRef.current = me
+  const [membersList, setMembersList] = useState<MemberInfo[]>([])
+  const [membersOpen, setMembersOpen] = useState(false)
+  const [runnerPrompt, setRunnerPrompt] = useState<string | null>(null)
+  const [runnerCopied, setRunnerCopied] = useState<'linux' | 'windows' | null>(null)
 
   // ── toasts ───────────────────────────────────────────────────
   const [toasts, setToasts] = useState<Toast[]>([])
@@ -312,7 +322,7 @@ function BoardScreen() {
         const list = await api.sessions()
         if (stopped) return
         setServerOk(true)
-        const sig = list.map((s) => `${s.id}:${s.status}:${s.exit_code}`).join('|')
+        const sig = list.map((s) => `${s.id}:${s.status}:${s.exit_code}:${s.tools ?? ''}`).join('|')
         if (sig !== signature.current) {
           signature.current = sig
           setSessions(new Map(list.map((s) => [s.id, s])))
@@ -369,11 +379,22 @@ function BoardScreen() {
   const load = useCallback(async () => {
     setPhase('loading')
     try {
+      const meInfo = await api.me().catch((err) => {
+        if (err instanceof ApiError && err.status === 401) throw err
+        return { mode: 'local' as const, name: 'local', display: '', role: 'root' as const }
+      })
+      setMe(meInfo)
+      if (meInfo.mode === 'server') {
+        void api.members().then(setMembersList, () => {})
+      } else {
+        setMembersList([])
+      }
       // The open repo first: the board belongs to it, and its saves say so.
       const listing = await api.projects().catch(() => null)
       setRepos(listing)
-      setBoardProject(listing?.current.path ?? null)
-      projectRef.current = listing?.current.path ?? ''
+      setBoardProject(listing?.current?.path ?? null)
+      projectRef.current = listing?.current?.path ?? ''
+      if (meInfo.mode === 'server' && listing && listing.current === null) setHome(true)
       const { board: served, version } = await api.board()
       versionRef.current = version
       // A change this tab made right before a reload, which the server may not have yet (T-080),
@@ -392,7 +413,7 @@ function BoardScreen() {
       const loaded = fromCanvas(raw)
       // A repo's first board is named after its folder.
       const named = typeof raw === 'object' && raw !== null && typeof (raw as { orch?: { project?: unknown } }).orch?.project === 'string'
-      if (!named && listing && !listing.current.home) loaded.meta.project = listing.current.name
+      if (!named && listing?.current && !listing.current.home) loaded.meta.project = listing.current.name
       boardRef.current = loaded
       setBoard(loaded)
       // A restored board is not on the server yet: an empty «saved» makes the save effect send it.
@@ -400,11 +421,29 @@ function BoardScreen() {
       if (restored) toast(L('Son dəyişiklik bərpa olundu: yeniləmədən əvvəl saxlanmamışdı', 'Your last change was restored: it had not been saved before the reload'), 'info')
       setPhase('ready')
     } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setPhase('auth')
+        return
+      }
       setLoadError(describe(error))
       setPhase('error')
     }
   }, [toast])
   useEffect(() => void load(), [load])
+
+  useEffect(() => {
+    if (phase !== 'ready' || me.mode !== 'server') return
+    const timer = window.setInterval(() => {
+      void api.members().then(setMembersList, () => {})
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [phase, me.mode])
+
+  const logout = useCallback(async () => {
+    await api.logout().catch(() => undefined)
+    setMembersOpen(false)
+    setPhase('auth')
+  }, [])
 
   const saveNow = useCallback(
     async (keepalive = false) => {
@@ -533,7 +572,7 @@ function BoardScreen() {
     async (project: ProjectInfo) => {
       const { ended } = await api.closeProject(project.path)
       if (ended > 0) toast(L(`${project.name} bağlandı: ${ended} terminal bitdi`, `${project.name} closed: ${ended} ${ended === 1 ? 'terminal' : 'terminals'} ended`))
-      if (project.path === repos?.current.path) {
+      if (project.path === repos?.current?.path) {
         window.location.reload()
         return
       }
@@ -884,11 +923,11 @@ function BoardScreen() {
    * and continuing its last conversation if asked.
    */
   const startAgent = useCallback(
-    async (agent: AgentId, grid: { cols: number; rows: number }, resume = false, yolo = yoloRef.current) => {
+    async (agent: AgentId, grid: { cols: number; rows: number }, resume = false, yolo = yoloRef.current, name?: string) => {
       const known = agentOf(agent)
       const wantYolo = yolo && known.yolo
       if (yolo && !known.yolo && agent !== 'shell') toast(L(`${known.label} üçün yolo bayrağı yoxdur: adi rejimdə başlayır.`, `${known.label} has no yolo flag: it starts in normal mode.`), 'info')
-      const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume })
+      const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume, worktree: agent !== 'shell', name })
       if (wantYolo && !info.yolo) toast(L('Server yolo-nu tanımır: agent adi rejimdə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know yolo: the agent started in normal mode. Restart `pitwall serve`.'))
       if (resume && !info.resumed) toast(L('Server «davam et»-i tanımır: agent yeni söhbətlə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know «continue»: the agent started a new conversation. Restart `pitwall serve`.'))
       return info
@@ -905,12 +944,18 @@ function BoardScreen() {
       if (!opts.lead) setLastAgent(agent)
       const tab = opts.tab ?? boardRef.current.meta.active
       const grid = estimateGrid()
+      const currentAtStart = boardRef.current
+      const cardName =
+        opts.name && !currentAtStart.nodes.some((n) => n.data.name === opts.name)
+          ? opts.name
+          : nextName(currentAtStart.nodes, opts.name ?? agent)
       let info: SessionInfo
       try {
-        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current)
+        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current, cardName)
       } catch (error) {
         // The board tools want the reason, not a toast.
         if (opts.quiet) throw error
+        if (error instanceof ApiError && error.status === 409) setRunnerPrompt(error.message)
         toast(L(`${agentOf(agent).label} başlamadı: ${describe(error)}`, `${agentOf(agent).label} did not start: ${describe(error)}`))
         return null
       }
@@ -929,7 +974,7 @@ function BoardScreen() {
           kind: 'terminal',
           tab,
           agent,
-          name: opts.name && !current.nodes.some((n) => n.data.name === opts.name) ? opts.name : nextName(current.nodes, opts.name ?? agent),
+          name: cardName,
           session: info.id,
           ...(opts.lead ? { lead: opts.lead } : {}),
         },
@@ -1095,11 +1140,12 @@ function BoardScreen() {
       unpause(old)
       const grid = estimateGrid(node.width, node.height)
       try {
-        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell')
+        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', yoloRef.current, node.data.name)
         markFresh(info.id)
         remember(info)
         patchData(nodeId, { session: info.id })
       } catch (error) {
+        if (error instanceof ApiError && error.status === 409) setRunnerPrompt(error.message)
         toast(L(`${node.data.name} başlamadı: ${describe(error)}`, `${node.data.name} did not start: ${describe(error)}`))
       }
       poll.current()
@@ -1640,7 +1686,7 @@ function BoardScreen() {
       await Promise.all(
         from.nodes.filter(isTerminal).map(async (card) => {
           try {
-            const info = await startAgent(card.data.agent, grid, false)
+            const info = await startAgent(card.data.agent, grid, false, yoloRef.current, card.data.name)
             markFresh(info.id)
             remember(info)
             started.set(card.id, info)
@@ -1837,9 +1883,22 @@ function BoardScreen() {
     return !info || liveOf(session) === null || Date.now() - born < 1200 || liveOf(session) === 'working'
   }, [])
 
+  const canWriteCard = useCallback((sessionId: string | null, agentId: string): boolean => {
+    const currentMe = meRef.current
+    if (currentMe.mode !== 'server') return true
+    const info = sessionId ? sessionsRef.current.get(sessionId) : undefined
+    if (!info?.owner || info.owner === currentMe.name) return true
+    if (currentMe.role === 'root') return agentId !== 'shell'
+    return false
+  }, [])
+
   const send = useCallback(
     async (given: TerminalNode[], text: string, hubId?: string): Promise<boolean> => {
-      let targets = given
+      let targets = given.filter((card) => canWriteCard(card.data.session, card.data.agent))
+      if (targets.length === 0) {
+        toast(L('Başqasının terminalına yazmaq olmaz', "Cannot write to another member's terminal"))
+        return false
+      }
       // A terminal still starting is waited for, up to START_MS (P-43). Its card
       // says so meanwhile, and its «Ləğv et» keeps the command from it (S-120).
       const starting = targets.filter((card) => isStarting(card.data.session))
@@ -1912,9 +1971,10 @@ function BoardScreen() {
         ),
         failed ? 'error' : 'info',
       )
+      if (failed < live.length && live.some((card) => card.data.main)) noteMainCommand()
       return failed < live.length
     },
-    [isLive, isStarting, toast],
+    [canWriteCard, isLive, isStarting, toast],
   )
 
   /** P-25: a note's facts go only to the consoles picked on the board, never by themselves. */
@@ -2194,6 +2254,17 @@ function BoardScreen() {
 
   const paused = useMemo(() => new Set(board.meta.paused), [board.meta.paused])
 
+  const canWrite = useCallback(
+    (sessionId: string | null, agentId: string): boolean => {
+      if (me.mode !== 'server') return true
+      const info = sessionId ? sessions.get(sessionId) : undefined
+      if (!info?.owner || info.owner === me.name) return true
+      if (me.role === 'root') return agentId !== 'shell'
+      return false
+    },
+    [me.mode, me.name, me.role, sessions],
+  )
+
   const boardApi = useMemo<BoardApi>(
     () => ({
       sessions,
@@ -2225,8 +2296,11 @@ function BoardScreen() {
       nextAgentLabel: agentOf(lastAgent).label,
       orchestrate: (id, text) => run(text, id),
       refreshSessions: () => poll.current(),
+      me,
+      members: membersList,
+      canWrite,
     }),
-    [sessions, sessionsKnown, paused, shape, rename, setLayer, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run],
+    [sessions, sessionsKnown, paused, shape, rename, setLayer, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run, me, membersList, canWrite],
   )
 
   // ── workspaces ───────────────────────────────────────────────
@@ -2314,6 +2388,10 @@ function BoardScreen() {
         dx = snap(right + 160 - left)
         dy = snap(Math.min(...staying.map((r) => r.y)) - Math.min(...moving.map((r) => r.y)))
       }
+      const mergedMembers =
+        source.members || target.members
+          ? Array.from(new Set([...(target.members ?? []), ...(source.members ?? [])]))
+          : undefined
       update((x) => ({
         ...x,
         nodes: withVisibility(
@@ -2324,7 +2402,12 @@ function BoardScreen() {
           }),
           x.meta.active === from ? into : x.meta.active,
         ),
-        meta: { ...x.meta, tabs: x.meta.tabs.filter((t) => t.id !== from) },
+        meta: {
+          ...x.meta,
+          tabs: x.meta.tabs
+            .filter((t) => t.id !== from)
+            .map((t) => (t.id === into && mergedMembers ? { ...t, members: mergedMembers } : t)),
+        },
       }))
       switchTab(into)
       toast(
@@ -2705,11 +2788,13 @@ function BoardScreen() {
 
   /** Types `text` into a session, then Enter a moment later (a TUI takes a quick Enter as part of a paste). */
   const typeInto = useCallback(async (session: string, text: string) => {
+    const card = boardRef.current.nodes.filter(isTerminal).find((n) => n.data.session === session)
+    if (card && !canWriteCard(session, card.data.agent)) return
     assign(session)
     await api.input(session, text, false)
     await sleep(ENTER_DELAY_MS)
     await api.input(session, '', true)
-  }, [])
+  }, [canWriteCard])
 
   // Held commands (P-43): once a question has stayed gone for CLEAR_MS they
   // go, in the order they came; past their wait, or with their terminal
@@ -2816,6 +2901,7 @@ function BoardScreen() {
       const card = await spawn(id, undefined, { name: 'Main', yolo: true })
       if (!card?.data.session) return false
       patchData(card.id, { main: true })
+      noteMainCommand()
       window.setTimeout(() => reveal(card.id), 80)
       addToThread({ kind: 'command', who: L('Sən', 'You'), text: `→ ${card.data.name}: ${task.trim()}` })
       void typeWhenReady(card.data.session, mainBrief(task, id))
@@ -2849,6 +2935,62 @@ function BoardScreen() {
     [toast],
   )
   const mainHere = board.nodes.find((n): n is TerminalNode => isTerminal(n) && !!n.data.main && n.data.tab === board.meta.active)
+  const mood = useMainMood()
+
+  useEffect(() => {
+    const mainSession = mainHere?.data.session ? sessions.get(mainHere.data.session) : undefined
+    const mainPaused = !!(mainHere?.data.session && board.meta.paused.includes(mainHere.data.session))
+    const noTools = mainSession?.tools === 'no' || mainSession?.tools === 'off'
+    const mainExitCode = mainSession?.status === 'exited' ? mainSession.exit_code : null
+    const workers = mainHere
+      ? board.nodes.filter((n): n is TerminalNode => isTerminal(n) && n.data.tab === board.meta.active && n.data.lead === mainHere.id)
+      : []
+    const exitedWorkers = workers.flatMap((w) => {
+      const s = w.data.session ? sessions.get(w.data.session) : undefined
+      return s?.status === 'exited' ? [{ id: w.id, exitCode: s.exit_code }] : []
+    })
+    syncMainBoard({
+      mainId: mainHere?.id ?? null,
+      paused: mainPaused,
+      noTools,
+      mainExitCode,
+      exitedWorkers,
+    })
+
+    const running = workers.filter((w) => {
+      const s = w.data.session ? sessions.get(w.data.session) : undefined
+      return s?.status !== 'exited'
+    })
+    let status = ''
+    if (questions.length === 1) status = L('Sual gözləyir', 'Waiting for answer')
+    else if (questions.length > 1) status = L(`${questions.length} sual gözləyir`, `${questions.length} questions waiting`)
+    else if (!mainHere) status = L('Main hələ işə düşməyib', 'Main is not running yet')
+    else if (mainPaused) status = L('Main dayandırılıb', 'Main is paused')
+    else if (noTools) status = L('Main alətlərə qoşulmayıb', 'Main has no tools')
+    else if (running.length > 0) {
+      const names = running.slice(0, 3).map((w) => w.data.name).join(', ')
+      const more = running.length > 3 ? ` +${running.length - 3}` : ''
+      status = L(
+        `${running.length} agent işləyir: ${names}${more}`,
+        `${running.length} ${running.length === 1 ? 'agent' : 'agents'} working: ${names}${more}`,
+      )
+    } else if (workers.length > 0) {
+      const anyErr = exitedWorkers.some((w) => w.exitCode !== null && w.exitCode !== 0)
+      status = anyErr ? L('Xəta ilə bitdi', 'Finished with error') : L('Hamısı bitdi', 'All done')
+    } else if (mood === 'thinking') {
+      status = L('Main düşünür…', 'Main is thinking…')
+    } else if (mood === 'debug') {
+      status = L('Main yoxlayır…', 'Main is checking…')
+    } else {
+      status = L('Main hazırdır', 'Main is ready')
+    }
+    syncThreadLive({
+      status,
+      questions,
+      onAnswer: (id, answer) => void answerQuestion(id, answer),
+      onDismiss: dismissQuestion,
+    })
+  }, [answerQuestion, board.meta.active, board.meta.paused, board.nodes, dismissQuestion, mainHere, mood, questions, sessions])
 
   /**
    * `@ad handoff <agent>`: the card is asked to write where its work stands
@@ -2960,6 +3102,7 @@ function BoardScreen() {
       }
       const startable = () => agentIds().map(agentOf).filter((a) => a.found)
       const leadYolo = !!caller.data.main || !!(caller.data.session && sessionsRef.current.get(caller.data.session)?.yolo)
+      if (caller.data.main && tab === b.meta.active) noteMainTool()
 
       switch (ask.tool) {
         case 'board_status':
@@ -2968,6 +3111,7 @@ function BoardScreen() {
         case 'resolve': {
           const card = target('name')
           if (!isTerminal(card) || !card.data.session) throw new Refused(`«${card.data.name}» is not a terminal with a process`)
+          if (caller.data.main && tab === b.meta.active) noteMainReadTerminal()
           return card.data.session
         }
 
@@ -2990,6 +3134,7 @@ function BoardScreen() {
           }
           const card = await spawn(agent, undefined, { tab, name: text('name', 40) || entry.label, lead: caller.id, yolo, quiet: true })
           if (!card) throw new Refused(`${entry.label} did not start`)
+          if (caller.data.main && tab === b.meta.active) noteMainSpawn(card.id)
           addWire(hub.id, card.id, 'r', 'l')
           const now = boardRef.current
           const hubNow = now.nodes.find((n) => n.id === hub.id)
@@ -3012,6 +3157,7 @@ function BoardScreen() {
           if (!isTerminal(card)) throw new Refused(`«${card.data.name}» is not an agent`)
           if (card.data.locked) throw new Refused(`the person locked «${card.data.name}»`)
           await close(card.id)
+          if (card.data.lead && tab === b.meta.active) noteWorkerDone(card.id)
           addToThread({ kind: 'command', who: caller.data.name, text: `stop: ${card.data.name}` })
           return `Stopped «${card.data.name}» and took its card off the board.`
         }
@@ -3028,6 +3174,7 @@ function BoardScreen() {
           const ends = new Set([caller.id, caller.parentId, card.id, card.parentId].filter(Boolean) as string[])
           pulse(b.edges.filter((e) => isWire(e) && shared.some((h) => h.id === e.source) && ends.has(e.target)).map((e) => e.id))
           await typeInto(card.data.session as string, `[${caller.data.name}]: ${body}`)
+          if (card.data.main && caller.data.lead === card.id && tab === b.meta.active) noteWorkerDone(caller.id)
           addToThread({ kind: 'command', who: caller.data.name, text: `→ ${card.data.name}: ${body}` })
           return `Sent to «${card.data.name}».`
         }
@@ -3213,6 +3360,10 @@ function BoardScreen() {
   // Decided once, when the loaded board first shows.
   if (phase === 'ready' && fitOnMount.current === null) fitOnMount.current = !activeTab?.viewport
 
+  if (phase === 'auth') {
+    return <LoginScreen onSuccess={() => void load()} />
+  }
+
   if (phase !== 'ready') {
     return (
       <div className="splash">
@@ -3240,11 +3391,67 @@ function BoardScreen() {
     <BoardApiContext.Provider value={boardApi}>
       <ThreadWatcher cards={shape.terminals} sessions={sessions} sessionsKnown={sessionsKnown} paused={paused} />
       <div className={`app${placing ? ' is-placing' : ''}${linking ? ' is-linking' : ''}`}>
-        {home && <HomeScreen listing={repos} onOpen={openRepo} onClose={closeRepo} onBack={() => setHome(false)} />}
+        {home && <HomeScreen listing={repos} serverMode={me.mode === 'server'} onOpen={openRepo} onClose={closeRepo} onBack={() => setHome(false)} />}
+        {membersOpen && me.mode === 'server' && (me.role === 'root' || me.role === 'admin') && (
+          <MembersPanel me={me} onClose={() => setMembersOpen(false)} onChanged={() => void api.members().then(setMembersList, () => {})} />
+        )}
+        {runnerPrompt !== null && (
+          <div className="home" role="dialog" aria-label={L('Runner qoşulu deyil', 'Runner not connected')} data-testid="runner-connect-prompt">
+            <div className="home-panel runner-prompt">
+              <header className="home-head">
+                <OrchMark />
+                <div className="home-titles">
+                  <h1 className="home-title">{L('Runner qoşulu deyil', 'Runner not connected')}</h1>
+                  <p className="home-sub">{runnerPrompt}</p>
+                </div>
+                <button type="button" className="icon-button" onClick={() => setRunnerPrompt(null)} aria-label={L('Bağla', 'Close')}>
+                  <X size={16} />
+                </button>
+              </header>
+              <div className="members-runner-cmds">
+                <div className="members-cmd-label">Linux / macOS:</div>
+                <div className="members-cmd-row">
+                  <code>{runnerCommand('linux')}</code>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(runnerCommand('linux'))
+                      setRunnerCopied('linux')
+                      window.setTimeout(() => setRunnerCopied(null), 1800)
+                    }}
+                    data-testid="runner-copy-linux"
+                  >
+                    {runnerCopied === 'linux' ? L('Kopyalandı', 'Copied') : L('Kopyala', 'Copy')}
+                  </button>
+                </div>
+                <div className="members-cmd-label">Windows:</div>
+                <div className="members-cmd-row">
+                  <code>{runnerCommand('windows')}</code>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(runnerCommand('windows'))
+                      setRunnerCopied('windows')
+                      window.setTimeout(() => setRunnerCopied(null), 1800)
+                    }}
+                    data-testid="runner-copy-windows"
+                  >
+                    {runnerCopied === 'windows' ? L('Kopyalandı', 'Copied') : L('Kopyala', 'Copy')}
+                  </button>
+                </div>
+                <a className="members-release-link" href="https://github.com/Kadimoff/pitwall/releases/latest" target="_blank" rel="noreferrer">
+                  {L('pitwall-runner yüklə (GitHub Releases)', 'Download pitwall-runner (GitHub Releases)')}
+                </a>
+              </div>
+            </div>
+          </div>
+        )}
         <TopBar
           project={board.meta.project}
           onProject={(project) => update((b) => ({ ...b, meta: { ...b.meta, project } }))}
-          repo={repos?.current}
+          repo={repos?.current ?? undefined}
           repos={repos?.projects ?? []}
           onHome={showHome}
           onOpenRepo={(path) => void openRepo(path).catch((error) => toast(L(`Layihə açılmadı: ${describe(error)}`, `The project did not open: ${describe(error)}`)))}
@@ -3260,6 +3467,9 @@ function BoardScreen() {
           questions={questions}
           onAnswer={(id, answer) => void answerQuestion(id, answer)}
           onDismiss={dismissQuestion}
+          me={me}
+          onLogout={() => void logout()}
+          onMembers={() => setMembersOpen(true)}
           live={live}
           serverOk={serverOk}
           stopped={stopped}

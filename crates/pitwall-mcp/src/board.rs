@@ -88,7 +88,7 @@ pub(crate) struct BoardStatusArgs {}
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SpawnAgentArgs {
-    /// Agent to start, from board_status's list: claude, agy, codex, gemini, … or shell.
+    /// Agent to start, from board_status's list: claude, agy, codex, opencode, gemini, … or shell.
     agent: String,
     /// The card's name: the role it plays, e.g. «Backend», «Rəyçi». At most 40 characters.
     name: String,

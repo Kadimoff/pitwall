@@ -352,12 +352,17 @@ export function WaitingBadge({ tab }: { tab: string }) {
 function Row({ card, phase, picked, onPick, onGo }: { card: TerminalNode; phase: Phase; picked: boolean; onPick: () => void; onGo: () => void }) {
   // Re-render when the server's catalog arrives: an agent's look and abilities come from it.
   useCatalog()
+  const board = useBoardApi()
   const agent = agentOf(card.data.agent)
+  const info = card.data.session ? board.sessions.get(card.data.session) : undefined
+  const member = info?.owner ? board.members.find((m) => m.name === info.owner) : undefined
+  const ownerName = member?.display || info?.owner
+  const offline = board.me.mode === 'server' && (info?.online === false || (member ? !member.online : false))
   return (
     <li>
       <button
         type="button"
-        className={`mission-row${picked ? ' is-picked' : ''}`}
+        className={`mission-row${picked ? ' is-picked' : ''}${offline ? ' is-offline' : ''}`}
         data-phase={phase}
         aria-pressed={picked}
         onClick={onPick}
@@ -373,12 +378,27 @@ function Row({ card, phase, picked, onPick, onGo }: { card: TerminalNode; phase:
         </span>
         <span className="member-text">
           <span className="member-name">{card.data.name}</span>
-          <span className="member-agent">{agent.label}</span>
+          <span className="member-agent">
+            {agent.label}
+            {board.me.mode === 'server' && ownerName && (
+              <span className="member-owner" data-testid="mission-owner">
+                {' '}· {ownerName}
+                {info?.host ? ` (${info.host})` : ''}
+              </span>
+            )}
+          </span>
         </span>
-        <span className={`phase phase-${phase}`}>
-          <span className="phase-dot" />
-          {phaseLabel(phase)}
-        </span>
+        {offline ? (
+          <span className="phase phase-offline" data-testid="mission-offline">
+            <span className="phase-dot" />
+            {L('offlayn', 'offline')}
+          </span>
+        ) : (
+          <span className={`phase phase-${phase}`}>
+            <span className="phase-dot" />
+            {phaseLabel(phase)}
+          </span>
+        )}
       </button>
     </li>
   )

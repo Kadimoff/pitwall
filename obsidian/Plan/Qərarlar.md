@@ -67,3 +67,33 @@ Burada qəbul edilmiş qərarlar saxlanılır. Qərar dəyişəndə köhnəsi si
 - 2026-12-15 · qəbul (insan)
 - Kod iki lisenziya ilə yayılır: `MIT OR Apache-2.0`, istifadəçi birini seçir. Bu, Rust ekosistemindəki adi seçimdir: MIT sadədir, Apache-2.0 patent qorunması verir. Fayllar: `LICENSE-MIT`, `LICENSE-APACHE`. Müəllif hüququ: Gadim Gadimov. Q-001 bununla bağlandı.
 - Açıq repoya bu repo-nun öz inkişaf tarixçəsi (`obsidian/Tapşırıqlar/T-*.md`, `obsidian/Jurnal/`, `obsidian/Araşdırma/`) düşmür, yalnız bu kompüterdə qalır. Vault-un skeleti (`Başla.md`, `Plan/`, `Proses/`, `Şablonlar/`) açıqdır.
+
+### D-014 — Server rejimi: lövhə Coolify-da, terminallar üzvün öz kompüterində
+- 2026-12-19 · qəbul (insan)
+- Server komandanın Coolify serverində işləyir və GitHub-un `main` branch-ından avtomatik deploy olunur. Məlumat `/data` volume-undadır.
+- Hər üzv öz kompüterində `pitwall-runner` işlədir (Linux, Windows). Runner serverə özü qoşulur (WSS). Terminallar və agentlər həmin kompüterdə, üzvün öz hesabı ilə işləyir. D-010-u reallaşdırır.
+- Server restart olanda terminallar ölmür: runner yenidən qoşulur və onları geri bağlayır.
+- Müqavilə: `docs/server-rejimi.md`, protokol: `crates/pitwall-proto`.
+
+### D-015 — Rollar: k4 root və Main, müvəqqəti admin, hər üzvə öz workspace-i
+- 2026-12-19 · qəbul (insan)
+- k4 həmişə root və Main-dir. Root admin səlahiyyətini kiməsə müddətli verə bilər.
+- Üzv qoşulanda onun adına workspace (qrup) yaranır. Root iki üzvün workspace-ini ortaq işləmək üçün birləşdirə bilər.
+- Agent panelini hamı görür, terminalın içini isə yalnız sahibi (insanın seçimi: «hər kəs yalnız özününkünü»). İstisnalar: ortaq workspace-dəki yoldaş görə bilər, yaza bilməz. Root hamısını görür və agent terminallarına yaza bilər, çünki Main odur.
+- Eyni repo-da parallel iş qarışmasın deyə agent kartları öz git worktree-sində açılır (`pitwall/<üzv>/<kart>`).
+- Tapşırıqlar bütöv hissələrə bölünür, xırda parçalara yox: keyfiyyət parçalanmadan düşməsin.
+
+### D-016 — İlk versiyada giriş hər üzvə tokenlə
+- 2026-12-19 · qəbul (insan)
+- Root tokeni Coolify secret-dir (`PITWALL_ROOT_TOKEN`). Üzv tokenlərini root və ya admin yaradır, serverdə yalnız SHA-256 hash-ı saxlanılır. Passkey/OIDC sonraya qalır.
+
+### D-017 — Komanda serveri: board.nervis.study, Coolify-ı claude API ilə qurur
+- 2026-12-19 · qəbul (insan)
+- Pitwall serveri komandanın Coolify serverində `https://board.nervis.study` ünvanında işləyəcək. DNS-dəki A-qeydini (DNS only) claude komandanın Cloudflare API köməkçisi ilə əlavə etdi (2026-12-19).
+- Coolify-da tətbiqi claude Coolify API tokeni ilə qurur. Token `~/.config/pitwall/coolify-token` faylındadır (600) və söhbətə yazılmır. Root tokenini (`PITWALL_ROOT_TOKEN`) claude yaradır və birbaşa Coolify-a yazır. Env-lər yalnız runtime-dadır, build-ə düşmür. Lokal nüsxə `~/.config/pitwall/root-token`-dadır (600).
+- Server rejimi işi bitənə qədər claude işçilərinin tapşırıqlarını claude texniki yoxlayıb insanın adından qəbul edə bilər. Hər qəbulun qeydində yoxlamanın nəticəsi yazılır.
+
+### D-018 — Kitty faylları Pitwall-ın lisenziyası ilə repoya düşür
+- 2026-12-19 · qəbul (insan)
+- Kitty maskotunun lövhədəki faylları (`web/src/vendor/kitty2d.js`, `web/src/assets/kitty/`, `PixelKitty`, `Kitty.tsx`) `MIT OR Apache-2.0` ilə commit olunur. Q-012-nin lisenziya hissəsi bununla bağlandı, ad sualı açıq qalır.
+- Server rejimi hazır olanda claude işi commit edib `main`-ə push edir, çünki Coolify kodu GitHub-dan qurur. Aidiyyətsiz fayllar (`snake.html`, `landing-3d/` və s.) commit olunmur.

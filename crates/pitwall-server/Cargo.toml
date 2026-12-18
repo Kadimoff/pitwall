@@ -14,8 +14,10 @@ workspace = true
 
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
+getrandom = "0.4.4"
 pitwall-core = { version = "0.1.0", path = "../pitwall-core" }
 pitwall-mcp = { version = "0.1.0", path = "../pitwall-mcp" }
+pitwall-proto = { version = "0.1.0", path = "../pitwall-proto" }
 pitwall-pty = { version = "0.1.0", path = "../pitwall-pty" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

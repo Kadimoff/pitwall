@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use crate::doc::{TaskDoc, yaml_id_list, yaml_quoted_list, yaml_str};
 use crate::error::{Error, Result};
 use crate::globs;
-use crate::model::{Actor, Meta, Role, Status, is_valid_agent_name};
+use crate::model::{Actor, Meta, Role, Status, is_valid_agent_name, owner_matches};
 
 /// Maximum length of a task's «Kontekst» section, in characters.
 pub const CONTEXT_LIMIT: usize = 3000;
@@ -181,7 +181,8 @@ impl Vault {
         Ok(task)
     }
 
-    /// `todo` → `in_progress`. The owner, or with no owner an agent with the
+    /// `todo` → `in_progress`. The owner (an owner without a member, `claude`,
+    /// is every member's agent of that kind, `claude@besir`), or with no owner an agent with the
     /// task's role; dependencies must be done, and no task in progress may
     /// share files with this one.
     pub fn claim(&self, actor: &Actor, id: &str) -> Result<Task> {
@@ -194,7 +195,7 @@ impl Vault {
         let mut task = self.read_task(id)?;
         expect_status(&task, Status::Todo, "claim")?;
         match &task.meta.owner {
-            Some(owner) if owner != name => {
+            Some(owner) if !owner_matches(owner, name) => {
                 return Err(Error::Forbidden(format!("{id} belongs to {owner}")));
             }
             None if !roles.contains(&task.meta.role) => {
@@ -604,4 +605,50 @@ tags: [tapşırıq]
         context = new.context.trim(),
         workspace = new.workspace.as_deref().map(|w| format!("workspace: {w}\n")).unwrap_or_default(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(vault: &Vault, title: &str, owner: Option<&str>) -> String {
+        let planner = Actor::agent("claude", [Role::Planner]);
+        let new = NewTask {
+            title: title.into(),
+            role: Role::Backend,
+            owner: owner.map(String::from),
+            files: vec![format!("{title}/**")],
+            depends_on: vec![],
+            phase: None,
+            task: "Do it.".into(),
+            criteria: vec!["works".into()],
+            context: String::new(),
+            workspace: None,
+        };
+        vault.create(&planner, new).unwrap().meta.id
+    }
+
+    #[test]
+    fn a_members_agent_claims_as_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let besir = Actor::agent("claude@besir", [Role::Backend]);
+        let omer = Actor::agent("claude@omer", [Role::Backend]);
+
+        // `owner: claude` is any member's claude.
+        let any = task(&vault, "any", Some("claude"));
+        let claimed = vault.claim(&besir, &any).unwrap();
+        assert_eq!(claimed.meta.claimed_by.as_deref(), Some("claude@besir"));
+        assert!(matches!(vault.finish(&omer, &any, "done", &[]), Err(Error::Forbidden(_))), "only the one that claimed it");
+        assert_eq!(vault.finish(&besir, &any, "done", &[1]).unwrap().meta.status, Status::Review);
+        assert!(matches!(vault.review(&besir, &any, Verdict::Approve { note: None }), Err(Error::Forbidden(_))));
+
+        // `owner: claude@besir` is Bəşir's claude only.
+        let mine = task(&vault, "mine", Some("claude@besir"));
+        assert!(matches!(vault.claim(&omer, &mine), Err(Error::Forbidden(_))));
+        assert!(matches!(vault.claim(&Actor::agent("claude", [Role::Backend]), &mine), Err(Error::Forbidden(_))));
+        assert_eq!(vault.claim(&besir, &mine).unwrap().meta.claimed_by.as_deref(), Some("claude@besir"));
+        // The name is written as it is and reads back.
+        assert_eq!(vault.get(&mine).unwrap().meta.claimed_by.as_deref(), Some("claude@besir"));
+    }
 }

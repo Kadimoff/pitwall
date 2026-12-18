@@ -9,6 +9,8 @@ import { CommandInput } from './CommandInput'
 import { useRenameRequest } from '../rename'
 import { L } from '../i18n'
 import { capped } from '../limit'
+import type { KittyState } from '../mainMood'
+import { PixelKitty } from './PixelKitty'
 
 function Member({ card }: { card: TerminalNode }) {
   // Re-render when the server's catalog arrives: an agent's look and abilities come from it.
@@ -38,10 +40,18 @@ function Member({ card }: { card: TerminalNode }) {
   )
 }
 
+/** How many of `cards` are done (worked and went quiet, or ended), and the team's Kitty mood. */
+function useTeam(cards: readonly TerminalNode[], board: Pick<BoardApi, 'sessions' | 'sessionsKnown' | 'paused'>): { done: number; mood: KittyState } {
+  const lives = useLives(cards.map((card) => card.data.session))
+  const phases = cards.map((card, i) => withLive(sessionPhase(card.data.session, board), lives[i] ?? null))
+  const done = cards.filter((card, i) => isDone(card.data.session, phases[i])).length
+  const mood: KittyState = phases.includes('running') ? 'working' : cards.length && done === cards.length ? 'success' : 'idle'
+  return { done, mood }
+}
+
 /** How many of `cards` are done: worked and went quiet, or ended. */
 function useDone(cards: readonly TerminalNode[], board: Pick<BoardApi, 'sessions' | 'sessionsKnown' | 'paused'>): number {
-  const lives = useLives(cards.map((card) => card.data.session))
-  return cards.filter((card, i) => isDone(card.data.session, withLive(sessionPhase(card.data.session, board), lives[i] ?? null))).length
+  return useTeam(cards, board).done
 }
 
 /** A ring that fills as the agents finish, with `done/total` beside it. */
@@ -117,7 +127,7 @@ export function OrchestratorCard({ id, data, selected }: NodeProps<OrchestratorN
   useRenameRequest(id, () => setEditing(true))
   const wiring = board.shape.wired.get(id) ?? { direct: [], groups: [] }
   const everyone = [...wiring.direct, ...wiring.groups.flatMap((g) => g.members)]
-  const done = useDone(everyone, board)
+  const { done, mood } = useTeam(everyone, board)
   const linking = board.linking === id
   const groups = board.shape.groups.filter((g) => g.data.tab === data.tab)
   const cards = board.shape.terminals.filter((t) => t.data.tab === data.tab)
@@ -144,6 +154,7 @@ export function OrchestratorCard({ id, data, selected }: NodeProps<OrchestratorN
           <span className="orch-icon">
             <Workflow size={13} strokeWidth={2.2} />
           </span>
+          <PixelKitty state={mood} size={22} className="card-kitty orch-kitty" title={L('Komandanın Kitty-si', "The team's Kitty")} />
           {editing ? (
             <input
               className="card-name-input nodrag"

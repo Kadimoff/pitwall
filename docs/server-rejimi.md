@@ -1,0 +1,240 @@
+# Server rejimi: müqavilə
+
+Bu sənəd server rejimini quran tapşırıqların (T-142 … T-148) ortaq müqaviləsidir. Burada API-lər, protokol və qaydalar yazılıb. Tapşırıq burada yazılandan fərqli bir şey edirsə, fərqi tapşırığın «Nəticə» bölməsinə yaz. Qərarlar: D-014, D-015, D-016 (`obsidian/Plan/Qərarlar.md`).
+
+## 1. Şəkil
+
+```
+ brauzer (hər üzv) ──https──▶  pitwall serve (Coolify, /data)  ◀──wss /ws/runner── pitwall-runner (üzvün kompüteri)
+                               lövhə, tapşırıqlar, giriş,                          PTY-lər: claude, codex, shell …
+                               terminal tarixçəsi                                  │
+                               /mcp  ◀──────────── https, Bearer <sessiya tokeni> ──┘ (agentlər)
+```
+
+- Server heç vaxt öz kompüterində terminal açmır. Hər terminal onu açan üzvün runner-ində işləyir.
+- Runner serverə özü qoşulur (çıxan WSS bağlantısı). Üzvün kompüterində açıq port, Tailscale və ya NAT ayarı lazım deyil.
+- Lokal rejim (`pitwall serve --local`) olduğu kimi qalır. Server rejimi eyni binardır (D-006).
+
+## 2. İnsanlar və rollar
+
+| Rol | Kim | Nə edə bilər |
+|---|---|---|
+| `root` | Biri, env-dən: `PITWALL_ROOT` (default `k4`) | Hər şey. Bütün workspace-ləri və terminalları görür. Hamının agent terminalına yaza bilər, çünki Main odur. Admin verir və geri alır, üzv silir. |
+| `admin` | Root-un müvəqqəti verdiyi üzv (`admin_until`) | Bütün workspace-ləri görür, üzv əlavə edir, workspace-ləri birləşdirir. Başqasının terminalına yaza bilməz. |
+| `member` | Hər kəs | Yalnız öz workspace-lərini və oradakı terminalları görür. Yalnız öz terminallarına yazır. |
+
+- Üzvün adı slug-dır, `[a-z][a-z0-9-]{0,31}` (`besir`, `omer`). Görünən adı (`display`) sərbəstdir: «Bəşir».
+- **Token.** `pitwall_m_` + 32 təsadüfi baytın hex-i. `team.json` yalnız SHA-256 hash-ını saxlayır. Token yaradılanda bir dəfə göstərilir.
+- **Root-un tokeni** `PITWALL_ROOT_TOKEN` env-indədir (Coolify secret, ən azı 32 simvol). `team.json`-da saxlanmır.
+- **Müvəqqəti admin.** `admin_until` (ms) keçəndən sonra üzv yenidən `member` sayılır. Bunun üçün cron lazım deyil, yoxlama hər sorğuda olur.
+
+## 3. `pitwall serve` server rejimində
+
+```
+pitwall serve --public-url https://pitwall.example.com --data /data [--listen 0.0.0.0:7777]
+```
+
+| Env / flag | Nədir |
+|---|---|
+| `--public-url` | Məcburidir (`--local` yoxdursa). İcazəli `Origin` budur. Agentlərə verilən MCP ünvanı `<public-url>/mcp` olur. |
+| `--data` | Hər şeyin yaşadığı qovluq (Coolify volume). |
+| `--listen` | Default `0.0.0.0:7777`. TLS-i Coolify (Traefik) bağlayır. |
+| `PITWALL_ROOT`, `PITWALL_ROOT_TOKEN` | Root. Token yoxdursa və ya qısadırsa, server başlamır. |
+
+`/data` belə qurulur:
+
+```
+/data/team.json          üzvlər (hash-lar), rollar, admin_until, hər üzvün layihə qovluqları
+/data/board.canvas       lövhə (bütün workspace-lər)
+/data/vault/obsidian/    tapşırıqlar, jurnal, plan; yoxdursa ilk başlanğıcda `pitwall init /data/vault` edilir
+```
+
+`team.json` belə görünür:
+
+```json
+{ "members": [ { "name": "besir", "display": "Bəşir", "role": "member", "admin_until": null,
+                 "token_sha256": "…", "projects": ["/home/besir/code/app"], "open": "/home/besir/code/app" } ] }
+```
+
+Yazılış atomikdir (müvəqqəti fayl, sonra `rename`), faylın icazəsi `600`-dür.
+
+## 4. Giriş (HTTP)
+
+- `POST /api/login {token}` → `200 {name, display, role}` qaytarır və bu cookie-ni qoyur: `pitwall=<token>; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=2592000`. Səhv token → `401`.
+- `POST /api/logout` cookie-ni silir.
+- `GET /api/me` → `{mode: "server", name, display, role, admin_until}`. Girişsiz → `401`. Lokal rejimdə həmişə `{mode: "local", name: "local", display: "", role: "root"}` qaytarır, ona görə web iki rejimdə eyni kodla işləyir.
+- Server rejimində `/api/login` və `/api/me`-dən başqa bütün `/api/*`, həmçinin `/ws/term`, cookie tələb edir. Cookie yoxdursa → `401`. `Origin` başlığı varsa, `public-url`-in origin-i ilə eyni olmalıdır, əks halda → `403`.
+- Statik səhifə (`/`, assetlər) girişsiz verilir: giriş ekranını web özü göstərir.
+
+### Üzvlər
+
+| Sorğu | Kim | Cavab |
+|---|---|---|
+| `GET /api/members` | hamı | `[{name, display, role, admin_until, online, runners: [{id, host, os, agents}]}]`. Token və hash cavaba düşmür. |
+| `POST /api/members {name, display}` | root, admin | `201 {name, token}`. Token yalnız bu cavabda görünür. Üzvün öz workspace-i də yaradılır (§5). |
+| `POST /api/members/{name}/token` | root | Yeni token, köhnəsi dərhal işləməz olur. `{name, token}` |
+| `POST /api/members/{name}/admin {minutes}` | root | `minutes: null` adminliyi geri alır. Root-un öz rolu dəyişmir. |
+| `DELETE /api/members/{name}` | root | Üzv silinir, runner-i ayrılır, terminalları dayanır. |
+
+## 5. Lövhə: hər üzvün öz workspace-i
+
+- `orch.tabs[]`-ın hər elementinə `members: string[]` sahəsi əlavə olunur. `members` olmayan köhnə tab yalnız root-a görünür.
+- Üzvün heç bir tabı yoxdursa, server ilk `GET /api/board`-da onun üçün tab yaradır: `{id: "ws-<name>", name: <display>, members: [<name>]}`. «Bəşir qoşuldu, Bəşir qrupu yarandı» bu deməkdir.
+- **`GET /api/board`** üzvə yalnız onun görünüşünü verir. Görünüşə bunlar daxildir:
+  - `me ∈ members` olan tablar (root və admin üçün bütün tablar);
+  - `tab`-ı bu tablardan biri olan node-lar;
+  - iki ucu görünən edge-lər.
+  
+  `ETag` bu görünüşün hash-ıdır.
+- **`PUT /api/board`** (`If-Match`: görünüşün versiyası) üzvün görünüşünü əvəz edir. Görünməyən tablara və onların node-larına toxunulmur.
+  - Üzvün yeni yaratdığı tabda `members` `[me]` olur.
+  - Mövcud tabın `members`-ini yalnız root və admin dəyişə bilər. Başqasından gələn dəyişiklik sakitcə nəzərə alınmır.
+  - `412` qaydası əvvəlki kimidir (§5.22), amma yalnız görünüş üzrə işləyir: Bəşirin saxlaması Öməri narahat etmir.
+- **Qrupları birləşdirmək.** Root (və ya admin) mövcud «workspace birləşdir» əməliyyatını edir. Hədəf tabın `members`-i iki tabın birləşməsi olur. Bundan sonra Bəşir də, Ömər də ortaq tabı və oradakı hər iki üzvün terminallarını görür.
+
+## 6. Terminallar server rejimində
+
+- `sessions::Info`-ya bu sahələr əlavə olunur: `owner` (üzv), `runner` (`besir/laptop`), `host`, `online` (runner qoşuludurmu).
+- **Görmək** (`GET /api/sessions`, `/ws/term?session=`, `/screen`) mümkündür, əgər:
+  - `owner == me`, və ya
+  - root və ya admin-sən, və ya
+  - `owner` mənimlə eyni tabın `members`-indədir.
+- **Yazmaq** (WS input, `/input`, `/signal`, `DELETE`, resize) mümkündür, əgər `owner == me`-dirsə. Root başqasının yalnız agent terminalına (`agent != shell`) yaza bilər, shell-inə yaza bilməz. Başqa halda → `403`, WS-də isə input sakitcə atılır.
+- **`POST /api/sessions`**-ə yeni sahələr gəlir: `runner?`, `worktree?` (bool, T-153) və `name?` (kartın adı; worktree branch-ının slug-ı ondan qurulur, yoxdursa sessiya id-sindən). `cwd` üzvün kompüterindəki mütləq yoldur, verilməyibsə onun `open` layihəsi götürülür.
+  - Runner verilməyibsə: üzvün qoşulu yeganə runner-i seçilir. Bir neçədirsə, ən son qoşulan. Heç biri yoxdursa → `409 "runner qoşulu deyil: kompüterində pitwall-runner-i işə sal"`.
+  - Server sessiya id-sini və sessiya tokenini yaradır, sonra runner-ə `Start` göndərir. `Started`/`Failed` cavabını 15 s gözləyir: `201 Info`, `400 <runner-in xətası>` və ya `504`.
+  - Komanda serverin kataloqundan (`agents::builtin()` + `agents.custom`) qurulur. Agent runner-in `agents` siyahısında deyilsə → `400 "<agent> bu kompüterdə tapılmadı"`.
+  - Sirlər (`agent.env`) serverdə olmur: runner agentə öz mühitini verir.
+- `GET /api/agents` server rejimində üzvün runner-inin `agents` siyahısına görə `installed` qaytarır.
+- `/ws/term?cmd=` (birbaşa spawn) server rejimində bağlıdır → `400`.
+- **Runner qopanda** sessiyalar silinmir, `online: false` olur. Kart «bağlantı yoxdur» göstərir, yazmaq → `409`.
+  - Runner yenidən qoşulanda `Hello.sessions` ilə eyni `sid`-lər yenidən bağlanır.
+  - Server bu `sid`-i tanımırsa (yəni restart olub), `Live` yaradır və `Replay` istəyir. Lövhə köhnə `sid`-lə kartı yenidən qoşur.
+  - Sessiya id-ləri restart-dan sonra da toqquşmamalıdır. İndiki `{run:x}-{n}` buna uyğundur.
+
+### Sessiya tokenləri və agent kimliyi (MCP)
+
+- Hər uzaq sessiyaya ayrıca token verilir: `pitwall_s_<32 bayt hex>`. Server bu xəritəni yaddaşda saxlayır: token → `{member, agent, sid, roles}`. Sessiya bitəndə (`Stop`) token silinir.
+- Server restart olanda xəritə itir. Runner isə tokeni `Held.token`-da saxlayır və `Hello` ilə geri göndərir. Server tokeni yalnız bu runner-in üzvü adına və yalnız `pitwall_s_` formatında qəbul edir. Belə olanda agentin MCP-si restart-dan sonra da işləyir.
+- Rollar `agents.yaml`-dakı default rollardır (`pitwall_mcp::default_roles(agent)`).
+- Agentin tapşırıqlardakı adı `<agent>@<member>` olur: `claude@besir`. Root üçün yalnız `<agent>` qalır: `claude`. `pitwall_core::is_valid_agent_name` bir `@` və ondan sonra üzv slug-ını qəbul edir.
+- **`owner` uyğunluğu.** Tapşırığın `owner: claude`-u istənilən `claude@*`-ə uyğundur. `owner: claude@besir` isə yalnız Bəşirin claude-una.
+- Runner prosesə bu env-ləri verir:
+  - `PITWALL_SESSION=<sid>`;
+  - `PITWALL_TOKEN=<sessiya tokeni>`;
+  - `PITWALL_URL=<public-url>/mcp`.
+  
+  Agentin MCP ayarı `pitwall-runner connect <agent> --apply` ilə bir dəfə qurulur: URL `$PITWALL_URL`-dən, token `Bearer $PITWALL_TOKEN`-dən götürülür.
+- **Lövhə alətləri** (`desk`) sorğunu edən sessiyanın sahibinin açıq səhifəsinə gedir. O səhifə bağlıdırsa, xəta budur: «lövhə brauzerdə açıq deyil».
+
+## 7. Runner protokolu (`/ws/runner`)
+
+Tiplər və frame formatı `crates/pitwall-proto`-dadır, bu bölmə yalnız axını təsvir edir.
+
+1. Runner `wss://<host>/ws/runner`-ə qoşulur. Başlıqlar: `Authorization: Bearer <üzv tokeni>`, `Origin` yoxdur (`Origin` olan sorğu → `403`).
+2. İlk text frame `Hello`-dur. `proto != VERSION` olarsa, server `Refused {reason}` göndərib bağlantını bağlayır.
+3. Server `Welcome {member, runner}` göndərir. Runner id-si `member/host`-dur. Eyni id ilə yeni bağlantı gələrsə, köhnəsi bağlanır.
+4. Server → runner: `Start`, `Resize`, `Signal`, `Stop`, `Replay`, `Ask`. Binar frame terminal input-udur.
+5. Runner → server: `Started`, `Failed`, `Exit`, `Answer`. Binar frame terminal output-udur.
+6. Ping hər 20 s-dən bir gedir. 60 s cavab gəlməsə, bağlantı ölü sayılır.
+7. Runner qopanda 1, 2, 4 … 30 s fasilə ilə yenidən qoşulur, terminalları və tarixçəni (`HISTORY_BYTES`) saxlayır.
+
+`Ask`:
+- `Dirs {path}` qovluq seçicisi üçündür. `path` boşdursa, `home` götürülür.
+- `List`/`Read` Fayllar paneli üçündür. `root`-dan kənara çıxan yol → `Answer::Error`.
+
+Server tərəfində bunlara uyğun HTTP sorğuları:
+- `GET /api/fs/dirs?path=&runner=`;
+- server rejimində `GET /api/fs/list` və `GET /api/fs/read`. Bunlar üzvün `open` layihəsi ilə runner-ə gedir.
+
+Windows-da:
+- `Program::Shell` `%COMSPEC%`-dir. Runner-də `--shell pwsh` seçimi də var.
+- `Signal::Interrupt` `\x03` yazmaqla göndərilir. `Stop` və `Continue` → `Failed`/xəta qaytarır.
+- `PATH`-da axtarış `PATHEXT`-i nəzərə alır (`claude.cmd`).
+
+## 8. Layihə qovluğu (app-ın içində seçim)
+
+- Server rejimində layihələr üzvə məxsusdur (`team.json`: `projects`, `open`). `/api/projects*` cari üzvün siyahısı ilə işləyir. `project_open` yolu yoxlamaq üçün runner-ə `Dirs` göndərir.
+- Ev ekranındakı «Layihə aç» qovluq seçicisini açır: `GET /api/fs/dirs`. Seçicidə `.git`-i olan qovluqlar nişanla göstərilir.
+
+## 9. Qarışmadan paralel iş (T-153)
+
+- `Start.worktree = "pitwall/<member>/<kart-slug>"` olarsa, runner `cwd` repo-sunda `git worktree add <cwd>/.pitwall/worktrees/<kart-slug> -b <branch>` edir (branch varsa, `-b`-siz). Sessiya həmin qovluqda açılır.
+- Default: agent kartları worktree-də açılır, shell isə açılmır. Kartın menyusunda «Öz worktree-si» seçimi var.
+- Tapşırıqların `files` kilidi üzvlər arasında da işləyir, çünki hamı eyni serverin tapşırıqlarını götürür.
+
+## 10. Deploy (T-145)
+
+- `Dockerfile` (multi-stage) əvvəl `npm --prefix web ci && npm run build` edir, sonra `cargo build --release -p pitwall-cli`. Son image: `debian:stable-slim` + `git` + binar.
+- `CMD ["pitwall", "serve", "--public-url", "${PITWALL_PUBLIC_URL}", "--data", "/data"]` (env ilə).
+- Coolify-da:
+  - GitHub repo, branch `main`, «Auto Deploy» açıq;
+  - `/data` persistent volume;
+  - env: `PITWALL_PUBLIC_URL`, `PITWALL_ROOT`, `PITWALL_ROOT_TOKEN`;
+  - port 7777, domen + HTTPS;
+  - WebSocket Traefik-də default olaraq işləyir.
+- `.github/workflows/release.yml` `v*` tag-ında `pitwall-runner`-i Linux x86_64 və Windows x86_64 üçün qurur və GitHub Release-ə qoyur.
+
+## 11. Yoxlama
+
+- **Rust:** hər crate öz testləri ilə (`cargo test -p <crate>`). Workspace-in hamısı (`cargo test --workspace`) yalnız tapşırığın sonunda işlədilir, çünki başqa agentlər eyni qovluqda paralel yazır.
+- **Uçdan-uca:**
+  1. Lokal `pitwall serve --public-url http://127.0.0.1:7777 --data <tmp>`, iki runner (`besir`, `omer`) eyni kompüterdə, `--host` fərqli.
+  2. Bəşir öz terminalını görür, Öməri görmür. Root hər ikisini görür.
+  3. Birləşdirmədən sonra ikisi bir-birini görür, amma yalnız özününkünə yaza bilir.
+  4. Server restart olur, terminallar yerində qalır və davam edir.
+
+## 12. İcra zamanı dəqiqləşənlər
+
+### Server (T-149)
+- **Rejim.** `Config`-ə yeni sahə əlavə olunmadı, rejim ayrıca verilir: `pitwall_server::Mode { Local, Team(Arc<Team>) }` və `serve_with(listener, config, mode, shutdown)`.
+- **Env.** Flag-lər env ilə də verilir: `PITWALL_PUBLIC_URL`, `PITWALL_DATA`, `PITWALL_LISTEN`.
+  - Docker-da exec-form `CMD` `${…}`-i açmır. Ona görə `CMD ["pitwall","serve","--data","/data"]` yazılır, ünvan isə env-dən gəlir.
+  - `--local` ilə bu flag-lər nəzərə alınmır, server xəbərdarlıq verir.
+- **Root tokeni** cookie-də gəzdiyi üçün içində boşluq, `;`, `,`, `"` və `\` ola bilməz. Server başlayanda bunu yoxlayır.
+- **Agent tokenləri.** `--agents` verilməyibsə, `<data>/agents.yaml` işlədilir. Fayl yoxdursa, yaradılır.
+- **Auth.**
+  - Cookie-dən başqa `Authorization: Bearer <üzv tokeni>` də qəbul olunur. Runner və proqramlar bunu işlədir.
+  - Sessiya tokeni (`pitwall_s_`) `/api`-yə giriş vermir.
+  - Handler-də `me: Member` extractor-u işlədilir. Marşrutlar `guarded` router-ə yazılır.
+- **Terminal açmaq.** `/ws/term?cmd=` server rejimində `400` qaytarır. Runner yoxdursa `POST /api/sessions` və `/api/fs/list|read` `409` qaytarır.
+- **Layihələr.** `GET /api/projects` server rejimində `current: null` qaytara bilər. Yolun yalnız forması yoxlanır, qovluğun varlığını isə runner yoxlayır (`Dirs`). Bu yoxlama T-151-dədir.
+- **`team.json`.**
+  - Root `members`-də yoxdur, onun yeri `"root": {display?, projects, open}`-dur.
+  - Faylda əl ilə yazılan `role: "admin"` + `admin_until: null` müddətsiz admin deməkdir. API ilə verilən adminlik isə həmişə müddətlidir.
+- **Açıq tab.** Hər insanın öz açıq tabı var. Root-unku `orch.active`-dir, qalanlarınınkı `orch.active_of[name]`. `active_of` heç kimin görünüşündə göstərilmir.
+- **Birləşdirmə.**
+  - Root və ya admin bir tabı silib node-larını başqa taba köçürəndə, hədəf tab silinən tabın `members`-ini alır. Ona görə web-in `mergeTab`-ı dəyişmədən işləyir.
+  - Üzv paylaşılan tabı bağlayanda tab yerində qalır. Yalnız ancaq onun özünə aid olan tab silinir.
+  - Görünməyən tabın və ya node-un id-si ilə gələn yeni element atılır.
+- **Hələ olmayanlar (T-151-ə):**
+  - «eyni tabdadır» yoxlaması (§6);
+  - token yenilənəndə və ya üzv silinəndə açıq WebSocket-lərin bağlanması.
+
+### Runner (T-152)
+- **Ayarların mənbəyi**, bu sıra ilə: flag → env (`PITWALL_RUNNER_SERVER`, `PITWALL_RUNNER_TOKEN`) → `runner.toml`.
+  - Linux-da fayl `~/.config/pitwall/runner.toml`-dadır, Windows-da `%APPDATA%\pitwall\runner.toml`.
+  - Unix-də faylın icazəsi `600` olmalıdır.
+- **Replay.** Server `Replay` frame-ini sessiyanın tarixçəsinin əvəzinə qoyur, sonuna əlavə etmir. Səbəb: runner `Welcome`-dan sonra qaçırılmış output-u `Replay`-dən əvvəl göndərir.
+- **Windows-da `Stop` və `Continue`.** Protokolda bunların xəta cavabı yoxdur. Ona görə `Hello.os == "windows"` olanda bu siqnallara server özü `400` qaytarır.
+- **agy env dəyişənlərini açmır.** Ona görə `pitwall-runner connect agy` agy-ni `pitwall-runner mcp` stdio↔HTTP körpüsü ilə qoşur.
+- **TLS** yalnız Mozilla root-larına etibar edir (webpki-roots), self-signed sertifikat işləməz.
+- **Windows build.** `ring` C kompilyatoru istəyir. Release-də Windows binarı `windows-latest` (msvc) runner-ində qurulur.
+
+### Uzaq terminallar (T-151)
+- **`/ws/runner`.**
+  - Lokal rejimdə `403` qaytarır.
+  - Token etibarsızdırsa və ya üzv silinibsə, server bağlantını close code `4001` ilə bağlayır. Runner bunu görəndə yenidən qoşulmağa çalışmır.
+- **Replay.** Runner yenidən qoşulanda server sessiyanın ekranını `\x1bc` (reset) ilə təmizləyir, sonra tarixçəni Replay-dən qurur. Kartın watch socket-i də `\x1bc` + tarixçə ala bilər.
+- **Stop.** Sessiya hələ açılırkən gələn Stop növbəyə qoyulur və sessiya açılan kimi icra olunur.
+- **API.**
+  - `GET /api/agents?runner=<üzv/host>` həmin kompüterdə hansı agent CLI-larının olduğunu göstərir.
+  - `GET /api/members`-də `online` və `runners[]` (`{runner, host, os}`) var.
+  - Lokal rejimdə `/api/fs/dirs` `404` qaytarır.
+- **Gözləmə vaxtı.** Runner-dən `Started` cavabı `PITWALL_START_WAIT_MS` qədər gözlənilir (default kodda, `Timing`).
+- **Görünüş.** Üzvün görmədiyi terminal onun üçün yoxdur: `404`. Gördüyü, amma yaza bilmədiyi terminal: `403`.
+- **Üzv silinəndə** terminalları dayanır, runner-ləri kəsilir, sessiya tokenləri ləğv olunur.
+- **Açıq qalanlar (T-155):**
+  - restart-dan sonra sid-i yalnız sahibinin runner-i götürsün;
+  - token yenilənəndə runner kəsilsin;
+  - bitmiş sessiyanın tokeni dərhal ləğv olunsun.

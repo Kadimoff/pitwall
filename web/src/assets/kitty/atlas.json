@@ -1,0 +1,41 @@
+{
+  "frameWidth": 44,
+  "frameHeight": 36,
+  "states": {
+    "idle": {
+      "file": "kitty-idle.png",
+      "frames": 8,
+      "fps": 5
+    },
+    "thinking": {
+      "file": "kitty-thinking.png",
+      "frames": 8,
+      "fps": 5
+    },
+    "working": {
+      "file": "kitty-working.png",
+      "frames": 8,
+      "fps": 8
+    },
+    "success": {
+      "file": "kitty-success.png",
+      "frames": 8,
+      "fps": 8
+    },
+    "error": {
+      "file": "kitty-error.png",
+      "frames": 6,
+      "fps": 10
+    },
+    "debug": {
+      "file": "kitty-debug.png",
+      "frames": 8,
+      "fps": 7
+    },
+    "sleep": {
+      "file": "kitty-sleep.png",
+      "frames": 12,
+      "fps": 4
+    }
+  }
+}

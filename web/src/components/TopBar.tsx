@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Check, ChevronDown, FolderGit2, House, Merge, Moon, Play, Plus, Sun, X } from 'lucide-react'
+import { Cat, Check, ChevronDown, FolderGit2, House, LogOut, Merge, Moon, Play, Plus, Sun, Users, X } from 'lucide-react'
 import { L } from '../i18n'
 import { capped } from '../limit'
-import type { ProjectInfo } from '../api'
+import type { MeInfo, ProjectInfo } from '../api'
 import { setTheme, useTheme } from '../theme'
+import { setMascot, useMascot } from '../thread'
 import { Settings } from './Settings'
 import { Bell } from './Bell'
 import { UsageLabels } from './Usage'
@@ -40,10 +41,14 @@ type Props = {
   questions: Question[]
   onAnswer: (id: string, answer: string) => void
   onDismiss: (id: string) => void
+  /** Server mode: current user, logout, and members panel. */
+  me?: MeInfo
+  onLogout?: () => void
+  onMembers?: () => void
 }
 
 /** Which repo the board is on, and a quick way to another (T-066). */
-function RepoSwitch({ repo, repos, onOpen, onHome }: { repo?: ProjectInfo; repos: ProjectInfo[]; onOpen: (path: string) => void; onHome: () => void }) {
+function RepoSwitch({ repo, repos, serverMode, onOpen, onHome }: { repo?: ProjectInfo; repos: ProjectInfo[]; serverMode?: boolean; onOpen: (path: string) => void; onHome: () => void }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -61,7 +66,15 @@ function RepoSwitch({ repo, repos, onOpen, onHome }: { repo?: ProjectInfo; repos
       window.removeEventListener('keydown', key)
     }
   }, [open])
-  if (!repo) return null
+  if (!repo) {
+    if (!serverMode) return null
+    return (
+      <button type="button" className="repo-button" onClick={onHome} data-testid="repo-pick">
+        <FolderGit2 size={13} />
+        <span className="repo-name">{L('Layihə aç', 'Open project')}</span>
+      </button>
+    )
+  }
   return (
     <div className="repo-switch" ref={box}>
       <button
@@ -280,6 +293,25 @@ function TabButton({ tab, active, closable, others, onSwitch, onRename, onClose,
   )
 }
 
+/** Mascot on/off: when off, the command bar falls back to the classic orb. */
+function MascotToggle() {
+  const on = useMascot()
+  const label = on ? L('Maskot: açıq (orb-a qayıt)', 'Mascot: on (switch to orb)') : L('Maskot: bağlı (Kitty-ni aç)', 'Mascot: off (show Kitty)')
+  return (
+    <button
+      type="button"
+      className={`icon-button mascot-toggle${on ? ' is-on' : ''}`}
+      title={label}
+      aria-label={L('Maskot', 'Mascot')}
+      aria-pressed={on}
+      onClick={() => setMascot(!on)}
+      data-testid="mascot-toggle"
+    >
+      <Cat size={15} />
+    </button>
+  )
+}
+
 /** Dark ↔ light; the icon is the theme a click goes to. */
 function ThemeToggle() {
   const look = useTheme()
@@ -311,7 +343,7 @@ export function TopBar(props: Props) {
           <House size={15} />
         </button>
         <InlineName value={props.project} onCommit={props.onProject} className="project-name" label={L('Layihənin adı', 'Project name')} />
-        <RepoSwitch repo={props.repo} repos={props.repos} onOpen={props.onOpenRepo} onHome={props.onHome} />
+        <RepoSwitch repo={props.repo} repos={props.repos} serverMode={props.me?.mode === 'server'} onOpen={props.onOpenRepo} onHome={props.onHome} />
         <span className="topbar-sep" />
         <nav className="tabs" role="tablist">
           {props.tabs.map((tab) => (
@@ -360,6 +392,39 @@ export function TopBar(props: Props) {
           <span className="chip chip-error">{L('server cavab vermir', 'server not answering')}</span>
         )}
         <Bell questions={props.questions} onAnswer={props.onAnswer} onDismiss={props.onDismiss} />
+        {props.me?.mode === 'server' && (
+          <>
+            {(props.me.role === 'root' || props.me.role === 'admin') && props.onMembers && (
+              <button
+                type="button"
+                className="icon-button"
+                onClick={props.onMembers}
+                title={L('Üzvlər', 'Members')}
+                aria-label={L('Üzvlər', 'Members')}
+                data-testid="members-open"
+              >
+                <Users size={15} />
+              </button>
+            )}
+            <span className="chip me-chip" data-testid="me-chip" title={`@${props.me.name} · ${props.me.role}`}>
+              {props.me.display || props.me.name}
+              {props.me.role !== 'member' && <span className="me-role">{props.me.role}</span>}
+            </span>
+            {props.onLogout && (
+              <button
+                type="button"
+                className="icon-button"
+                onClick={props.onLogout}
+                title={L('Çıxış', 'Sign out')}
+                aria-label={L('Çıxış', 'Sign out')}
+                data-testid="logout-button"
+              >
+                <LogOut size={15} />
+              </button>
+            )}
+          </>
+        )}
+        <MascotToggle />
         <ThemeToggle />
         <Settings yolo={props.yolo} onYolo={props.onYolo} />
       </div>

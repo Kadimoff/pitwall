@@ -306,6 +306,8 @@ async fn run(loops: Arc<Loops>, key: u64, live: Arc<Live>, spec: Spec, cancel: C
                     keep(&mut seen, &text);
                     keep(&mut fresh, &text);
                 }
+                // A replay after a server restart: output already seen, or from before the loop.
+                Ok(Event::Reset(_)) => {}
                 Ok(Event::Exit(_)) | Err(TryRecvError::Closed) => {
                     ended = true;
                     break;

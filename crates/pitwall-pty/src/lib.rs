@@ -155,6 +155,10 @@ impl Session {
 
     /// Sends `signal` to the terminal's foreground process group: the job a
     /// person reaches with Ctrl-C, or the program itself when it runs alone.
+    ///
+    /// Windows has no process groups to signal: an interrupt is Ctrl-C typed
+    /// into the console (`\x03`), which reaches the foreground program the
+    /// same way; stop and continue have no equivalent and fail.
     pub fn signal(&self, signal: Signal) -> Result<(), Error> {
         #[cfg(unix)]
         {
@@ -172,9 +176,11 @@ impl Session {
             killpg(Pid::from_raw(group), sig).map_err(pty_error)
         }
         #[cfg(not(unix))]
-        {
-            let _ = signal;
-            Err(Error::Pty("signals need Unix".into()))
+        match signal {
+            Signal::Interrupt => self.write([0x03]),
+            Signal::Stop | Signal::Continue => Err(Error::Pty(
+                "stop and continue need Unix; on Windows only an interrupt (Ctrl-C) reaches the program".into(),
+            )),
         }
     }
 

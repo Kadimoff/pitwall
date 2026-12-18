@@ -1,7 +1,22 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CornerDownLeft, Trash2 } from 'lucide-react'
-import { clearThread, useThread, type ThreadEntry } from '../thread'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { CheckCircle2, ChevronDown, ChevronRight, Clock, CornerDownLeft, Info, MessageSquare, Send, Trash2, X, XCircle } from 'lucide-react'
+import {
+  answerThreadQuestion,
+  clearThread,
+  dismissThreadQuestion,
+  groupThread,
+  hourBucket,
+  useMascot,
+  useThread,
+  useThreadLive,
+  type ThreadEntry,
+  type ThreadQuestion,
+} from '../thread'
+import { useMainMood, type KittyState } from '../mainMood'
 import { L, lang } from '../i18n'
+import '../vendor/kitty2d.js'
+import '../kitty.css'
+import '../thread.css'
 
 type Filter = 'all' | 'command' | 'report'
 
@@ -13,22 +28,78 @@ const FILTERS: { id: Filter; label: string }[] = [
 
 const time = (at: number) => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
 
+function formatHour(at: number): string {
+  const d = new Date(at)
+  d.setMinutes(0, 0, 0)
+  const now = new Date()
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  const clock = d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+  if (sameDay) return clock
+  const day = d.toLocaleDateString(lang, { month: 'short', day: 'numeric' })
+  return `${day} · ${clock}`
+}
+
+function badgeText(who: string): string {
+  const parts = who.trim().split(/[\s\-_]+/).filter(Boolean)
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase()
+  return who.trim().slice(0, 2).toUpperCase() || '?'
+}
+
+function fallbackStatus(mood: KittyState): string {
+  switch (mood) {
+    case 'sleep':
+      return L('Main hələ işə düşməyib', 'Main is not running yet')
+    case 'thinking':
+      return L('Main düşünür…', 'Main is thinking…')
+    case 'working':
+      return L('Agentlər işləyir…', 'Agents are working…')
+    case 'debug':
+      return L('Main yoxlayır…', 'Main is checking…')
+    case 'success':
+      return L('Hamısı bitdi', 'All done')
+    case 'error':
+      return L('Xəta baş verdi', 'An error occurred')
+    case 'idle':
+      return L('Main hazırdır', 'Main is ready')
+  }
+}
+
 /** The thread panel above the command bar: commands and what came of them. */
-export function Thread({ project, onPick }: { project: string; onPick: (text: string) => void }) {
+export function Thread({ project, onPick, header }: { project: string; onPick: (text: string) => void; header?: ReactNode }) {
   const entries = useThread()
+  const mood = useMainMood()
+  const mascot = useMascot()
+  const live = useThreadLive()
   const [filter, setFilter] = useState<Filter>('all')
   const listRef = useRef<HTMLOListElement>(null)
   const shown = filter === 'all' ? entries : entries.filter((e) => e.kind === filter)
+  const groups = filter === 'all' ? groupThread(entries) : null
+  const statusText = live.status || fallbackStatus(mood)
 
   // Newest at the bottom, and the panel opens there.
   useLayoutEffect(() => {
     const list = listRef.current
     if (list) list.scrollTop = list.scrollHeight
-  }, [shown.length, filter])
+  }, [shown.length, filter, live.questions.length])
 
   return (
     <div className="thread" role="dialog" aria-label="Thread" data-testid="thread">
+      <div className="thread-hero" data-testid="thread-hero">
+        {mascot && <kitty-2d className="thread-kitty" state={mood} data-testid="thread-kitty" data-state={mood} aria-hidden="true" />}
+        <div className="thread-hero-info">
+          <span className="thread-hero-name">Main</span>
+          <span className="thread-status" data-testid="thread-status">
+            {statusText}
+          </span>
+        </div>
+      </div>
       <div className="thread-head">
+        <div className="thread-header-slot" data-testid="thread-header-slot">
+          {header}
+        </div>
         <span className="thread-title">Thread</span>
         <span className="thread-project">{project}</span>
         <span className="thread-filters" role="tablist">
@@ -48,16 +119,37 @@ export function Thread({ project, onPick }: { project: string; onPick: (text: st
         </span>
         <ClearButton disabled={entries.length === 0} />
       </div>
-      {shown.length === 0 ? (
-        <p className="thread-empty" data-testid="thread-empty">
-          {entries.length === 0
-            ? L('Hələ heç nə yoxdur. Əmrlər və agentlərin hesabatları burada görünəcək.', "Nothing yet. Commands and the agents' reports show here.")
-            : L('Bu filtrdə heç nə yoxdur.', 'Nothing in this filter.')}
-        </p>
+      {shown.length === 0 && live.questions.length === 0 ? (
+        <div className="thread-empty" data-testid="thread-empty">
+          <MessageSquare size={20} className="thread-empty-icon" aria-hidden="true" />
+          <span>
+            {entries.length === 0
+              ? L('Hələ heç nə yoxdur. Əmrlər və agentlərin hesabatları burada görünəcək.', "Nothing yet. Commands and the agents' reports show here.")
+              : L('Bu filtrdə heç nə yoxdur.', 'Nothing in this filter.')}
+          </span>
+        </div>
       ) : (
         <ol className="thread-list" ref={listRef}>
-          {shown.map((entry) => (
-            <Entry key={entry.id} entry={entry} onPick={onPick} />
+          {groups
+            ? renderWithHours(groups, (g) => (
+                <li key={g.id} className="thread-turn" data-testid="thread-turn">
+                  {g.command && <CommandBubble entry={g.command} onPick={onPick} />}
+                  {g.reports.length > 0 && <ReportGroup reports={g.reports} />}
+                </li>
+              ))
+            : renderWithHours(shown, (entry) => (
+                <li key={entry.id} className="thread-turn">
+                  {entry.kind === 'command' ? (
+                    <CommandBubble entry={entry} onPick={onPick} />
+                  ) : (
+                    <ReportRow entry={entry} />
+                  )}
+                </li>
+              ))}
+          {live.questions.map((q) => (
+            <li key={q.id} className="thread-turn">
+              <QuestionCard question={q} />
+            </li>
           ))}
         </ol>
       )}
@@ -68,25 +160,175 @@ export function Thread({ project, onPick }: { project: string; onPick: (text: st
   )
 }
 
-function Entry({ entry, onPick }: { entry: ThreadEntry; onPick: (text: string) => void }) {
-  if (entry.kind === 'report') {
-    return (
-      <li className={`thread-report tone-${entry.tone ?? 'info'}`} data-testid="thread-report">
-        <span className="thread-dot" />
-        <span className="thread-text">{entry.text}</span>
-        <time className="thread-time">{time(entry.at)}</time>
-      </li>
-    )
+function renderWithHours<T extends { id: number; at: number }>(
+  items: readonly T[],
+  renderItem: (item: T) => ReactNode,
+): ReactNode[] {
+  const out: ReactNode[] = []
+  let prevBucket = ''
+  for (const item of items) {
+    const bucket = hourBucket(item.at)
+    if (bucket !== prevBucket) {
+      prevBucket = bucket
+      const label = formatHour(item.at)
+      out.push(
+        <li key={`hr-${bucket}-${item.id}`} className="thread-divider" data-testid="thread-divider" aria-label={label}>
+          <span>{label}</span>
+        </li>,
+      )
+    }
+    out.push(<Fragment key={item.id}>{renderItem(item)}</Fragment>)
   }
+  return out
+}
+
+function CommandBubble({ entry, onPick }: { entry: ThreadEntry; onPick: (text: string) => void }) {
+  const who = entry.who === 'Sən' ? L('Sən', 'You') : entry.who
   return (
-    <li className="thread-command" data-testid="thread-command">
-      <span className="thread-who">{entry.who === 'Sən' ? L('Sən', 'You') : entry.who}</span>
-      <button type="button" className="thread-reuse" onClick={() => onPick(entry.text)} title={L('Panelə yaz', 'Put it in the field')}>
+    <div className="thread-command" data-testid="thread-command">
+      <span className="thread-who">{who}</span>
+      <button
+        type="button"
+        className="thread-bubble thread-reuse"
+        onClick={() => onPick(entry.text)}
+        title={L('Panelə yaz', 'Put it in the field')}
+      >
         <span className="thread-text">{entry.text}</span>
         <CornerDownLeft size={12} />
       </button>
       <time className="thread-time">{time(entry.at)}</time>
-    </li>
+    </div>
+  )
+}
+
+function ReportGroup({ reports }: { reports: ThreadEntry[] }) {
+  const [open, setOpen] = useState(true)
+  const label = L(
+    `${reports.length} hesabat`,
+    `${reports.length} ${reports.length === 1 ? 'report' : 'reports'}`,
+  )
+  return (
+    <div className="thread-group" data-testid="thread-group">
+      <button
+        type="button"
+        className="thread-group-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        data-testid="thread-group-toggle"
+      >
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <span>{label}</span>
+        {!open && (
+          <span className="thread-group-dots" aria-hidden="true">
+            {reports.slice(0, 5).map((r) => (
+              <span key={r.id} className={`thread-group-dot tone-${r.tone ?? 'info'}`} />
+            ))}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="thread-group-list">
+          {reports.map((r) => (
+            <ReportRow key={r.id} entry={r} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ToneIcon({ tone }: { tone?: ThreadEntry['tone'] }) {
+  if (tone === 'done') return <CheckCircle2 size={12} className="thread-tone-icon" aria-label={L('Bitdi', 'Done')} />
+  if (tone === 'waiting') return <Clock size={12} className="thread-tone-icon" aria-label={L('Gözləyir', 'Waiting')} />
+  if (tone === 'exited') return <XCircle size={12} className="thread-tone-icon" aria-label={L('Dayandı', 'Stopped')} />
+  return <Info size={12} className="thread-tone-icon" aria-hidden="true" />
+}
+
+function ReportRow({ entry }: { entry: ThreadEntry }) {
+  return (
+    <div className={`thread-report tone-${entry.tone ?? 'info'}`} data-testid="thread-report">
+      <span className="thread-avatar" aria-hidden="true">
+        {badgeText(entry.who)}
+      </span>
+      <div className="thread-report-body">
+        <div className="thread-report-head">
+          <span className="thread-agent">{entry.who}</span>
+          <ToneIcon tone={entry.tone} />
+          <time className="thread-time">{time(entry.at)}</time>
+        </div>
+        <span className="thread-text">{entry.text}</span>
+      </div>
+    </div>
+  )
+}
+
+function QuestionCard({ question }: { question: ThreadQuestion }) {
+  const [text, setText] = useState('')
+  const send = (answer: string) => {
+    const trimmed = answer.trim()
+    if (trimmed) answerThreadQuestion(question.id, trimmed)
+  }
+  return (
+    <div className="thread-question" data-testid="thread-question">
+      <div className="thread-question-head">
+        <span className="thread-avatar" aria-hidden="true">
+          {badgeText(question.name)}
+        </span>
+        <span className="thread-agent">{question.name}</span>
+        <Clock size={12} className="thread-tone-icon" aria-label={L('Sual gözləyir', 'Waiting for answer')} />
+        <time className="thread-time">{time(question.at)}</time>
+        <button
+          type="button"
+          className="thread-question-dismiss"
+          title={L('Cavabsız bağla', 'Close without answering')}
+          aria-label={L('Cavabsız bağla', 'Close without answering')}
+          onClick={() => dismissThreadQuestion(question.id)}
+          data-testid="thread-question-dismiss"
+        >
+          <X size={12} />
+        </button>
+      </div>
+      <p className="thread-question-text">{question.text}</p>
+      {question.options.length > 0 && (
+        <div className="thread-question-options">
+          {question.options.map((option) => (
+            <button
+              key={option}
+              type="button"
+              className="thread-question-option"
+              onClick={() => send(option)}
+              data-testid="thread-question-option"
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+      )}
+      <form
+        className="thread-question-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          send(text)
+        }}
+      >
+        <input
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          placeholder={L('Öz cavabın…', 'Your own answer…')}
+          aria-label={L(`${question.name}-ə cavab`, `Answer to ${question.name}`)}
+          data-testid="thread-question-input"
+        />
+        <button
+          type="submit"
+          className="thread-question-send"
+          disabled={!text.trim()}
+          aria-label={L('Göndər', 'Send')}
+          data-testid="thread-question-send"
+        >
+          <Send size={13} />
+        </button>
+      </form>
+    </div>
   )
 }
 

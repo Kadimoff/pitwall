@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal, type IMarker } from '@xterm/xterm'
-import { Check, ChevronDown, CirclePlus, Clock, Copy, History, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, History, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react'
 import { agentOf, useCatalog } from '../agents'
 import { api, sessionSocketUrl } from '../api'
 import { MIN_H, MIN_W, type TerminalNode } from '../board'
@@ -12,6 +12,8 @@ import { asksPerson, bottomLines } from '../status'
 import { useRenameRequest } from '../rename'
 import { cleanOutput, LONG_LINES, LONG_MS, onSent } from '../output'
 import { OutputViewer } from './OutputViewer'
+import { PixelKitty, phaseToKittyState } from './PixelKitty'
+import '../kitty-agent.css'
 import { cancel, useHeldFor } from '../held'
 import { theme, useTheme } from '../theme'
 import { L } from '../i18n'
@@ -130,6 +132,8 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
   const board = useBoardApi()
   // Made in this page (not loaded): it grows in once.
   const [born] = useState(() => takeBorn(id))
+  const [freshSpawn, setFreshSpawn] = useState(false)
+  const [booting, setBooting] = useState(born)
   const agent = agentOf(data.agent)
 
   const bodyRef = useRef<HTMLDivElement | null>(null)
@@ -162,6 +166,12 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
   }
 
   const info = data.session ? board.sessions.get(data.session) : undefined
+  const canWrite = board.canWrite(data.session, data.agent)
+  const canWriteRef = useRef(canWrite)
+  canWriteRef.current = canWrite
+  const ownerDisplay = info?.owner
+    ? (board.members.find((m) => m.name === info.owner)?.display || info.owner)
+    : undefined
   const known = sessionPhase(data.session, board)
   const gone = known === 'gone'
   const exitCode = exit && exit.session === data.session ? exit.code : info?.status === 'exited' ? info.exit_code : undefined
@@ -183,6 +193,12 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
     term.options.minimumContrastRatio = CONTRAST[look]
   }, [look])
 
+  useLayoutEffect(() => {
+    const term = termRef.current
+    if (!term) return
+    term.options.disableStdin = !canWrite
+  }, [canWrite])
+
   // One xterm per card, kept across reconnects.
   useEffect(() => {
     const body = bodyRef.current
@@ -203,16 +219,19 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
     termRef.current = term
 
     const send = (bytes: Uint8Array<ArrayBuffer>) => {
+      if (!canWriteRef.current) return
       const ws = wsRef.current
       if (ws?.readyState === WebSocket.OPEN && !replayingRef.current) ws.send(bytes)
     }
     const typed = term.onData((text) => {
+      if (!canWriteRef.current) return
       // Enter typed here sends a line too: its answer starts after it.
       if (text.includes('\r') && !replayingRef.current) markNow.current()
       send(encoder.encode(text))
     })
     const binary = term.onBinary((text) => send(Uint8Array.from(text, (c) => c.charCodeAt(0))))
     const resized = term.onResize(({ cols, rows }) => {
+      if (!canWriteRef.current) return
       const ws = wsRef.current
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resize', cols, rows }))
     })
@@ -224,7 +243,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
         return false
       }
       if (event.code === 'KeyV') {
-        void navigator.clipboard?.readText().then((text) => term.paste(text))
+        if (canWriteRef.current) void navigator.clipboard?.readText().then((text) => term.paste(text))
         return false
       }
       return true
@@ -275,10 +294,17 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
     let disposed = false
     let socket: WebSocket | null = null
     let timer = 0
+    let freshTimer = 0
+    let bootTimer = 0
     let attempt = 0
 
     const connect = () => {
       const fresh = takeFresh(session)
+      if (fresh) {
+        setFreshSpawn(true)
+        window.clearTimeout(freshTimer)
+        freshTimer = window.setTimeout(() => setFreshSpawn(false), 900)
+      }
       setLink('connecting')
       const ws = new WebSocket(sessionSocketUrl(session))
       ws.binaryType = 'arraybuffer'
@@ -294,6 +320,8 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
         setLink('open')
         watch(session, true)
         ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }))
+        window.clearTimeout(bootTimer)
+        bootTimer = window.setTimeout(() => setBooting(false), 1500)
       }
       ws.onmessage = (event) => {
         if (typeof event.data === 'string') {
@@ -301,6 +329,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
             const message = JSON.parse(event.data) as { type?: string; code?: number | null }
             if (message.type === 'exit') {
               exitedRef.current = true
+              setBooting(false)
               setExit({ session, code: message.code ?? null })
             }
           } catch {
@@ -309,6 +338,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
           return
         }
         const bytes = new Uint8Array(event.data as ArrayBuffer)
+        if (bytes.length > 0) setBooting(false)
         if (first && !fresh) {
           replayingRef.current = true
           term.write(bytes, () => {
@@ -339,6 +369,8 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
     return () => {
       disposed = true
       window.clearTimeout(timer)
+      window.clearTimeout(freshTimer)
+      window.clearTimeout(bootTimer)
       replayingRef.current = false
       watch(session, false)
       socket?.close()
@@ -425,7 +457,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
       <Handle type="source" position={Position.Left} id="l" className="port" />
       <Handle type="source" position={Position.Right} id="r" className="port" />
       <div
-        className={`card${selected ? ' is-selected' : ''}${born ? ' is-born' : ''}`}
+        className={`card${selected ? ' is-selected' : ''}${born ? ' is-born' : ''}${freshSpawn ? ' is-fresh' : ''}`}
         data-phase={phase}
         data-testid="terminal-card"
         data-agent={data.agent}
@@ -436,6 +468,12 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
       >
         <header className="card-head card-drag">
           <AgentMenu id={id} current={data.agent} />
+          <PixelKitty
+            state={phaseToKittyState(phase)}
+            size={26}
+            className="card-kitty"
+            title={phaseLabel(phase)}
+          />
           {editing ? (
             <input
               className="card-name-input nodrag"
@@ -452,6 +490,21 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
             </span>
           )}
           <span className="card-agent">{agent.label}</span>
+          {board.me.mode === 'server' && ownerDisplay && (
+            <span className="card-owner" data-testid="card-owner" title={info?.runner ?? info?.owner}>
+              {ownerDisplay}
+            </span>
+          )}
+          {!canWrite && (
+            <span className="card-readonly" data-testid="card-readonly" title={L('Başqasının terminalıdır: yalnız baxmaq olar', "Another member's terminal: view only")}>
+              <Eye size={11} /> {L('yalnız baxmaq', 'view only')}
+            </span>
+          )}
+          {board.me.mode === 'server' && info && info.online === false && (
+            <span className="card-offline" data-testid="card-offline" title={L('Runner bağlantısı kəsilib', 'Runner disconnected')}>
+              <Unplug size={11} /> {L('bağlantı yoxdur', 'disconnected')}
+            </span>
+          )}
           {data.main && (
             <span className="card-main" title={L('Əsas agent: əmr sətrinə yazılan tapşırıqlar ona gedir', 'Main agent: tasks typed in the command bar go to it')} data-testid="card-main">
               MAIN
@@ -496,28 +549,45 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
             >
               <Copy size={13} />
             </button>
-            <button type="button" className="icon-button" title={L('Yenidən başlat', 'Restart')} aria-label={L('Yenidən başlat', 'Restart')} onClick={() => board.restart(id)}>
+            <button type="button" className="icon-button" disabled={!canWrite} title={L('Yenidən başlat', 'Restart')} aria-label={L('Yenidən başlat', 'Restart')} onClick={() => board.restart(id)}>
               <RotateCcw size={14} />
             </button>
             <button
               type="button"
               className={`icon-button${confirmClose ? ' is-danger' : ''}`}
               title={
-                data.locked
-                  ? L('Kilidlidir: bağlamaq üçün əvvəl kilidi aç', 'Locked: unlock it first to close it')
-                  : confirmClose
-                    ? L('Bir də bas: proses dayanacaq', 'Press again: the process stops')
-                    : L('Bağla', 'Close')
+                !canWrite
+                  ? L('Yalnız baxmaq: başqasının terminalını bağlamaq olmaz', "View only: cannot close another member's terminal")
+                  : data.locked
+                    ? L('Kilidlidir: bağlamaq üçün əvvəl kilidi aç', 'Locked: unlock it first to close it')
+                    : confirmClose
+                      ? L('Bir də bas: proses dayanacaq', 'Press again: the process stops')
+                      : L('Bağla', 'Close')
               }
               aria-label={L('Bağla', 'Close')}
               onClick={askClose}
-              disabled={data.locked}
+              disabled={data.locked || !canWrite}
             >
               {confirmClose ? <span className="confirm-text">{L('Bağla?', 'Close?')}</span> : <X size={15} />}
             </button>
           </span>
         </header>
         <div className="card-body nodrag nowheel nopan" ref={bodyRef} />
+        {(phase === 'connecting' || booting) && phase !== 'exited' && phase !== 'gone' && (
+          <div className="kitty-loading" data-testid="kitty-loading" aria-live="polite">
+            <div className="kitty-loading-stage">
+              <PixelKitty state="thinking" size={44} className="kitty-loading-mascot" />
+            </div>
+            <div className="kitty-loading-bar" aria-hidden="true">
+              <div className="kitty-loading-bar-fill" />
+            </div>
+            <span className="kitty-loading-text">
+              {phase === 'connecting'
+                ? L('Agentə qoşulur...', 'Connecting to agent...')
+                : L('Terminal hazırlanır...', 'Preparing terminal...')}
+            </span>
+          </div>
+        )}
         {/* Until the card is picked, its screen moves the card (drag) and the
             board (wheel); a click picks it and puts the cursor in it. */}
         {!selected && phase !== 'exited' && phase !== 'gone' && (

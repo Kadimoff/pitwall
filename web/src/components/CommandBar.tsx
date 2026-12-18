@@ -6,7 +6,9 @@ import { sharedStart } from '../commands'
 import { CONNECTABLE, useMainAgent } from '../mainAgent'
 import { CommandInput } from './CommandInput'
 import { Composer, SLOTS, type ComposerMode } from './Composer'
+import { Kitty } from './Kitty'
 import { Thread } from './Thread'
+import { useMascot } from '../thread'
 
 /** How the pill row may look, widest first (S-110). */
 const PILL_FITS = ['full', 'tight', 'icons'] as const
@@ -164,6 +166,7 @@ function stored(key: string): boolean {
 }
 
 export function CommandBar(props: Props) {
+  const mascot = useMascot()
   const [text, setText] = useState('')
   /**
    * Empties the field once a send has gone, unless something new was typed
@@ -437,7 +440,7 @@ export function CommandBar(props: Props) {
         value={text}
         onValueChange={setText}
         historyKey="orch.history"
-        orb
+        orb={mascot ? ({ toggle, open }) => <Kitty onClick={toggle} open={open} /> : true}
         lead={<MainPicker running={props.mainRunning} onPick={props.onMainPick} />}
         speech
         panel={(pick) => <Thread project={props.project} onPick={pick} />}

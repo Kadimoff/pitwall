@@ -1,0 +1,39 @@
+.pixel-kitty {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  overflow: hidden;
+  width: var(--kitty-w, 44px);
+  height: var(--kitty-h, 36px);
+  vertical-align: middle;
+  user-select: none;
+  line-height: 0;
+}
+
+.pixel-kitty__strip {
+  display: block;
+  width: calc(var(--kitty-frames, 8) * 100%);
+  height: 100%;
+  max-width: none;
+  image-rendering: -moz-crisp-edges;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  pointer-events: none;
+  will-change: transform;
+  animation: pixel-kitty-walk var(--kitty-duration, 1.6s) steps(var(--kitty-frames, 8), end) infinite;
+}
+
+@keyframes pixel-kitty-walk {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pixel-kitty__strip {
+    animation: none;
+  }
+}

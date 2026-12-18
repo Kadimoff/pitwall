@@ -1,0 +1,597 @@
+//! Server mode, §5 of `docs/server-rejimi.md`: one board, each person sees
+//! their own part. Workspaces are `orch.tabs[]`; each has `members`, the
+//! people it belongs to (a tab without `members`, from before server mode,
+//! is root's). A node's workspace is `node.orch.tab`.
+//!
+//! - [`view`]: what `GET /api/board` gives a person. Root and admins see the
+//!   whole board; a member sees the tabs they are in, the nodes on them and
+//!   the edges between those nodes. [`version`] of the view is its `ETag`,
+//!   so a save elsewhere that a person cannot see never fails theirs (412).
+//! - [`apply`]: `PUT /api/board` replaces the person's view, nothing else.
+//!   A member's new tab gets `members: [me]`; only root and admins change
+//!   `members`. When root or an admin merges a tab into another (the tab
+//!   goes, its nodes move), the target also gets the members of the tab
+//!   that went, so both people see the shared tab.
+//! - [`ensure_tab`]: every member has a tab of their own, `ws-<name>`.
+//!
+//! The open tab is each person's own: root's is `orch.active`, the others'
+//! are kept in `orch.active_of`, which no view shows.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::team::{Member, is_valid_name};
+
+/// `orch.active_of`: each person's open tab but root's, kept by the server.
+const ACTIVE_OF: &str = "active_of";
+
+fn tabs_of(board: &Value) -> &[Value] {
+    board.get("orch").and_then(|o| o.get("tabs")).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn nodes_of(board: &Value) -> &[Value] {
+    board.get("nodes").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn edges_of(board: &Value) -> &[Value] {
+    board.get("edges").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn id_of(item: &Value) -> Option<&str> {
+    item.get("id").and_then(Value::as_str)
+}
+
+/// A tab's `members`; `None` when it has none (a tab from before server mode).
+fn members_of(tab: &Value) -> Option<Vec<String>> {
+    tab.get("members").and_then(Value::as_array).map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
+}
+
+fn is_in(tab: &Value, name: &str) -> bool {
+    tab.get("members").and_then(Value::as_array).is_some_and(|list| list.iter().any(|m| m.as_str() == Some(name)))
+}
+
+fn tab_of(node: &Value) -> Option<&str> {
+    node.get("orch").and_then(|o| o.get("tab")).and_then(Value::as_str)
+}
+
+fn session_of(node: &Value) -> Option<&str> {
+    node.get("orch").and_then(|o| o.get("session")).and_then(Value::as_str)
+}
+
+fn ends_of(edge: &Value) -> (Option<&str>, Option<&str>) {
+    (edge.get("fromNode").and_then(Value::as_str), edge.get("toNode").and_then(Value::as_str))
+}
+
+fn orch_mut(board: &mut Value) -> &mut Map<String, Value> {
+    if !board.is_object() {
+        *board = json!({ "nodes": [], "edges": [] });
+    }
+    let object = board.as_object_mut().expect("an object");
+    let orch = object.entry("orch").or_insert_with(|| json!({}));
+    if !orch.is_object() {
+        *orch = json!({});
+    }
+    orch.as_object_mut().expect("an object")
+}
+
+/// The ids of the tabs `me` sees, in board order.
+fn seen_tabs(board: &Value, me: &Member) -> Vec<String> {
+    tabs_of(board)
+        .iter()
+        .filter(|tab| me.sees_all() || is_in(tab, &me.name))
+        .filter_map(id_of)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The tab `me` has open: theirs if they still see it, else their first.
+fn active_for(board: &Value, me: &Member, seen: &[String]) -> Option<String> {
+    let orch = board.get("orch");
+    let wanted = if me.is_root() {
+        orch.and_then(|o| o.get("active"))
+    } else {
+        orch.and_then(|o| o.get(ACTIVE_OF)).and_then(|a| a.get(&me.name))
+    };
+    wanted.and_then(Value::as_str).filter(|id| seen.iter().any(|s| s == id)).map(str::to_string).or_else(|| seen.first().cloned())
+}
+
+/// What `me` sees of `board` (§5).
+pub fn view(board: &Value, me: &Member) -> Value {
+    let seen = seen_tabs(board, me);
+    let mut out = board.clone();
+    if !me.sees_all() {
+        let tabs: HashSet<&str> = seen.iter().map(String::as_str).collect();
+        let nodes: Vec<Value> = nodes_of(board).iter().filter(|n| tab_of(n).is_some_and(|t| tabs.contains(t))).cloned().collect();
+        let ids: HashSet<&str> = nodes.iter().filter_map(id_of).collect();
+        let sessions: HashSet<&str> = nodes.iter().filter_map(session_of).collect();
+        let edges: Vec<Value> = edges_of(board)
+            .iter()
+            .filter(|e| matches!(ends_of(e), (Some(a), Some(b)) if ids.contains(a) && ids.contains(b)))
+            .cloned()
+            .collect();
+        let paused: Option<Vec<Value>> = board
+            .get("orch")
+            .and_then(|o| o.get("paused"))
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter(|s| s.as_str().is_some_and(|s| sessions.contains(s))).cloned().collect());
+        let visible_tabs: Vec<Value> = tabs_of(board).iter().filter(|t| id_of(t).is_some_and(|id| tabs.contains(id))).cloned().collect();
+        if let Some(object) = out.as_object_mut() {
+            object.insert("nodes".into(), Value::Array(nodes));
+            object.insert("edges".into(), Value::Array(edges));
+        }
+        if out.get("orch").is_some() {
+            let orch = orch_mut(&mut out);
+            orch.insert("tabs".into(), Value::Array(visible_tabs));
+            if let Some(paused) = paused {
+                orch.insert("paused".into(), Value::Array(paused));
+            }
+        }
+    }
+    let active = active_for(board, me, &seen);
+    if let Some(orch) = out.get_mut("orch").and_then(Value::as_object_mut) {
+        orch.remove(ACTIVE_OF);
+        match active {
+            Some(active) => orch.insert("active".into(), Value::String(active)),
+            None => orch.remove("active"),
+        };
+    }
+    out
+}
+
+/// A view's version, quoted as an HTTP entity tag.
+pub fn version(view: &Value) -> String {
+    let bytes = serde_json::to_vec(view).expect("a Value serializes");
+    let digest = Sha256::digest(&bytes);
+    let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    format!("\"{hex}\"")
+}
+
+/// Gives `name` a workspace of their own, `ws-<name>`, unless a tab has them
+/// among its `members`. Returns whether the board changed.
+pub fn ensure_tab(board: &mut Value, name: &str, title: &str) -> bool {
+    if tabs_of(board).iter().any(|tab| is_in(tab, name)) {
+        return false;
+    }
+    let taken: HashSet<String> = tabs_of(board).iter().filter_map(id_of).map(str::to_string).collect();
+    let base = format!("ws-{name}");
+    let id = std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base}-{n}")))
+        .find(|id| !taken.contains(id))
+        .expect("an unused id");
+    let orch = orch_mut(board);
+    let tabs = orch.entry("tabs").or_insert_with(|| json!([]));
+    if !tabs.is_array() {
+        *tabs = json!([]);
+    }
+    tabs.as_array_mut().expect("an array").push(json!({ "id": id, "name": title, "members": [name] }));
+    true
+}
+
+/// [`ensure_tab`] for the person asking. Root's own are also the tabs from
+/// before server mode (no `members`), so a board brought over keeps working.
+pub fn ensure_own_tab(board: &mut Value, me: &Member) -> bool {
+    if me.is_root() && tabs_of(board).iter().any(|tab| tab.get("members").is_none()) {
+        return false;
+    }
+    ensure_tab(board, &me.name, me.tab_name())
+}
+
+/// `members` as sent: names only, each once.
+fn clean_members(list: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in list.iter().filter_map(Value::as_str) {
+        if is_valid_name(name) && !out.iter().any(|n| n == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+fn add_members(into: &mut Vec<String>, more: &[String]) {
+    for name in more {
+        if !into.contains(name) {
+            into.push(name.clone());
+        }
+    }
+}
+
+/// `stored` after `me` saved `incoming`, their whole view (§5).
+pub fn apply(stored: &Value, incoming: Value, me: &Member) -> Value {
+    let mut out = if me.sees_all() { apply_all(stored, incoming, me) } else { apply_member(stored, incoming, me) };
+    // Each person's open tab is their own.
+    let stored_orch = stored.get("orch");
+    let mut active_of = stored_orch.and_then(|o| o.get(ACTIVE_OF)).and_then(Value::as_object).cloned().unwrap_or_default();
+    let sent_active = out.get("orch").and_then(|o| o.get("active")).cloned();
+    if !me.is_root() {
+        if let Some(active) = sent_active.filter(Value::is_string) {
+            active_of.insert(me.name.clone(), active);
+        }
+        let root_active = stored_orch.and_then(|o| o.get("active")).cloned();
+        if out.get("orch").is_some() || root_active.is_some() {
+            let orch = orch_mut(&mut out);
+            match root_active {
+                Some(active) => orch.insert("active".into(), active),
+                None => orch.remove("active"),
+            };
+        }
+    }
+    if !active_of.is_empty() {
+        orch_mut(&mut out).insert(ACTIVE_OF.into(), Value::Object(active_of));
+    } else if let Some(orch) = out.get_mut("orch").and_then(Value::as_object_mut) {
+        orch.remove(ACTIVE_OF);
+    }
+    out
+}
+
+/// Root or an admin: they see everything, so what they send is the board;
+/// only `members` needs care.
+fn apply_all(stored: &Value, mut incoming: Value, me: &Member) -> Value {
+    let stored_tabs: HashMap<&str, &Value> = tabs_of(stored).iter().filter_map(|t| Some((id_of(t)?, t))).collect();
+    let sent_ids: HashSet<String> = tabs_of(&incoming).iter().filter_map(id_of).map(str::to_string).collect();
+    // A merge: a tab went and its nodes moved to another, whose members it joins.
+    let gone: HashSet<&str> = stored_tabs.keys().copied().filter(|id| !sent_ids.contains(*id)).collect();
+    let was_on: HashMap<&str, &str> = nodes_of(stored).iter().filter_map(|n| Some((id_of(n)?, tab_of(n)?))).collect();
+    let mut joined: HashMap<String, Vec<String>> = HashMap::new();
+    for node in nodes_of(&incoming) {
+        let (Some(id), Some(now_on)) = (id_of(node), tab_of(node)) else { continue };
+        if let Some(before) = was_on.get(id).filter(|before| gone.contains(**before) && **before != now_on)
+            && let Some(members) = stored_tabs.get(before).and_then(|t| members_of(t))
+        {
+            add_members(joined.entry(now_on.to_string()).or_default(), &members);
+        }
+    }
+    let Some(tabs) = incoming.get_mut("orch").and_then(|o| o.get_mut("tabs")).and_then(Value::as_array_mut) else {
+        return incoming;
+    };
+    for tab in tabs.iter_mut() {
+        let Some(id) = id_of(tab).map(str::to_string) else { continue };
+        let mut members = match tab.get("members").and_then(Value::as_array) {
+            Some(sent) => Some(clean_members(sent)),
+            // Pages that do not know `members` leave them out: they stay as they were.
+            None => match stored_tabs.get(id.as_str()) {
+                Some(before) => members_of(before),
+                None => Some(vec![me.name.clone()]),
+            },
+        };
+        if let Some(more) = joined.get(&id) {
+            add_members(members.get_or_insert_with(Vec::new), more);
+        }
+        if let Some(object) = tab.as_object_mut() {
+            match members {
+                Some(members) => object.insert("members".into(), json!(members)),
+                None => object.remove("members"),
+            };
+        }
+    }
+    incoming
+}
+
+/// A member: their view is replaced, nothing they cannot see is touched.
+fn apply_member(stored: &Value, incoming: Value, me: &Member) -> Value {
+    let all_tabs: HashSet<&str> = tabs_of(stored).iter().filter_map(id_of).collect();
+    let mine: HashSet<&str> = tabs_of(stored).iter().filter(|t| is_in(t, &me.name)).filter_map(id_of).collect();
+    let mut sent_tabs: Vec<&Value> = Vec::new();
+    let mut sent_seen: HashSet<&str> = HashSet::new();
+    // A save without `orch.tabs` leaves the member's tabs as they are.
+    let has_tabs = incoming.get("orch").and_then(|o| o.get("tabs")).is_some_and(Value::is_array);
+    let their_tabs: Vec<&Value> = if has_tabs {
+        tabs_of(&incoming).iter().collect()
+    } else {
+        tabs_of(stored).iter().filter(|t| is_in(t, &me.name)).collect()
+    };
+    for tab in their_tabs {
+        if let Some(id) = id_of(tab)
+            && sent_seen.insert(id)
+        {
+            sent_tabs.push(tab);
+        }
+    }
+    // Tabs kept and changed, tabs new, and the member's tabs they closed. A
+    // closed tab others are in stays as it was, with its nodes: it is theirs too.
+    let kept: HashSet<&str> = sent_seen.iter().copied().filter(|id| mine.contains(id)).collect();
+    let new_tabs: Vec<&Value> = sent_tabs.iter().copied().filter(|t| id_of(t).is_some_and(|id| !all_tabs.contains(id))).collect();
+    let stored_by_id: HashMap<&str, &Value> = tabs_of(stored).iter().filter_map(|t| Some((id_of(t)?, t))).collect();
+    let closed_alone: HashSet<&str> = mine
+        .iter()
+        .copied()
+        .filter(|id| !sent_seen.contains(id))
+        .filter(|id| stored_by_id.get(id).and_then(|t| members_of(t)).is_some_and(|m| m.iter().all(|n| *n == me.name)))
+        .collect();
+    let writable: HashSet<&str> = kept.iter().copied().chain(new_tabs.iter().filter_map(|t| id_of(t))).collect();
+    let replaced: HashSet<&str> = kept.union(&closed_alone).copied().collect();
+    let held: HashSet<&str> = mine.iter().copied().filter(|id| !replaced.contains(id)).collect();
+
+    // Nodes: those on replaced tabs give way to what was sent; the rest stay.
+    let untouched: Vec<Value> = nodes_of(stored).iter().filter(|n| !tab_of(n).is_some_and(|t| replaced.contains(t))).cloned().collect();
+    let untouched_ids: HashSet<&str> = untouched.iter().filter_map(id_of).collect();
+    let mut taken: HashSet<&str> = HashSet::new();
+    let accepted: Vec<Value> = nodes_of(&incoming)
+        .iter()
+        .filter(|n| tab_of(n).is_some_and(|t| writable.contains(t)))
+        .filter(|n| id_of(n).is_some_and(|id| !untouched_ids.contains(id) && taken.insert(id)))
+        .cloned()
+        .collect();
+    let accepted_ids: HashSet<&str> = accepted.iter().filter_map(id_of).collect();
+    let held_ids: HashSet<&str> = nodes_of(stored).iter().filter(|n| tab_of(n).is_some_and(|t| held.contains(t))).filter_map(id_of).collect();
+    let seen_before: HashSet<&str> = nodes_of(stored).iter().filter(|n| tab_of(n).is_some_and(|t| mine.contains(t))).filter_map(id_of).collect();
+
+    // Edges: those the member saw are replaced, but for the ones inside a held tab.
+    let both = |e: &Value, set: &HashSet<&str>| matches!(ends_of(e), (Some(a), Some(b)) if set.contains(a) && set.contains(b));
+    let mut edges: Vec<Value> = edges_of(stored).iter().filter(|e| !both(e, &seen_before) || both(e, &held_ids)).cloned().collect();
+    let edge_ids: HashSet<String> = edges.iter().filter_map(id_of).map(str::to_string).collect();
+    let reachable: HashSet<&str> = accepted_ids.union(&held_ids).copied().collect();
+    edges.extend(
+        edges_of(&incoming)
+            .iter()
+            .filter(|e| both(e, &reachable) && !both(e, &held_ids))
+            .filter(|e| id_of(e).is_some_and(|id| !edge_ids.contains(id)))
+            .cloned(),
+    );
+    let mut nodes = untouched;
+    nodes.extend(accepted);
+    let exists: HashSet<String> = nodes.iter().filter_map(id_of).map(str::to_string).collect();
+    edges.retain(|e| matches!(ends_of(e), (Some(a), Some(b)) if exists.contains(a) && exists.contains(b)));
+
+    // Tabs: in board order; kept ones in the order sent, with their members as they were.
+    let mut kept_sent = sent_tabs.iter().filter(|t| id_of(t).is_some_and(|id| kept.contains(id)));
+    let mut tabs: Vec<Value> = Vec::new();
+    for tab in tabs_of(stored) {
+        let id = id_of(tab).unwrap_or_default();
+        if closed_alone.contains(id) {
+            continue;
+        }
+        if kept.contains(id) {
+            if let Some(sent) = kept_sent.next() {
+                let mut sent = (*sent).clone();
+                let members = stored_by_id.get(id_of(&sent).unwrap_or_default()).and_then(|t| members_of(t)).unwrap_or_default();
+                if let Some(object) = sent.as_object_mut() {
+                    object.insert("members".into(), json!(members));
+                }
+                tabs.push(sent);
+            }
+            continue;
+        }
+        tabs.push(tab.clone());
+    }
+    for tab in &new_tabs {
+        let mut tab = (*tab).clone();
+        if let Some(object) = tab.as_object_mut() {
+            object.insert("members".into(), json!([me.name]));
+        }
+        tabs.push(tab);
+    }
+
+    // Paused terminals: the member's own say goes for theirs.
+    let sessions_before: HashSet<&str> = nodes_of(stored).iter().filter(|n| tab_of(n).is_some_and(|t| replaced.contains(t))).filter_map(session_of).collect();
+    let sessions_now: HashSet<&str> = nodes.iter().filter(|n| tab_of(n).is_some_and(|t| writable.contains(t))).filter_map(session_of).collect();
+    let stored_paused = stored.get("orch").and_then(|o| o.get("paused")).and_then(Value::as_array);
+    let sent_paused = incoming.get("orch").and_then(|o| o.get("paused")).and_then(Value::as_array);
+    let mut paused: Vec<Value> =
+        stored_paused.into_iter().flatten().filter(|s| !s.as_str().is_some_and(|s| sessions_before.contains(s))).cloned().collect();
+    for session in sent_paused.into_iter().flatten() {
+        if session.as_str().is_some_and(|s| sessions_now.contains(s)) && !paused.contains(session) {
+            paused.push(session.clone());
+        }
+    }
+
+    let mut out = stored.clone();
+    if let Some(object) = out.as_object_mut() {
+        object.insert("nodes".into(), Value::Array(nodes));
+        object.insert("edges".into(), Value::Array(edges));
+    }
+    let had_paused = stored_paused.is_some() || sent_paused.is_some();
+    let sent_active = incoming.get("orch").and_then(|o| o.get("active")).and_then(Value::as_str).filter(|a| writable.contains(a) || held.contains(a)).map(str::to_string);
+    let orch = orch_mut(&mut out);
+    orch.insert("tabs".into(), Value::Array(tabs));
+    if had_paused {
+        orch.insert("paused".into(), Value::Array(paused));
+    }
+    // `apply` moves it to `active_of`.
+    match sent_active {
+        Some(active) => orch.insert("active".into(), Value::String(active)),
+        None => orch.remove("active"),
+    };
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::team::Role;
+
+    fn person(name: &str, role: Role) -> Member {
+        Member { name: name.into(), display: name.to_uppercase(), role, admin_until: None }
+    }
+
+    fn node(id: &str, tab: &str) -> Value {
+        json!({ "id": id, "type": "text", "text": id, "x": 0, "y": 0, "width": 10, "height": 10, "orch": { "kind": "note", "tab": tab } })
+    }
+
+    fn terminal(id: &str, tab: &str, session: &str) -> Value {
+        json!({ "id": id, "type": "text", "x": 0, "y": 0, "width": 10, "height": 10, "orch": { "kind": "terminal", "tab": tab, "session": session } })
+    }
+
+    fn edge(id: &str, from: &str, to: &str) -> Value {
+        json!({ "id": id, "fromNode": from, "toNode": to })
+    }
+
+    fn ids(list: &Value) -> Vec<&str> {
+        list.as_array().unwrap().iter().filter_map(id_of).collect()
+    }
+
+    /// Root's old tab, Bəşir's, Ömər's; a wire across Bəşir's and Ömər's.
+    fn board() -> Value {
+        json!({
+            "nodes": [node("r1", "w1"), node("b1", "ws-besir"), node("b2", "ws-besir"), terminal("o1", "ws-omer", "s-o")],
+            "edges": [edge("e1", "b1", "b2"), edge("x", "b1", "o1")],
+            "orch": {
+                "version": 1, "project": "Pitwall", "active": "w1", "paused": ["s-o"],
+                "tabs": [
+                    { "id": "w1", "name": "Main" },
+                    { "id": "ws-besir", "name": "Bəşir", "members": ["besir"] },
+                    { "id": "ws-omer", "name": "Ömər", "members": ["omer"] }
+                ]
+            }
+        })
+    }
+
+    #[test]
+    fn a_member_sees_their_tabs_only() {
+        let besir = person("besir", Role::Member);
+        let seen = view(&board(), &besir);
+        assert_eq!(ids(&seen["orch"]["tabs"]), ["ws-besir"]);
+        assert_eq!(ids(&seen["nodes"]), ["b1", "b2"]);
+        assert_eq!(ids(&seen["edges"]), ["e1"]);
+        assert_eq!(seen["orch"]["active"], "ws-besir");
+        assert_eq!(seen["orch"]["paused"], json!([]));
+        let root = view(&board(), &person("k4", Role::Root));
+        assert_eq!(ids(&root["nodes"]).len(), 4);
+        assert_eq!(root["orch"]["active"], "w1");
+        let admin = view(&board(), &person("omer", Role::Admin));
+        assert_eq!(ids(&admin["orch"]["tabs"]).len(), 3, "an admin sees every tab");
+    }
+
+    #[test]
+    fn a_members_save_touches_nothing_they_cannot_see() {
+        let besir = person("besir", Role::Member);
+        let mut sent = view(&board(), &besir);
+        // b2 goes, b3 comes; a node forged onto Ömər's tab and one reusing his id are dropped.
+        sent["nodes"] = json!([node("b1", "ws-besir"), node("b3", "ws-besir"), node("evil", "ws-omer"), node("o1", "ws-besir")]);
+        sent["edges"] = json!([edge("e2", "b1", "b3"), edge("e3", "b3", "o1")]);
+        sent["orch"]["tabs"][0]["members"] = json!(["besir", "omer"]);
+        sent["orch"]["tabs"][0]["name"] = json!("Bəşirin işi");
+        let after = apply(&board(), sent, &besir);
+        assert_eq!(ids(&after["nodes"]), ["r1", "o1", "b1", "b3"]);
+        assert_eq!(after["nodes"][1]["orch"]["tab"], "ws-omer", "Ömər's node is his still");
+        // e1 went with b2; the old wire to Ömər's node stays, a new one is not made.
+        assert_eq!(ids(&after["edges"]), ["x", "e2"]);
+        assert_eq!(after["orch"]["tabs"][1]["name"], "Bəşirin işi");
+        assert_eq!(after["orch"]["tabs"][1]["members"], json!(["besir"]), "a member does not change members");
+        assert_eq!(after["orch"]["paused"], json!(["s-o"]));
+        assert_eq!(after["orch"]["active"], "w1", "root's open tab stays");
+        assert_eq!(after["orch"]["active_of"]["besir"], "ws-besir");
+        assert_eq!(view(&after, &person("omer", Role::Member)), view(&board(), &person("omer", Role::Member)));
+    }
+
+    #[test]
+    fn a_save_without_tabs_keeps_them() {
+        let besir = person("besir", Role::Member);
+        let after = apply(&board(), json!({ "nodes": [node("b9", "ws-besir")], "edges": [] }), &besir);
+        assert_eq!(ids(&after["orch"]["tabs"]), ["w1", "ws-besir", "ws-omer"]);
+        assert_eq!(ids(&after["nodes"]), ["r1", "o1", "b9"]);
+    }
+
+    #[test]
+    fn a_new_tab_is_its_makers() {
+        let besir = person("besir", Role::Member);
+        let mut sent = view(&board(), &besir);
+        sent["orch"]["tabs"].as_array_mut().unwrap().push(json!({ "id": "w-new", "name": "Yeni", "members": ["omer"] }));
+        sent["orch"]["tabs"].as_array_mut().unwrap().push(json!({ "id": "ws-omer", "name": "taken" }));
+        sent["nodes"].as_array_mut().unwrap().push(node("n1", "w-new"));
+        sent["orch"]["active"] = json!("w-new");
+        let after = apply(&board(), sent, &besir);
+        let tabs = &after["orch"]["tabs"];
+        assert_eq!(ids(tabs), ["w1", "ws-besir", "ws-omer", "w-new"]);
+        assert_eq!(tabs[3]["members"], json!(["besir"]));
+        assert_eq!(tabs[2]["name"], "Ömər", "another's tab id is not taken over");
+        assert_eq!(view(&after, &besir)["orch"]["active"], "w-new");
+        assert!(ids(&after["nodes"]).contains(&"n1"));
+    }
+
+    #[test]
+    fn closing_a_shared_tab_leaves_it_to_the_others() {
+        let besir = person("besir", Role::Member);
+        let mut shared = board();
+        shared["orch"]["tabs"][2]["members"] = json!(["omer", "besir"]);
+        let mut sent = view(&shared, &besir);
+        sent["orch"]["tabs"] = json!([sent["orch"]["tabs"][0].clone()]);
+        sent["nodes"] = json!([node("b1", "ws-besir"), node("b2", "ws-besir")]);
+        let after = apply(&shared, sent, &besir);
+        assert_eq!(ids(&after["orch"]["tabs"]), ["w1", "ws-besir", "ws-omer"]);
+        assert!(ids(&after["nodes"]).contains(&"o1"));
+        assert_eq!(after["orch"]["paused"], json!(["s-o"]));
+        // Closing the one only they are in deletes it and its nodes.
+        let mut sent = view(&after, &besir);
+        sent["orch"]["tabs"] = json!([]);
+        sent["nodes"] = json!([]);
+        let after = apply(&after, sent, &besir);
+        assert_eq!(ids(&after["orch"]["tabs"]), ["w1", "ws-omer"]);
+        assert_eq!(ids(&after["nodes"]), ["r1", "o1"]);
+    }
+
+    #[test]
+    fn merging_shares_the_target_with_both() {
+        let root = person("k4", Role::Root);
+        let mut sent = view(&board(), &root);
+        // As the page does it: Ömər's tab goes, its node moves; the page sends no members at all.
+        let tabs: Vec<Value> = sent["orch"]["tabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["id"] != "ws-omer")
+            .map(|t| json!({ "id": t["id"], "name": t["name"] }))
+            .collect();
+        sent["orch"]["tabs"] = json!(tabs);
+        sent["nodes"][3]["orch"]["tab"] = json!("ws-besir");
+        let after = apply(&board(), sent, &root);
+        assert_eq!(after["orch"]["tabs"][1]["members"], json!(["besir", "omer"]));
+        assert!(after["orch"]["tabs"][0].get("members").is_none(), "root's old tab stays root's");
+        let omer = view(&after, &person("omer", Role::Member));
+        assert_eq!(ids(&omer["nodes"]), ["b1", "b2", "o1"]);
+        assert_eq!(ids(&omer["edges"]), ["e1", "x"]);
+        assert_eq!(view(&after, &person("besir", Role::Member))["nodes"], omer["nodes"]);
+    }
+
+    #[test]
+    fn root_sets_members_and_its_new_tabs_are_its_own() {
+        let root = person("k4", Role::Root);
+        let mut sent = view(&board(), &root);
+        sent["orch"]["tabs"][2]["members"] = json!(["omer", "besir", "Bad Name", "omer"]);
+        sent["orch"]["tabs"].as_array_mut().unwrap().push(json!({ "id": "r2", "name": "Root 2" }));
+        sent["orch"]["active"] = json!("r2");
+        let after = apply(&board(), sent, &root);
+        assert_eq!(after["orch"]["tabs"][2]["members"], json!(["omer", "besir"]));
+        assert_eq!(after["orch"]["tabs"][3]["members"], json!(["k4"]));
+        assert_eq!(after["orch"]["active"], "r2");
+        // An admin's open tab is their own.
+        let admin = person("omer", Role::Admin);
+        let mut sent = view(&after, &admin);
+        sent["orch"]["active"] = json!("ws-omer");
+        let later = apply(&after, sent, &admin);
+        assert_eq!(later["orch"]["active"], "r2");
+        assert_eq!(view(&later, &admin)["orch"]["active"], "ws-omer");
+        assert!(view(&later, &root)["orch"].get("active_of").is_none());
+    }
+
+    #[test]
+    fn everyone_gets_a_workspace_once() {
+        let mut empty = json!({ "nodes": [], "edges": [] });
+        let besir = person("besir", Role::Member);
+        assert!(ensure_own_tab(&mut empty, &besir));
+        assert!(!ensure_own_tab(&mut empty, &besir));
+        assert_eq!(empty["orch"]["tabs"], json!([{ "id": "ws-besir", "name": "BESIR", "members": ["besir"] }]));
+        let root = person("k4", Role::Root);
+        assert!(ensure_own_tab(&mut empty, &root));
+        assert_eq!(empty["orch"]["tabs"][1]["id"], "ws-k4");
+        let mut old = board();
+        assert!(!ensure_own_tab(&mut old, &root), "an old tab without members is root's");
+        // A taken id gets a number.
+        let mut taken = json!({ "nodes": [], "edges": [], "orch": { "tabs": [{ "id": "ws-ali", "members": ["k4"] }] } });
+        assert!(ensure_tab(&mut taken, "ali", "Əli"));
+        assert_eq!(taken["orch"]["tabs"][1]["id"], "ws-ali-2");
+    }
+
+    #[test]
+    fn the_version_follows_the_view() {
+        let besir = person("besir", Role::Member);
+        let omer = person("omer", Role::Member);
+        let before = board();
+        let mut sent = view(&before, &omer);
+        sent["nodes"].as_array_mut().unwrap().push(node("o2", "ws-omer"));
+        let after = apply(&before, sent, &omer);
+        assert_eq!(version(&view(&before, &besir)), version(&view(&after, &besir)), "Ömər's save does not change Bəşir's view");
+        assert_ne!(version(&view(&before, &omer)), version(&view(&after, &omer)));
+    }
+}

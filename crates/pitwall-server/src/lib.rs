@@ -9,9 +9,23 @@
 //!   and the board tools, which the board page carries out (`desk.rs`);
 //! - the built web UI is served at `/`.
 //!
-//! There is no login for people: local mode listens on 127.0.0.1 only, and
-//! every endpoint refuses cross-site origins, so a web page open in the
+//! There is no login for people in local mode: it listens on 127.0.0.1 only,
+//! and every endpoint refuses cross-site origins, so a web page open in the
 //! browser cannot start a shell or use the task tools.
+//!
+//! Server mode ([`Mode::Team`], `docs/server-rejimi.md`): people log in with
+//! a member token (`auth.rs`, `team.rs`); every `/api/*` route but login,
+//! logout and `me`, and `/ws/*`, needs it (401), and the only allowed
+//! `Origin` is the public URL's (403). Each person sees their own part of the
+//! board (`board_view.rs`) and has their own projects. The server never opens
+//! a terminal itself: terminals run on each member's runner (`runners.rs`,
+//! `GET /ws/runner`, without `Origin`), so until one is connected
+//! `POST /api/sessions` answers 409, and `/ws/term?cmd=` is always 400. A
+//! member sees their own terminals and those of members they share a
+//! workspace with, and types only into their own; root sees all and types
+//! into every agent's (not into another's shell); an admin sees all (§6).
+//! Each terminal gets its own `/mcp` token (`pitwall_s_…`), as
+//! `<agent>@<member>`.
 //!
 //! WebSocket protocol:
 //! - binary frames carry terminal bytes, both ways;
@@ -21,13 +35,20 @@
 //!
 //! Session API (JSON):
 //! - `GET /api/fs/list?path=` and `GET /api/fs/read?path=`: a read-only view of the project
-//!   folder (`tree.rs`); paths stay inside it and secret-looking files are never read;
+//!   folder (`tree.rs`); paths stay inside it and secret-looking files are never read. In server
+//!   mode the member's runner answers, for their open project; `GET /api/fs/dirs?path=&runner=`
+//!   lists the folders on their computer, for the folder picker;
 //! - `GET /api/agents` → `[{id, label, command, found, yolo, resume, custom}]`: the agent catalog
-//!   (`agents.rs`), the shell first; it is also the list of what may be started;
+//!   (`agents.rs`), the shell first; it is also the list of what may be started. Agent terminals
+//!   (not the shell) also get the variables in `~/.config/nvidia/agent.env` (`agent_env.rs`);
 //! - `POST /api/sessions {agent, cols?, rows?, cwd?, yolo?, resume?}` → 201 with the session
 //!   (`yolo`: the agent's flag for running without asking; `resume`: continue its last conversation);
+//!   in server mode also `runner?`, `worktree?` and `name?` (the card's, for the branch
+//!   `pitwall/<member>/<slug>`): 201, 400 (the runner's error, an agent it has not), 409 (no runner),
+//!   504 (no answer in 15 s);
 //! - `GET /api/sessions` → `[{id, agent, pid, status, exit_code, started_ms, quiet_ms}]`,
-//!   where status is `running` (printed in the last 2.5 s), `idle` or `exited`;
+//!   where status is `running` (printed in the last 2.5 s), `idle` or `exited`; in server
+//!   mode also `owner`, `runner`, `host` and `online`;
 //! - `DELETE /api/sessions/{id}` ends the process;
 //! - `POST /api/sessions/{id}/input {text, enter?}` types text, then Enter if asked;
 //! - `POST /api/sessions/{id}/signal {signal: "INT"|"STOP"|"CONT"}` signals the foreground job.
@@ -49,17 +70,26 @@
 //!   page: a request without `Origin` is refused too. 404 no such task,
 //!   409 not in review, 422 a rejection without a reason.
 
+mod agent_env;
 mod agents;
+mod auth;
+mod board_view;
 mod desk;
 mod files;
 mod loops;
 mod projects;
+mod runners;
 mod sessions;
 mod speech;
+mod team;
 mod usage;
 mod tree;
 pub mod web;
 
+pub use auth::presented_token;
+pub use team::{DEFAULT_ROOT, MIN_ROOT_TOKEN, Member, Role, Team, TeamConfig, TeamError, public_origin, root_token_problem};
+
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -76,7 +106,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use pitwall_core::{Actor, Meta, Vault, Verdict};
-use pitwall_mcp::McpConfig;
+use pitwall_mcp::{McpConfig, SessionTokens};
+use pitwall_proto::{Answer, ToRunner};
 use pitwall_pty::{Output, Program, Session, Signal, Size, Spec};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -108,14 +139,28 @@ pub struct Config {
     pub board: Option<PathBuf>,
 }
 
+/// How the server runs.
+#[derive(Debug)]
+pub enum Mode {
+    /// One person on their own computer: no login, terminals open here.
+    Local,
+    /// A team behind a public address (D-014): logins, each person's part of
+    /// the board, terminals on the members' runners.
+    Team(Arc<Team>),
+}
+
 struct AppState {
     config: Config,
+    /// Server mode's people; `None`: local mode.
+    team: Option<Arc<Team>>,
     allowed_origins: Vec<String>,
     sessions: Arc<Sessions>,
     /// Board tools waiting for the page.
     desk: Arc<desk::Desk>,
     /// Variables of the server that terminals must not inherit.
     env_remove: Vec<OsString>,
+    /// The file with variables for agent terminals, read at each start (`agent_env.rs`).
+    agent_env: Option<PathBuf>,
     /// Ends sockets that watch sessions when the server shuts down.
     streams: CancellationToken,
     board_lock: tokio::sync::Mutex<()>,
@@ -132,6 +177,30 @@ struct AppState {
     /// How long a new terminal's CLI has to reach `/mcp` before it counts as
     /// without the board tools (`PITWALL_MCP_GRACE_MS`, 20 s).
     mcp_grace_ms: u64,
+    /// Server mode: the members' runners.
+    runners: Option<Arc<runners::Runners>>,
+    /// Server mode: the `/mcp` tokens of the terminals on runners.
+    tokens: SessionTokens,
+    /// How long a runner has to start a terminal (`PITWALL_START_WAIT_MS`, 15 s).
+    start_wait: Duration,
+}
+
+/// How long a runner has to start a terminal, unless `PITWALL_START_WAIT_MS` says.
+const START_WAIT_MS: u64 = 15_000;
+
+/// Waits a test may shorten.
+#[derive(Debug, Clone)]
+pub struct Timing {
+    /// How long a runner has to say `Started` or `Failed` (§6: 15 s,
+    /// unless `PITWALL_START_WAIT_MS` says).
+    pub start_wait: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        let ms = std::env::var("PITWALL_START_WAIT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(START_WAIT_MS);
+        Self { start_wait: Duration::from_millis(ms) }
+    }
 }
 
 /// How long a CLI has to reach `/mcp` after it starts, unless `PITWALL_MCP_GRACE_MS` says.
@@ -169,16 +238,37 @@ fn inherited_noise() -> Vec<OsString> {
         .collect()
 }
 
-/// Serves on `listener` until `shutdown` resolves.
+/// Serves on `listener` in local mode until `shutdown` resolves.
 pub async fn serve(
     listener: TcpListener,
     config: Config,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    serve_with(listener, config, Mode::Local, shutdown).await
+}
+
+/// Serves on `listener` in `mode` until `shutdown` resolves.
+pub async fn serve_with(
+    listener: TcpListener,
+    config: Config,
+    mode: Mode,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    serve_timed(listener, config, mode, Timing::default(), shutdown).await
+}
+
+/// [`serve_with`], with `timing`.
+pub async fn serve_timed(
+    listener: TcpListener,
+    config: Config,
+    mode: Mode,
+    timing: Timing,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
     let port = listener.local_addr()?.port();
-    // MCP streams stay open; they must end for the graceful shutdown to finish.
+    // MCP streams and runner sockets stay open; they must end for the graceful shutdown to finish.
     let streams = CancellationToken::new();
-    let app = router_with(config, port, streams.clone());
+    let app = router_with(config, port, streams.clone(), mode, timing);
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown.await;
@@ -190,34 +280,55 @@ pub async fn serve(
 /// The app. `port` is the one the server listens on; pages from it, and from
 /// the Vite dev server, may open terminals.
 pub fn router(config: Config, port: u16) -> Router {
-    router_with(config, port, CancellationToken::new())
+    router_with(config, port, CancellationToken::new(), Mode::Local, Timing::default())
 }
 
-fn router_with(mut config: Config, port: u16, streams: CancellationToken) -> Router {
-    let allowed_origins: Vec<String> = [port, VITE_DEV_PORT]
-        .into_iter()
-        .flat_map(|p| [format!("http://127.0.0.1:{p}"), format!("http://localhost:{p}")])
-        .collect();
+fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: Mode, timing: Timing) -> Router {
+    let team = match mode {
+        Mode::Local => None,
+        Mode::Team(team) => Some(team),
+    };
+    let allowed_origins: Vec<String> = match &team {
+        Some(team) => vec![team.origin().to_string()],
+        None => [port, VITE_DEV_PORT]
+            .into_iter()
+            .flat_map(|p| [format!("http://127.0.0.1:{p}"), format!("http://localhost:{p}")])
+            .collect(),
+    };
     let web_dir = config.web_dir.clone();
     let mut mcp = config.mcp.take();
     let tasks = mcp.as_ref().map(|mcp| Arc::clone(&mcp.vault));
     let sessions = Arc::new(Sessions::default());
     let desk = Arc::new(desk::Desk::default());
+    let tokens = SessionTokens::default();
+    let root = team.as_ref().map(|team| team.root().to_string());
+    let runners = root.as_ref().map(|root| {
+        let listed = mcp.as_ref().map(|mcp| mcp.agents.clone());
+        runners::Runners::new(Arc::clone(&sessions), tokens.clone(), root.clone(), listed)
+    });
     if let Some(mcp) = mcp.as_mut() {
         mcp.board = Some(Arc::new(desk::DeskBoard {
             desk: Arc::clone(&desk),
             sessions: Arc::clone(&sessions),
+            root,
         }));
     }
+    // Agents on the members' computers reach `/mcp` at the public address.
+    let mcp_public = team.as_ref().map(|team| pitwall_mcp::Public {
+        tokens: tokens.clone(),
+        hosts: team.origin().split_once("://").map(|(_, host)| host.to_string()).into_iter().collect(),
+    });
     let projects = projects::Projects::load(&config.default_cwd, config.board.clone());
     let mcp_seen = mcp.as_ref().map(|_| pitwall_mcp::Seen::default());
     let mcp_grace_ms = std::env::var("PITWALL_MCP_GRACE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(MCP_GRACE_MS);
     let state = Arc::new(AppState {
         config,
+        team,
         allowed_origins: allowed_origins.clone(),
         sessions,
         desk,
         env_remove: inherited_noise(),
+        agent_env: agent_env::default_path(),
         streams: streams.clone(),
         board_lock: tokio::sync::Mutex::new(()),
         loops: Arc::default(),
@@ -226,11 +337,26 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken) -> Rou
         tasks,
         mcp_seen: mcp_seen.clone(),
         mcp_grace_ms,
+        runners,
+        tokens,
+        start_wait: timing.start_wait,
     });
-    let api = Router::new()
+    // Open to all: the login screen needs these.
+    let open = Router::new()
+        .route("/api/login", post(auth::login))
+        .route("/api/logout", post(auth::logout))
+        .route("/api/me", get(auth::me));
+    let guarded = Router::new()
+        .route("/ws/term", get(term_ws))
+        .route("/ws/runner", get(runner_ws))
+        .route("/api/members", get(members_list).post(team::add_member))
+        .route("/api/members/{name}", delete(member_remove))
+        .route("/api/members/{name}/token", post(team::renew_token))
+        .route("/api/members/{name}/admin", post(team::set_admin))
         .route("/api/agents", get(list_agents))
         .route("/api/fs/list", get(fs_list))
         .route("/api/fs/read", get(fs_read))
+        .route("/api/fs/dirs", get(fs_dirs))
         .route("/api/sessions", get(list_sessions).post(start_session))
         .route("/api/sessions/{id}", delete(close_session))
         .route("/api/sessions/{id}/input", post(session_input))
@@ -252,10 +378,11 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken) -> Rou
         .route("/api/docs/note", get(docs_read).put(docs_write))
         .route("/api/desk", get(desk_poll))
         .route("/api/desk/{id}", post(desk_answer))
-        .layer(middleware::from_fn_with_state(Arc::clone(&state), same_origin_only));
-    let mut app = Router::new().route("/ws/term", get(term_ws)).merge(api).with_state(state);
+        .layer(middleware::from_fn_with_state(Arc::clone(&state), auth::require_member));
+    let api = open.merge(guarded).layer(middleware::from_fn_with_state(Arc::clone(&state), same_origin_only));
+    let mut app = Router::new().merge(api).with_state(state);
     if let (Some(mcp), Some(seen)) = (mcp, mcp_seen) {
-        app = app.merge(pitwall_mcp::router_seen(mcp, allowed_origins, streams, seen));
+        app = app.merge(pitwall_mcp::router_public(mcp, allowed_origins, streams, seen, mcp_public));
     }
     match web_dir {
         Some(dir) if dir.is_dir() => app.fallback_service(ServeDir::new(dir)),
@@ -289,10 +416,23 @@ fn session_program(catalog: &[agents::Agent], agent: &str, yolo: bool, resume: b
     })
 }
 
+/// Variables for the terminal that runs `program`: those in `agent.env` for
+/// an agent, none for the shell. Read at each start, so a changed file counts
+/// without a restart. The values are secrets: they go to the child only.
+async fn terminal_env(state: &AppState, program: &Program) -> Vec<(OsString, OsString)> {
+    match (program, &state.agent_env) {
+        (Program::Exec { .. }, Some(path)) => agent_env::load(path).await,
+        _ => Vec::new(),
+    }
+}
+
 #[derive(Deserialize)]
 struct FsQuery {
     #[serde(default)]
     path: String,
+    /// Server mode: which of the member's runners (`host` or `member/host`); else the latest.
+    #[serde(default)]
+    runner: Option<String>,
 }
 
 fn fs_refused(refused: tree::Refused, path: &str) -> Response {
@@ -306,8 +446,67 @@ fn fs_refused(refused: tree::Refused, path: &str) -> Response {
     }
 }
 
+/// Asks `me`'s runner (`runner`, else their latest) about their computer.
+async fn ask_runner(state: &AppState, me: &Member, runner: Option<&str>, ask: pitwall_proto::Ask) -> Result<Answer, Response> {
+    let conn = state
+        .runners
+        .as_ref()
+        .and_then(|runners| runners.pick(&me.name, runner))
+        .ok_or_else(|| reject(StatusCode::CONFLICT, NO_RUNNER))?;
+    let runners = state.runners.as_ref().expect("picked from it");
+    match runners.ask(&conn, ask).await {
+        Ok(answer) => Ok(answer),
+        Err(runners::AskError::Away) => Err(reject(StatusCode::CONFLICT, NO_RUNNER)),
+        Err(runners::AskError::Timeout) => Err(reject(StatusCode::GATEWAY_TIMEOUT, "the runner did not answer in time")),
+    }
+}
+
+/// Server mode's «Fayllar»: the member's runner looks into their open project.
+async fn fs_on_runner(state: &AppState, me: &Member, query: &FsQuery, read: bool) -> Response {
+    let open = state.team.as_ref().and_then(|team| team.projects(&me.name)).and_then(|(_, open)| open);
+    let Some(root) = open else {
+        return reject(StatusCode::CONFLICT, "no project is open: open one first");
+    };
+    let path = query.path.clone();
+    let ask = if read { pitwall_proto::Ask::Read { root, path } } else { pitwall_proto::Ask::List { root, path } };
+    match ask_runner(state, me, query.runner.as_deref(), ask).await {
+        Ok(Answer::Value { value }) => Json(value).into_response(),
+        Ok(Answer::Error { message }) => reject(StatusCode::BAD_REQUEST, message),
+        Ok(Answer::Dirs { .. }) => reject(StatusCode::BAD_GATEWAY, "the runner answered with something else"),
+        Err(refused) => refused,
+    }
+}
+
+#[derive(Deserialize)]
+struct DirsQuery {
+    /// Absolute; empty: the member's home.
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    runner: Option<String>,
+}
+
+/// The folder picker (server mode): the folders in `path` on the member's
+/// computer, `.git` ones marked.
+async fn fs_dirs(State(state): State<Arc<AppState>>, me: Member, Query(query): Query<DirsQuery>) -> Response {
+    if state.team.is_none() {
+        return reject(StatusCode::NOT_FOUND, "the folder picker is for server mode: give the project's path");
+    }
+    match ask_runner(&state, &me, query.runner.as_deref(), pitwall_proto::Ask::Dirs { path: query.path }).await {
+        Ok(Answer::Dirs { path, parent, dirs, truncated }) => {
+            Json(json!({ "path": path, "parent": parent, "dirs": dirs, "truncated": truncated })).into_response()
+        }
+        Ok(Answer::Error { message }) => reject(StatusCode::BAD_REQUEST, message),
+        Ok(Answer::Value { .. }) => reject(StatusCode::BAD_GATEWAY, "the runner answered with something else"),
+        Err(refused) => refused,
+    }
+}
+
 /// A folder of the open project, for «Fayllar».
-async fn fs_list(State(state): State<Arc<AppState>>, Query(query): Query<FsQuery>) -> Response {
+async fn fs_list(State(state): State<Arc<AppState>>, me: Member, Query(query): Query<FsQuery>) -> Response {
+    if state.team.is_some() {
+        return fs_on_runner(&state, &me, &query, false).await;
+    }
     let root = state.projects.folder();
     let rel = query.path.clone();
     let found = tokio::task::spawn_blocking(move || tree::resolve(&root, &rel).and_then(|dir| tree::list(&dir))).await;
@@ -318,11 +517,23 @@ async fn fs_list(State(state): State<Arc<AppState>>, Query(query): Query<FsQuery
     }
 }
 
-async fn loops_list(State(state): State<Arc<AppState>>) -> Response {
-    Json(json!({ "loops": state.loops.list() })).into_response()
+/// The loops on the terminals `me` sees.
+async fn loops_list(State(state): State<Arc<AppState>>, me: Member) -> Response {
+    let mut loops = state.loops.list();
+    if state.team.is_some() {
+        let mates = mates_of(&state, &me).await;
+        loops.retain(|each| state.sessions.get(&each.session).is_some_and(|live| access(&me, &live, &mates) != Access::None));
+    }
+    Json(json!({ "loops": loops })).into_response()
 }
 
-async fn loop_start(State(state): State<Arc<AppState>>, Json(spec): Json<loops::Spec>) -> Response {
+/// A loop types into its terminal: only someone who may (§6).
+async fn loop_start(State(state): State<Arc<AppState>>, me: Member, Json(spec): Json<loops::Spec>) -> Response {
+    if state.sessions.get(&spec.session).is_some()
+        && let Err(refused) = session_for(&state, &me, &spec.session, Access::Write).await
+    {
+        return refused;
+    }
     match state.loops.start(&state.sessions, spec, &state.streams) {
         Ok(info) => (StatusCode::CREATED, Json(info)).into_response(),
         Err(loops::Refused::Invalid(why)) => reject(StatusCode::BAD_REQUEST, why),
@@ -331,7 +542,13 @@ async fn loop_start(State(state): State<Arc<AppState>>, Json(spec): Json<loops::
     }
 }
 
-async fn loop_stop(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath<String>) -> Response {
+async fn loop_stop(State(state): State<Arc<AppState>>, me: Member, UrlPath(id): UrlPath<String>) -> Response {
+    let session = state.loops.list().into_iter().find(|each| each.id == id).map(|each| each.session);
+    if let Some(session) = session.filter(|session| state.sessions.get(session).is_some())
+        && let Err(refused) = session_for(&state, &me, &session, Access::Write).await
+    {
+        return refused;
+    }
     if state.loops.stop(&id) {
         StatusCode::NO_CONTENT.into_response()
     } else {
@@ -404,7 +621,10 @@ async fn docs_write(State(state): State<Arc<AppState>>, Json(body): Json<NoteWri
 }
 
 /// The start of a project file as text; secrets are never read.
-async fn fs_read(State(state): State<Arc<AppState>>, Query(query): Query<FsQuery>) -> Response {
+async fn fs_read(State(state): State<Arc<AppState>>, me: Member, Query(query): Query<FsQuery>) -> Response {
+    if state.team.is_some() {
+        return fs_on_runner(&state, &me, &query, true).await;
+    }
     let root = state.projects.folder();
     let rel = query.path.clone();
     let found = tokio::task::spawn_blocking(move || tree::resolve(&root, &rel).and_then(|file| tree::read(&file))).await;
@@ -423,10 +643,102 @@ async fn fs_read(State(state): State<Arc<AppState>>, Query(query): Query<FsQuery
 }
 
 /// The catalog as the board sees it: each agent, whether its CLI is on the
-/// server's `PATH`, and whether it has yolo and «continue».
-async fn list_agents(State(state): State<Arc<AppState>>) -> Response {
+/// server's `PATH`, and whether it has yolo and «continue». In server mode
+/// the member's runner says what is found (`?runner=`, else their latest).
+async fn list_agents(State(state): State<Arc<AppState>>, me: Member, Query(query): Query<FsQuery>) -> Response {
+    if let Some(runners) = &state.runners {
+        let catalog = agents::team_catalog(state.config.board.as_deref()).await;
+        let conn = runners.pick(&me.name, query.runner.as_deref());
+        return Json(agents::listed_on(&catalog, conn.as_ref().map(|conn| conn.agents.as_slice()))).into_response();
+    }
     let catalog = agents::catalog(state.config.board.as_deref()).await;
     Json(agents::listed(&catalog, std::env::var_os("PATH").as_deref())).into_response()
+}
+
+/// Server mode while none of the member's runners is connected.
+const NO_RUNNER: &str = "runner qoşulu deyil: kompüterində pitwall-runner-i işə sal";
+
+/// What a person may do with a terminal (§6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Access {
+    None,
+    See,
+    Write,
+}
+
+/// `me`'s access to `live`, `mates` being the members `me` shares a
+/// workspace with. Their own: all; root: every agent's, but only sees
+/// another's shell; an admin or a workspace mate: sees.
+fn access(me: &Member, live: &Live, mates: &HashSet<String>) -> Access {
+    let Some(owner) = live.owner() else {
+        // A terminal of this server: local mode, where `me` is its one person.
+        return if me.is_root() { Access::Write } else { Access::None };
+    };
+    if owner == me.name {
+        Access::Write
+    } else if me.is_root() {
+        if live.agent == "shell" { Access::See } else { Access::Write }
+    } else if me.sees_all() || mates.contains(owner) {
+        Access::See
+    } else {
+        Access::None
+    }
+}
+
+/// The members of the workspaces (board tabs) `me` is in, themself among them.
+fn tab_mates(board: &Value, me: &str) -> HashSet<String> {
+    let tabs = board.get("orch").and_then(|orch| orch.get("tabs")).and_then(Value::as_array);
+    let mut mates = HashSet::new();
+    for tab in tabs.into_iter().flatten() {
+        let members: Vec<&str> = tab
+            .get("members")
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if members.contains(&me) {
+            mates.extend(members.into_iter().map(str::to_string));
+        }
+    }
+    mates
+}
+
+/// [`tab_mates`] of `me` on the team's board; none needed in local mode or
+/// for those who see all.
+async fn mates_of(state: &AppState, me: &Member) -> HashSet<String> {
+    let Some(path) = state.config.board.as_deref().filter(|_| state.team.is_some() && !me.sees_all()) else {
+        return HashSet::new();
+    };
+    match stored_board(path).await {
+        Ok(board) => tab_mates(&board, &me.name),
+        Err(err) => {
+            tracing::warn!(%err, "workspace mates unknown");
+            HashSet::new()
+        }
+    }
+}
+
+/// The session `id` if `me` has at least `need` access to it: 404 if they
+/// do not see it, 403 if they only see it.
+async fn session_for(state: &AppState, me: &Member, id: &str, need: Access) -> Result<(Arc<Live>, Access), Response> {
+    let missing = || reject(StatusCode::NOT_FOUND, format!("no session {id}"));
+    let live = state.sessions.get(id).ok_or_else(missing)?;
+    let mut has = access(me, &live, &HashSet::new());
+    if has == Access::None {
+        // Workspace mates are read from the board only when they decide.
+        has = access(me, &live, &mates_of(state, me).await);
+    }
+    match has {
+        Access::None => Err(missing()),
+        has if has < need => Err(reject(StatusCode::FORBIDDEN, format!("session {id} is not yours: you may only watch it"))),
+        has => Ok((live, has)),
+    }
+}
+
+/// `info` with whether its CLI has the board tools.
+fn with_tools(state: &AppState, mut info: sessions::Info) -> sessions::Info {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    info.tools = tools_of(&info, state.mcp_seen.as_ref(), state.mcp_grace_ms, now);
+    info
 }
 
 fn default_cmd() -> String {
@@ -501,6 +813,7 @@ fn size_or_default(cols: Option<u16>, rows: Option<u16>) -> Size {
 
 async fn term_ws(
     State(state): State<Arc<AppState>>,
+    me: Member,
     headers: HeaderMap,
     Query(query): Query<TermQuery>,
     ws: WebSocketUpgrade,
@@ -510,13 +823,17 @@ async fn term_ws(
     }
 
     if let Some(id) = query.session {
-        let Some(live) = state.sessions.get(&id) else {
-            return reject(StatusCode::NOT_FOUND, format!("no session {id}"));
+        let (live, access) = match session_for(&state, &me, &id, Access::See).await {
+            Ok(found) => found,
+            Err(refused) => return refused,
         };
         let streams = state.streams.clone();
-        return ws.on_upgrade(move |socket| watch(socket, live, streams));
+        return ws.on_upgrade(move |socket| watch(socket, live, streams, access == Access::Write));
     }
 
+    if state.team.is_some() {
+        return reject(StatusCode::BAD_REQUEST, "server mode opens no terminal on the server: start one with POST /api/sessions");
+    }
     let catalog = agents::catalog(state.config.board.as_deref()).await;
     let Ok(program) = session_program(&catalog, &query.cmd, false, false) else {
         return reject(StatusCode::BAD_REQUEST, format!("unknown cmd '{}'", query.cmd));
@@ -525,12 +842,13 @@ async fn term_ws(
         Ok(cwd) => cwd,
         Err(refused) => return refused,
     };
+    let env = terminal_env(&state, &program).await;
     let spec = Spec {
         program,
         cwd,
         size: size_or_default(query.cols, query.rows),
         env_remove: state.env_remove.clone(),
-        env: Vec::new(),
+        env,
     };
     let (session, output) = match Session::spawn(&spec) {
         Ok(started) => started,
@@ -590,8 +908,9 @@ fn exit_message(code: Option<u32>) -> Message {
 
 /// Shows a session in one socket: its recent output first, then everything
 /// new, until the process ends, the socket closes or the server stops. The
-/// process keeps running when the socket goes.
-async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToken) {
+/// process keeps running when the socket goes. Without `typing` what comes
+/// from the socket (input, resizes) is dropped: the terminal is someone else's.
+async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToken, typing: bool) {
     let attached = live.attach();
     if !attached.history.is_empty() && socket.send(Message::Binary(attached.history.into())).await.is_err() {
         return;
@@ -606,15 +925,17 @@ async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToke
         tokio::select! {
             () = streams.cancelled() => break,
             event = events.recv() => match event {
-                Ok(Event::Data(bytes)) => {
-                    if socket.send(Message::Binary(bytes)).await.is_err() {
-                        break;
-                    }
-                }
                 Ok(Event::Exit(code)) => {
                     let _ = socket.send(exit_message(code)).await;
                     let _ = socket.send(Message::Close(None)).await;
                     break;
+                }
+                Ok(event) => {
+                    if let Some(bytes) = event.bytes()
+                        && socket.send(Message::Binary(bytes)).await.is_err()
+                    {
+                        break;
+                    }
                 }
                 // Too slow to keep up: the page reconnects and gets the history again.
                 Err(RecvError::Lagged(_)) => {
@@ -625,15 +946,21 @@ async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToke
                 Err(RecvError::Closed) => break,
             },
             message = socket.recv() => match message {
-                Some(Ok(Message::Binary(bytes))) => {
-                    if live.write(bytes).is_err() {
+                Some(Ok(Message::Binary(bytes))) if typing => {
+                    // A local process that cannot take input has ended; a
+                    // runner that is away may come back: its typing is lost.
+                    if let Err(err) = live.write(bytes)
+                        && live.remote().is_none()
+                    {
+                        tracing::debug!(%err, "input not taken");
                         break;
                     }
                 }
-                Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
+                Some(Ok(Message::Text(text))) if typing => match serde_json::from_str(&text) {
                     Ok(ClientMessage::Resize { cols, rows }) => live.resize(Size { cols, rows }),
                     Err(err) => tracing::debug!(%err, "ignoring control message"),
                 },
+                Some(Ok(Message::Binary(_) | Message::Text(_))) => {}
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break,
             },
@@ -653,9 +980,21 @@ struct NewSession {
     /// Continue the agent's most recent conversation in the working folder.
     #[serde(default)]
     resume: bool,
+    /// Server mode: which of the member's runners (`host` or `member/host`); else the latest.
+    #[serde(default)]
+    runner: Option<String>,
+    /// Server mode: in a git worktree of its own (T-153).
+    #[serde(default)]
+    worktree: bool,
+    /// The card's name: the worktree branch is named after it.
+    #[serde(default)]
+    name: Option<String>,
 }
 
-async fn start_session(State(state): State<Arc<AppState>>, Json(new): Json<NewSession>) -> Response {
+async fn start_session(State(state): State<Arc<AppState>>, me: Member, Json(new): Json<NewSession>) -> Response {
+    if state.team.is_some() {
+        return start_on_runner(&state, &me, new).await;
+    }
     let catalog = agents::catalog(state.config.board.as_deref()).await;
     let program = match session_program(&catalog, &new.agent, new.yolo, new.resume) {
         Ok(program) => program,
@@ -665,13 +1004,14 @@ async fn start_session(State(state): State<Arc<AppState>>, Json(new): Json<NewSe
         Ok(cwd) => cwd,
         Err(refused) => return refused,
     };
+    let env = terminal_env(&state, &program).await;
     let spec = Spec {
         program,
         cwd,
         size: size_or_default(new.cols, new.rows),
         env_remove: state.env_remove.clone(),
-        // `start` adds PITWALL_SESSION (and ORCH_SESSION).
-        env: Vec::new(),
+        // From agent.env; `start` adds PITWALL_SESSION (and ORCH_SESSION), which it cannot set.
+        env,
     };
     match state.sessions.start(&new.agent, Flags { yolo: new.yolo, resumed: new.resume }, &spec) {
         Ok(live) => (StatusCode::CREATED, Json(live.info())).into_response(),
@@ -679,28 +1019,129 @@ async fn start_session(State(state): State<Arc<AppState>>, Json(new): Json<NewSe
     }
 }
 
-async fn list_sessions(State(state): State<Arc<AppState>>) -> Json<Vec<sessions::Info>> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let mut list = state.sessions.list();
-    for info in &mut list {
-        info.tools = tools_of(info, state.mcp_seen.as_ref(), state.mcp_grace_ms, now);
+/// `POST /api/sessions` in server mode: the member's runner starts it, with
+/// a `/mcp` token of its own; 201 once it says `Started`, 400 with its
+/// error, 504 if it says nothing in time (a later `Started` is stopped).
+async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Response {
+    let (Some(team), Some(runners)) = (&state.team, &state.runners) else {
+        return reject(StatusCode::CONFLICT, NO_RUNNER);
+    };
+    let Some(conn) = runners.pick(&me.name, new.runner.as_deref()) else {
+        return reject(StatusCode::CONFLICT, NO_RUNNER);
+    };
+    let catalog = agents::team_catalog(state.config.board.as_deref()).await;
+    let program = match session_program(&catalog, &new.agent, new.yolo, new.resume) {
+        Ok(program) => program,
+        Err(reason) => return reject(StatusCode::BAD_REQUEST, reason),
+    };
+    if new.agent != "shell" && !conn.agents.contains(&new.agent) {
+        return reject(StatusCode::BAD_REQUEST, format!("{} bu kompüterdə tapılmadı", new.agent));
     }
+    let cwd = match &new.cwd {
+        Some(cwd) => cwd.to_string_lossy().into_owned(),
+        None => team.projects(&me.name).and_then(|(_, open)| open).unwrap_or_default(),
+    };
+    if !projects::looks_absolute(&cwd) {
+        return reject(StatusCode::BAD_REQUEST, "no folder to start in: open a project, or give cwd as a full path on your computer");
+    }
+    if state.sessions.of_owner(&me.name).len() >= sessions::MAX_SESSIONS {
+        return reject(StatusCode::SERVICE_UNAVAILABLE, format!("too many sessions (at most {}); close some first", sessions::MAX_SESSIONS));
+    }
+
+    let sid = state.sessions.new_id();
+    let worktree = new
+        .worktree
+        .then(|| format!("pitwall/{}/{}", me.name, runners::branch_slug(new.name.as_deref().unwrap_or_default(), &sid)));
+    let token = match state.tokens.issue(runners.identity(&new.agent, &me.name), &me.name, &sid) {
+        Ok(token) => token,
+        Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot make a token: {err}")),
+    };
+    let size = size_or_default(new.cols, new.rows);
+    let program = match program {
+        Program::Shell => pitwall_proto::Program::Shell,
+        Program::Exec { program, args } => pitwall_proto::Program::Exec {
+            argv: std::iter::once(program).chain(args).map(|arg| arg.to_string_lossy().into_owned()).collect(),
+        },
+    };
+    let env = vec![
+        ("PITWALL_SESSION".to_string(), sid.clone()),
+        ("PITWALL_TOKEN".to_string(), token),
+        ("PITWALL_URL".to_string(), format!("{}{}", team.public_url().trim_end_matches('/'), pitwall_mcp::PATH)),
+    ];
+    let message = ToRunner::Start {
+        sid: sid.clone(),
+        agent: new.agent.clone(),
+        program,
+        cwd: cwd.clone(),
+        cols: size.cols,
+        rows: size.rows,
+        env,
+        worktree,
+    };
+    let starting = runners::Starting { agent: new.agent.clone(), flags: Flags { yolo: new.yolo, resumed: new.resume }, cwd, size };
+    let mut answer = match conn.start(message, starting) {
+        Ok(answer) => answer,
+        Err(err) => {
+            state.tokens.revoke_session(&sid);
+            return reject(StatusCode::CONFLICT, err);
+        }
+    };
+    let result = match tokio::time::timeout(state.start_wait, &mut answer).await {
+        Ok(result) => result,
+        Err(_) if conn.abandon(&sid) => {
+            state.tokens.revoke_session(&sid);
+            let secs = state.start_wait.as_secs_f32();
+            return reject(StatusCode::GATEWAY_TIMEOUT, format!("the runner did not start {} in {secs} s", new.agent));
+        }
+        // The answer came as the wait ran out.
+        Err(_) => answer.await,
+    };
+    match result {
+        Ok(Ok(live)) => {
+            tracing::info!(sid = %live.id, agent = %live.agent, runner = %conn.id, "started on a runner");
+            (StatusCode::CREATED, Json(with_tools(state, live.info()))).into_response()
+        }
+        Ok(Err(error)) => {
+            state.tokens.revoke_session(&sid);
+            reject(StatusCode::BAD_REQUEST, error)
+        }
+        Err(_) => {
+            state.tokens.revoke_session(&sid);
+            reject(StatusCode::GATEWAY_TIMEOUT, "the runner went away before it answered")
+        }
+    }
+}
+
+async fn list_sessions(State(state): State<Arc<AppState>>, me: Member) -> Json<Vec<sessions::Info>> {
+    let all = state.sessions.all();
+    let mates = if all.iter().any(|live| access(&me, live, &HashSet::new()) == Access::None) {
+        mates_of(&state, &me).await
+    } else {
+        HashSet::new()
+    };
+    let list = all
+        .iter()
+        .filter(|live| access(&me, live, &mates) != Access::None)
+        .map(|live| with_tools(&state, live.info()))
+        .collect();
     Json(list)
 }
 
-async fn close_session(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath<String>) -> Response {
+async fn close_session(State(state): State<Arc<AppState>>, me: Member, UrlPath(id): UrlPath<String>) -> Response {
+    if let Err(refused) = session_for(&state, &me, &id, Access::Write).await {
+        return refused;
+    }
     if state.sessions.remove(&id) {
+        state.tokens.revoke_session(&id);
         StatusCode::NO_CONTENT.into_response()
     } else {
         reject(StatusCode::NOT_FOUND, format!("no session {id}"))
     }
 }
 
-fn find(state: &AppState, id: &str) -> Result<Arc<Live>, Response> {
-    let live = state
-        .sessions
-        .get(id)
-        .ok_or_else(|| reject(StatusCode::NOT_FOUND, format!("no session {id}")))?;
+/// A session `me` may type into and that still runs.
+async fn find(state: &AppState, me: &Member, id: &str) -> Result<Arc<Live>, Response> {
+    let (live, _) = session_for(state, me, id, Access::Write).await?;
     if live.exited() {
         return Err(reject(StatusCode::CONFLICT, format!("session {id} has ended")));
     }
@@ -716,10 +1157,11 @@ struct Input {
 
 async fn session_input(
     State(state): State<Arc<AppState>>,
+    me: Member,
     UrlPath(id): UrlPath<String>,
     Json(input): Json<Input>,
 ) -> Response {
-    let live = match find(&state, &id) {
+    let live = match find(&state, &me, &id).await {
         Ok(live) => live,
         Err(refused) => return refused,
     };
@@ -733,10 +1175,15 @@ async fn session_input(
     }
 }
 
+/// Whose asks a page takes: in server mode its member's (`desk.rs`).
+fn desk_member<'a>(state: &AppState, me: &'a Member) -> Option<&'a str> {
+    state.team.as_ref().map(|_| me.name.as_str())
+}
+
 /// The page takes the board tools agents called (`desk.rs`).
-async fn desk_poll(State(state): State<Arc<AppState>>) -> Response {
+async fn desk_poll(State(state): State<Arc<AppState>>, me: Member) -> Response {
     let asks = tokio::select! {
-        asks = state.desk.poll(desk::POLL_WAIT) => asks,
+        asks = state.desk.poll_for(desk_member(&state, &me), desk::POLL_WAIT) => asks,
         () = state.streams.cancelled() => Vec::new(),
     };
     Json(json!({ "asks": asks })).into_response()
@@ -748,9 +1195,9 @@ struct DeskAnswer {
     text: String,
 }
 
-async fn desk_answer(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath<u64>, Json(answer): Json<DeskAnswer>) -> Response {
+async fn desk_answer(State(state): State<Arc<AppState>>, me: Member, UrlPath(id): UrlPath<u64>, Json(answer): Json<DeskAnswer>) -> Response {
     let result = if answer.ok { Ok(answer.text) } else { Err(answer.text) };
-    if state.desk.answer(id, result) {
+    if state.desk.answer_for(desk_member(&state, &me), id, result) {
         StatusCode::NO_CONTENT.into_response()
     } else {
         reject(StatusCode::NOT_FOUND, "no such open request (answered, or the agent stopped waiting)")
@@ -769,9 +1216,10 @@ struct ScreenQuery {
 
 /// The bottom of a terminal's screen as text (T-068): the page reads it for
 /// cards it does not show (other workspaces) to see whether they ask the person.
-async fn session_screen(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath<String>, Query(query): Query<ScreenQuery>) -> Response {
-    let Some(live) = state.sessions.get(&id) else {
-        return reject(StatusCode::NOT_FOUND, format!("no session {id}"));
+async fn session_screen(State(state): State<Arc<AppState>>, me: Member, UrlPath(id): UrlPath<String>, Query(query): Query<ScreenQuery>) -> Response {
+    let live = match session_for(&state, &me, &id, Access::See).await {
+        Ok((live, _)) => live,
+        Err(refused) => return refused,
     };
     let lines = query.lines.unwrap_or(12).clamp(1, 60);
     let text = tokio::task::spawn_blocking(move || live.screen(lines)).await.unwrap_or_default();
@@ -780,6 +1228,7 @@ async fn session_screen(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath
 
 async fn session_signal(
     State(state): State<Arc<AppState>>,
+    me: Member,
     UrlPath(id): UrlPath<String>,
     Json(request): Json<SignalRequest>,
 ) -> Response {
@@ -789,10 +1238,13 @@ async fn session_signal(
         "CONT" => Signal::Continue,
         other => return reject(StatusCode::BAD_REQUEST, format!("unknown signal '{other}': use INT, STOP or CONT")),
     };
-    let live = match find(&state, &id) {
+    let live = match find(&state, &me, &id).await {
         Ok(live) => live,
         Err(refused) => return refused,
     };
+    if signal != Signal::Interrupt && live.remote().is_some_and(|remote| remote.windows) {
+        return reject(StatusCode::BAD_REQUEST, "a terminal on Windows takes INT only, not STOP or CONT");
+    }
     match live.signal(signal) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => reject(StatusCode::CONFLICT, err),
@@ -825,8 +1277,12 @@ async fn board_bytes(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 /// The board, with its version in `ETag`: a page sends it back in `If-Match`
-/// when it saves, so a save over a newer board is refused (T-083).
-async fn read_board(State(state): State<Arc<AppState>>) -> Response {
+/// when it saves, so a save over a newer board is refused (T-083). In server
+/// mode, the asker's view of it (`board_view.rs`).
+async fn read_board(State(state): State<Arc<AppState>>, me: Member) -> Response {
+    if state.team.is_some() {
+        return read_board_view(&state, &me).await;
+    }
     let Some(path) = &state.projects.board() else {
         return Json(empty_board()).into_response();
     };
@@ -846,10 +1302,14 @@ async fn read_board(State(state): State<Arc<AppState>>) -> Response {
 /// saved since (412, nothing written). The new version comes back in `ETag`.
 async fn write_board(
     State(state): State<Arc<AppState>>,
+    me: Member,
     Query(query): Query<BoardQuery>,
     headers: HeaderMap,
     Json(board): Json<Value>,
 ) -> Response {
+    if state.team.is_some() {
+        return write_board_view(&state, &me, &headers, board).await;
+    }
     let folder = state.projects.folder();
     // A page of a project left since cannot write over the open project's board.
     if query.project.as_ref().is_some_and(|project| *project != folder) {
@@ -858,9 +1318,8 @@ async fn write_board(
     let Some(path) = &state.projects.board_of(&folder) else {
         return reject(StatusCode::NOT_FOUND, "the board is not kept: start pitwall serve with --board");
     };
-    let is_canvas = ["nodes", "edges"].iter().all(|key| board.get(key).is_some_and(Value::is_array));
-    if !is_canvas {
-        return reject(StatusCode::BAD_REQUEST, "a board is a JSON Canvas object with `nodes` and `edges` arrays");
+    if !is_canvas(&board) {
+        return reject(StatusCode::BAD_REQUEST, NOT_A_CANVAS);
     }
     let text = serde_json::to_string_pretty(&board).expect("a Value serializes");
     let _guard = state.board_lock.lock().await;
@@ -877,6 +1336,93 @@ async fn write_board(
         Ok(()) => (StatusCode::NO_CONTENT, [(header::ETAG, board_version(Some(text.as_bytes())))]).into_response(),
         Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot write {}: {err}", path.display())),
     }
+}
+
+const NOT_A_CANVAS: &str = "a board is a JSON Canvas object with `nodes` and `edges` arrays";
+
+fn is_canvas(board: &Value) -> bool {
+    ["nodes", "edges"].iter().all(|key| board.get(key).is_some_and(Value::is_array))
+}
+
+/// Server mode: the team's one board file.
+fn team_board(state: &AppState) -> Result<&Path, Response> {
+    state.config.board.as_deref().ok_or_else(|| reject(StatusCode::NOT_FOUND, "the board is not kept: start pitwall serve with --data"))
+}
+
+/// The board as stored; an empty one while there is no file.
+async fn stored_board(path: &Path) -> Result<Value, String> {
+    match board_bytes(path).await {
+        Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(|err| format!("{} is not JSON: {err}", path.display())),
+        Ok(None) => Ok(empty_board()),
+        Err(err) => Err(format!("cannot read {}: {err}", path.display())),
+    }
+}
+
+async fn store_board(path: &Path, board: &Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(board).expect("a Value serializes");
+    write_atomic(path, text.as_bytes()).await.map_err(|err| format!("cannot write {}: {err}", path.display()))
+}
+
+/// Gives `member` their own workspace on the team's board, unless they have one (§5).
+pub(crate) async fn give_workspace(state: &AppState, member: &Member) -> Result<(), String> {
+    let Some(path) = state.config.board.as_deref() else { return Ok(()) };
+    let _guard = state.board_lock.lock().await;
+    let mut board = stored_board(path).await?;
+    if board_view::ensure_own_tab(&mut board, member) {
+        store_board(path, &board).await?;
+        tracing::info!(member = %member.name, "workspace made");
+    }
+    Ok(())
+}
+
+/// `GET /api/board` in server mode: what `me` sees; their workspace is made at their first visit.
+async fn read_board_view(state: &AppState, me: &Member) -> Response {
+    let path = match team_board(state) {
+        Ok(path) => path,
+        Err(refused) => return refused,
+    };
+    let _guard = state.board_lock.lock().await;
+    let mut board = match stored_board(path).await {
+        Ok(board) => board,
+        Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+    };
+    if board_view::ensure_own_tab(&mut board, me) {
+        if let Err(err) = store_board(path, &board).await {
+            return reject(StatusCode::INTERNAL_SERVER_ERROR, err);
+        }
+        tracing::info!(member = %me.name, "workspace made");
+    }
+    let view = board_view::view(&board, me);
+    ([(header::ETAG, board_view::version(&view))], Json(view)).into_response()
+}
+
+/// `PUT /api/board` in server mode: `board` replaces `me`'s view; `If-Match`
+/// is the version of that view, so saves by others it does not show never fail it.
+async fn write_board_view(state: &AppState, me: &Member, headers: &HeaderMap, board: Value) -> Response {
+    if !is_canvas(&board) {
+        return reject(StatusCode::BAD_REQUEST, NOT_A_CANVAS);
+    }
+    let path = match team_board(state) {
+        Ok(path) => path,
+        Err(refused) => return refused,
+    };
+    let _guard = state.board_lock.lock().await;
+    let mut stored = match stored_board(path).await {
+        Ok(board) => board,
+        Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+    };
+    board_view::ensure_own_tab(&mut stored, me);
+    if let Some(wanted) = headers.get(header::IF_MATCH).and_then(|value| value.to_str().ok()) {
+        let now = board_view::version(&board_view::view(&stored, me));
+        if wanted.trim() != now && wanted.trim() != "*" {
+            return reject(StatusCode::PRECONDITION_FAILED, "the board was saved elsewhere since this page read it (another tab?)");
+        }
+    }
+    let merged = board_view::apply(&stored, board, me);
+    if let Err(err) = store_board(path, &merged).await {
+        return reject(StatusCode::INTERNAL_SERVER_ERROR, err);
+    }
+    (StatusCode::NO_CONTENT, [(header::ETAG, board_view::version(&board_view::view(&merged, me)))]).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -948,7 +1494,11 @@ struct BoardQuery {
     project: Option<PathBuf>,
 }
 
-async fn projects_list(State(state): State<Arc<AppState>>) -> Response {
+async fn projects_list(State(state): State<Arc<AppState>>, me: Member) -> Response {
+    if let Some(team) = &state.team {
+        let (list, open) = team.projects(&me.name).unwrap_or_default();
+        return Json(projects::listing_of(&list, open.as_deref())).into_response();
+    }
     Json(state.projects.list()).into_response()
 }
 
@@ -967,7 +1517,26 @@ fn project_refused(refused: projects::Refused, path: &Path) -> Response {
     }
 }
 
-async fn project_open(State(state): State<Arc<AppState>>, Json(body): Json<ProjectPath>) -> Response {
+async fn project_open(State(state): State<Arc<AppState>>, me: Member, Json(body): Json<ProjectPath>) -> Response {
+    if let Some(team) = &state.team {
+        // A folder on the member's own computer: their runner, if one is
+        // connected, says whether it is there.
+        let Some(path) = body.path.to_str().filter(|path| projects::looks_absolute(path)) else {
+            return project_refused(projects::Refused::NotAbsolute, &body.path);
+        };
+        if state.runners.as_ref().is_some_and(|runners| runners.pick(&me.name, None).is_some()) {
+            match ask_runner(&state, &me, None, pitwall_proto::Ask::Dirs { path: path.to_string() }).await {
+                Ok(Answer::Dirs { .. }) => {}
+                Ok(Answer::Error { message }) => return reject(StatusCode::BAD_REQUEST, format!("{path}: {message}")),
+                Ok(Answer::Value { .. }) => return reject(StatusCode::BAD_GATEWAY, "the runner answered with something else"),
+                Err(refused) => return refused,
+            }
+        }
+        return match team.open_project(&me.name, path) {
+            Ok(()) => Json(projects::info_of(path)).into_response(),
+            Err(err) => team::team_refused(err),
+        };
+    }
     let opened = {
         let _guard = state.board_lock.lock().await;
         state.projects.open(&body.path)
@@ -986,7 +1555,28 @@ struct ProjectClose {
     end: bool,
 }
 
-async fn project_close(State(state): State<Arc<AppState>>, Query(query): Query<ProjectClose>) -> Response {
+async fn project_close(State(state): State<Arc<AppState>>, me: Member, Query(query): Query<ProjectClose>) -> Response {
+    if let Some(team) = &state.team {
+        let path = query.path.to_string_lossy();
+        return match team.close_project(&me.name, &path) {
+            Ok(()) => {
+                // With `end`, the member's terminals started in that folder end too.
+                let mut ended = 0;
+                if query.end {
+                    for live in state.sessions.of_owner(&me.name) {
+                        if live.remote().is_some_and(|remote| remote.cwd == path) && state.sessions.remove(&live.id) {
+                            state.tokens.revoke_session(&live.id);
+                            ended += 1;
+                        }
+                    }
+                }
+                let open = team.projects(&me.name).and_then(|(_, open)| open);
+                Json(json!({ "ended": ended, "current": open.as_deref().map(projects::info_of) })).into_response()
+            }
+            Err(TeamError::NotFound) => project_refused(projects::Refused::Unknown, &query.path),
+            Err(err) => team::team_refused(err),
+        };
+    }
     let closed = {
         let _guard = state.board_lock.lock().await;
         state.projects.close(&query.path)
@@ -1007,6 +1597,61 @@ async fn project_close(State(state): State<Arc<AppState>>, Query(query): Query<P
         }
     }
     Json(json!({ "ended": ended, "current": state.projects.list().current })).into_response()
+}
+
+/// `GET /api/members` (`team.rs`) with who is online and on which runners.
+async fn members_list(State(state): State<Arc<AppState>>) -> Response {
+    let listed = team::list_members(State(Arc::clone(&state))).await;
+    let Some(runners) = &state.runners else { return listed };
+    if listed.status() != StatusCode::OK {
+        return listed;
+    }
+    let body = match axum::body::to_bytes(listed.into_body(), usize::MAX).await {
+        Ok(body) => body,
+        Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    };
+    let mut members: Vec<Value> = match serde_json::from_slice(&body) {
+        Ok(members) => members,
+        Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    };
+    for member in &mut members {
+        let name = member.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+        let on = runners.of_member(&name);
+        member["online"] = json!(!on.is_empty());
+        member["runners"] = json!(on);
+    }
+    Json(members).into_response()
+}
+
+/// `DELETE /api/members/{name}` (`team.rs`); then their runners are cut
+/// off, their terminals stopped and their terminals' tokens ended.
+async fn member_remove(State(state): State<Arc<AppState>>, me: Member, UrlPath(name): UrlPath<String>) -> Response {
+    let removed = team::remove_member(State(Arc::clone(&state)), me, UrlPath(name.clone())).await;
+    if removed.status() == StatusCode::NO_CONTENT
+        && let Some(runners) = &state.runners
+    {
+        // Stops first: they go out before the connection is cut.
+        for live in state.sessions.of_owner(&name) {
+            state.sessions.remove(&live.id);
+        }
+        runners.detach_member(&name);
+        state.tokens.revoke_member(&name);
+        tracing::info!(member = %name, "runners detached, terminals stopped");
+    }
+    removed
+}
+
+/// `GET /ws/runner` (server mode): a member's `pitwall-runner`, with their
+/// token and without `Origin` (a browser page cannot be a runner).
+async fn runner_ws(State(state): State<Arc<AppState>>, me: Member, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    let Some(runners) = state.runners.clone() else {
+        return reject(StatusCode::FORBIDDEN, "runners connect to a server in server mode (pitwall serve --public-url …)");
+    };
+    if headers.contains_key(header::ORIGIN) {
+        return reject(StatusCode::FORBIDDEN, "a runner connects without Origin; a browser page cannot be one");
+    }
+    let streams = state.streams.clone();
+    ws.on_upgrade(move |socket| runners.serve(socket, me, streams))
 }
 
 /// Keeps an image for the board in `files/` next to it: 201 with
@@ -1191,6 +1836,10 @@ mod tests {
             started_ms,
             quiet_ms: 0,
             tools: sessions::Tools::Off,
+            owner: None,
+            runner: None,
+            host: None,
+            online: None,
         }
     }
 

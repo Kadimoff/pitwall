@@ -20,8 +20,8 @@ type Props = {
   onValueChange?: (value: string) => void
   /** Keeps sent commands under this localStorage key: ↑/↓ and the «^» list. */
   historyKey?: string
-  /** Shows the bar's orb on the left. */
-  orb?: boolean
+  /** Shows the bar's orb on the left, or a custom element receiving Thread toggle controls. */
+  orb?: boolean | ((opts: { toggle: () => void; open: boolean; busy: boolean }) => ReactNode)
   /** Comes right after the orb, before the field (the Main picker, T-108). */
   lead?: ReactNode
   /** Shown by the history button instead of the plain list; `pick` fills the field. */
@@ -255,7 +255,9 @@ export function CommandInput({ placeholder, handles, onSubmit, testId, onKey, ab
           ))}
         </ul>
       )}
-      {orb && <span className={`orb${busy || voice.listening || voice.reading ? ' is-busy' : ''}`} aria-hidden="true" data-testid="orb" />}
+      {typeof orb === 'function'
+        ? orb({ toggle: () => setListOpen((was) => !was), open: listOpen, busy: busy || voice.listening || voice.reading })
+        : orb && <span className={`orb${busy || voice.listening || voice.reading ? ' is-busy' : ''}`} aria-hidden="true" data-testid="orb" />}
       {lead}
       <input
         ref={inputRef}

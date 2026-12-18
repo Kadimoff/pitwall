@@ -14,6 +14,13 @@
 //! tools without asking, through `mcp(<server>/<tool>)` rules under
 //! `permissions.allow` in its settings.json, except the tools that start and
 //! end agents: those still ask (T-056).
+//!
+//! opencode has no command that adds a server, so `--apply` writes the entry
+//! itself: `mcp.<server>` in `~/.config/opencode/opencode.json`, every other
+//! setting kept. That file then holds the token, so it is made readable by its
+//! owner only. Shown, the entry reads the token from `{env:PITWALL_TOKEN}`;
+//! either way the session header is `{env:PITWALL_SESSION}`, which opencode
+//! fills in from the variable each terminal Pitwall starts sets.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -54,10 +61,16 @@ fn not_settings(why: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why.into())
 }
 
-/// Adds `rules` to `permissions.allow` in the settings file at `path`,
-/// keeping every other setting and rule; returns how many were new. The file
-/// is created if missing and replaced whole, never left half written.
-pub fn allow_rules(path: &Path, rules: &[String]) -> io::Result<usize> {
+/// Changes the JSON object in the file at `path` with `change`, which says
+/// whether it changed anything; only then is the file written. The file is
+/// created if missing and replaced whole, never left half written. `private`:
+/// the file is made readable by its owner only (it holds a token); else it
+/// keeps its permissions.
+fn edit_json(
+    path: &Path,
+    private: bool,
+    change: impl FnOnce(&mut serde_json::Map<String, Value>) -> io::Result<bool>,
+) -> io::Result<bool> {
     let mut settings = match std::fs::read_to_string(path) {
         Ok(text) if text.trim().is_empty() => json!({}),
         Ok(text) => serde_json::from_str(&text).map_err(|err| not_settings(format!("not JSON: {err}")))?,
@@ -65,19 +78,8 @@ pub fn allow_rules(path: &Path, rules: &[String]) -> io::Result<usize> {
         Err(err) => return Err(err),
     };
     let root = settings.as_object_mut().ok_or_else(|| not_settings("not a JSON object"))?;
-    let permissions = root.entry("permissions").or_insert_with(|| json!({}));
-    let permissions = permissions.as_object_mut().ok_or_else(|| not_settings("`permissions` is not an object"))?;
-    let allow = permissions.entry("allow").or_insert_with(|| json!([]));
-    let allow = allow.as_array_mut().ok_or_else(|| not_settings("`permissions.allow` is not a list"))?;
-    let mut added = 0;
-    for rule in rules {
-        if !allow.iter().any(|have| have.as_str() == Some(rule)) {
-            allow.push(Value::String(rule.clone()));
-            added += 1;
-        }
-    }
-    if added == 0 {
-        return Ok(0);
+    if !change(root)? {
+        return Ok(false);
     }
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
@@ -85,14 +87,111 @@ pub fn allow_rules(path: &Path, rules: &[String]) -> io::Result<usize> {
     let mut text = serde_json::to_string_pretty(&settings).map_err(|err| not_settings(err.to_string()))?;
     text.push('\n');
     let staged = path.with_extension("json.pitwall-new");
-    std::fs::write(&staged, text)?;
-    if let Ok(meta) = std::fs::metadata(path) {
-        let _ = std::fs::set_permissions(&staged, meta.permissions());
-    }
-    std::fs::rename(&staged, path).inspect_err(|_| {
+    let _ = std::fs::remove_file(&staged);
+    let written = if private {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&staged)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+    } else {
+        std::fs::write(&staged, text).map(|()| {
+            if let Ok(meta) = std::fs::metadata(path) {
+                let _ = std::fs::set_permissions(&staged, meta.permissions());
+            }
+        })
+    };
+    written.and_then(|()| std::fs::rename(&staged, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&staged);
     })?;
+    Ok(true)
+}
+
+/// Adds `rules` to `permissions.allow` in the settings file at `path`,
+/// keeping every other setting and rule; returns how many were new. The file
+/// is created if missing and replaced whole, never left half written.
+pub fn allow_rules(path: &Path, rules: &[String]) -> io::Result<usize> {
+    let mut added = 0;
+    edit_json(path, false, |root| {
+        let permissions = root.entry("permissions").or_insert_with(|| json!({}));
+        let permissions = permissions.as_object_mut().ok_or_else(|| not_settings("`permissions` is not an object"))?;
+        let allow = permissions.entry("allow").or_insert_with(|| json!([]));
+        let allow = allow.as_array_mut().ok_or_else(|| not_settings("`permissions.allow` is not a list"))?;
+        for rule in rules {
+            if !allow.iter().any(|have| have.as_str() == Some(rule)) {
+                allow.push(Value::String(rule.clone()));
+                added += 1;
+            }
+        }
+        Ok(added > 0)
+    })?;
     Ok(added)
+}
+
+/// opencode's config schema, for a config file this creates.
+const OPENCODE_SCHEMA: &str = "https://opencode.ai/config.json";
+
+/// opencode's global config: `opencode.json` in `$XDG_CONFIG_HOME/opencode`,
+/// else in `~/.config/opencode`; `opencode.jsonc` there when only that one exists.
+pub fn opencode_config() -> Option<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|home| PathBuf::from(home).join(".config")))?;
+    let dir = config.join("opencode");
+    let (json, jsonc) = (dir.join("opencode.json"), dir.join("opencode.jsonc"));
+    Some(if !json.exists() && jsonc.exists() { jsonc } else { json })
+}
+
+/// opencode's entry for the task tools at `url`. `token`: the real token, or
+/// `{env:PITWALL_TOKEN}`, which opencode fills in from its environment.
+/// `oauth: false` turns off OAuth auto-detection so Bearer auth is used directly.
+pub fn opencode_entry(url: &str, token: &str) -> Value {
+    json!({
+        "type": "remote",
+        "url": url,
+        "enabled": true,
+        "oauth": false,
+        "headers": {
+            "Authorization": format!("Bearer {token}"),
+            "X-Pitwall-Session": OPENCODE_SESSION,
+        },
+    })
+}
+
+/// The session header's value for opencode: its own syntax for a variable.
+/// Outside a Pitwall terminal it is empty, which the server ignores.
+const OPENCODE_SESSION: &str = "{env:PITWALL_SESSION}";
+
+/// Sets `mcp.<server>` to `entry` in opencode's config file at `path`,
+/// keeping every other setting and server; returns whether it changed. The
+/// file holds the token, so it is left readable by its owner only.
+pub fn set_opencode_server(path: &Path, server: &str, entry: Value) -> io::Result<bool> {
+    let open = std::fs::metadata(path).is_ok_and(|meta| {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o077 != 0
+    });
+    let changed = edit_json(path, true, |root| {
+        if root.is_empty() {
+            root.insert("$schema".into(), json!(OPENCODE_SCHEMA));
+        }
+        let mcp = root.entry("mcp").or_insert_with(|| json!({}));
+        let mcp = mcp.as_object_mut().ok_or_else(|| not_settings("`mcp` is not an object"))?;
+        if mcp.get(server) == Some(&entry) {
+            return Ok(false);
+        }
+        mcp.insert(server.into(), entry);
+        Ok(true)
+    })?;
+    if !changed && open {
+        // Already there, in a file others may read: make it private anyway.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(changed)
 }
 
 /// Carries the token in shown commands; codex reads it when it starts.
@@ -109,6 +208,7 @@ pub enum AgentCli {
     Claude,
     Agy,
     Codex,
+    Opencode,
 }
 
 impl AgentCli {
@@ -117,12 +217,14 @@ impl AgentCli {
             Self::Claude => "claude",
             Self::Agy => "agy",
             Self::Codex => "codex",
+            Self::Opencode => "opencode",
         }
     }
 
     /// Arguments that register the server. `token` is the real token, or
-    /// `$PITWALL_TOKEN` when the command is shown.
-    fn add(self, server: &str, url: &str, token: &str) -> Vec<String> {
+    /// `$PITWALL_TOKEN` when the command is shown. `None`: the CLI has no such
+    /// command and Pitwall writes its config file (opencode).
+    fn add(self, server: &str, url: &str, token: &str) -> Option<Vec<String>> {
         let header = format!("Authorization: Bearer {token}");
         let args: &[&str] = match self {
             // Local scope: this folder only, kept in ~/.claude.json. Never
@@ -145,15 +247,16 @@ impl AgentCli {
             Self::Agy => &["mcp", "add", "--header", &header, server, url],
             // codex keeps only the variable's name; the token stays out of its config.
             Self::Codex => &["mcp", "add", server, "--url", url, "--bearer-token-env-var", TOKEN_VAR],
+            Self::Opencode => return None,
         };
-        args.iter().map(|a| a.to_string()).collect()
+        Some(args.iter().map(|a| a.to_string()).collect())
     }
 
     /// Run before `add`, for a CLI that refuses to replace an existing entry.
     fn remove(self, server: &str) -> Option<Vec<String>> {
         match self {
             Self::Claude => Some(["mcp", "remove", "--scope", "local", server].map(String::from).to_vec()),
-            Self::Agy | Self::Codex => None,
+            Self::Agy | Self::Codex | Self::Opencode => None,
         }
     }
 
@@ -162,6 +265,7 @@ impl AgentCli {
         match self {
             Self::Claude => "claude sees the task tools in new sessions started in this folder.".into(),
             Self::Agy => "agy sees the task tools in new sessions.".into(),
+            Self::Opencode => "opencode sees the task tools in new sessions.".into(),
             Self::Codex => format!(
                 "codex reads the token from ${TOKEN_VAR} when it starts. In the shell that runs codex:\n\n  \
                  export {TOKEN_VAR}=\"$({orch} token codex)\""
@@ -182,6 +286,9 @@ pub struct Connect<'a> {
 impl Connect<'_> {
     /// The commands to run by hand, with the token read from `$PITWALL_TOKEN`.
     pub fn instructions(&self) -> String {
+        if self.cli == AgentCli::Opencode {
+            return self.opencode_instructions();
+        }
         let mut text = format!("Connect {} to the task board at {}:\n\n", self.cli.name(), self.url);
         if self.cli != AgentCli::Codex {
             text.push_str(&format!("  export {TOKEN_VAR}=\"$({} token {})\"\n", self.orch, self.cli.name()));
@@ -189,7 +296,7 @@ impl Connect<'_> {
         if let Some(remove) = self.cli.remove(self.server) {
             text.push_str(&format!("  {} 2>/dev/null\n", shell_line(self.cli.name(), &remove)));
         }
-        let add = self.cli.add(self.server, self.url, &format!("${TOKEN_VAR}"));
+        let add = self.cli.add(self.server, self.url, &format!("${TOKEN_VAR}")).unwrap_or_default();
         text.push_str(&format!("  {}\n\n", shell_line(self.cli.name(), &add)));
         text.push_str(&self.cli.after(self.orch));
         if self.cli == AgentCli::Agy {
@@ -205,9 +312,53 @@ impl Connect<'_> {
         text
     }
 
+    /// opencode's entry to add by hand, reading the token from its environment.
+    fn opencode_instructions(&self) -> String {
+        let place = opencode_config().map_or_else(|| "~/.config/opencode/opencode.json".into(), |p| p.display().to_string());
+        let entry = json!({ "mcp": { self.server: opencode_entry(self.url, &format!("{{env:{TOKEN_VAR}}}")) } });
+        let entry = serde_json::to_string_pretty(&entry).unwrap_or_default().replace('\n', "\n  ");
+        format!(
+            "Connect opencode to the task board at {url}: add this to {place}, keeping what is there:\n\n  {entry}\n\n\
+             opencode reads the token from ${TOKEN_VAR} when it starts. In the shell that runs opencode:\n\n  \
+             export {TOKEN_VAR}=\"$({orch} token opencode)\"\n\n\
+             Or run `pitwall connect opencode --apply` to write the entry now, token included, so opencode needs no \
+             variable; the file is then readable by you only. The tools work while `pitwall serve --local` runs.",
+            url = self.url,
+            orch = self.orch,
+        )
+    }
+
+    /// Writes opencode's entry with the real token, without printing it.
+    fn apply_opencode(&self) -> ExitCode {
+        let Some(path) = opencode_config() else {
+            return fail_with("no home folder, so no opencode config to write; set HOME");
+        };
+        println!("Writing the `{}` MCP server to {}", self.server, path.display());
+        match set_opencode_server(&path, self.server, opencode_entry(self.url, self.token)) {
+            Ok(changed) => {
+                if !changed {
+                    println!("opencode already has it.");
+                }
+                println!("\n{}", self.cli.after(self.orch));
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("pitwall: cannot update {}: {err}\n", path.display());
+                eprintln!("{}", self.opencode_instructions());
+                ExitCode::FAILURE
+            }
+        }
+    }
+
     /// Runs the commands with the real token, without printing it.
     pub fn apply(&self) -> ExitCode {
         let program = self.cli.name();
+        let (Some(add), Some(shown)) = (
+            self.cli.add(self.server, self.url, self.token),
+            self.cli.add(self.server, self.url, &format!("${TOKEN_VAR}")),
+        ) else {
+            return self.apply_opencode();
+        };
         if let Some(remove) = self.cli.remove(self.server) {
             // Fails when there is nothing to remove; that is fine.
             let _ = Command::new(program)
@@ -216,8 +367,6 @@ impl Connect<'_> {
                 .stderr(Stdio::null())
                 .status();
         }
-        let add = self.cli.add(self.server, self.url, self.token);
-        let shown = self.cli.add(self.server, self.url, &format!("${TOKEN_VAR}"));
         println!("Running: {}", shell_line(program, &shown));
         match Command::new(program).args(&add).status() {
             Ok(status) if status.success() => {
@@ -261,6 +410,11 @@ impl Connect<'_> {
             Err(err) => eprintln!("pitwall: cannot update {}: {err}; agy will ask before each task tool", path.display()),
         }
     }
+}
+
+fn fail_with(message: &str) -> ExitCode {
+    eprintln!("pitwall: {message}");
+    ExitCode::FAILURE
 }
 
 /// How to call this program in shown commands: its name (`pitwall`, or
@@ -349,9 +503,88 @@ mod tests {
             "{codex}"
         );
         assert!(codex.contains("export PITWALL_TOKEN=\"$(pitwall token codex)\""), "{codex}");
-        for text in [claude, agy, codex] {
+        let opencode = connect(AgentCli::Opencode).instructions();
+        assert!(opencode.contains("export PITWALL_TOKEN=\"$(pitwall token opencode)\""), "{opencode}");
+        assert!(opencode.contains("\"Authorization\": \"Bearer {env:PITWALL_TOKEN}\""), "{opencode}");
+        assert!(opencode.contains("\"oauth\": false"), "{opencode}");
+        for text in [claude, agy, codex, opencode] {
             assert!(!text.contains("pitwall_secret"), "{text}");
         }
+    }
+
+    #[test]
+    fn opencode_config_adds_mcp_and_keeps_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("opencode.json");
+        std::fs::write(&path, r#"{"provider": {"nvidia": {"name": "NVIDIA"}}}"#).unwrap();
+
+        let entry = opencode_entry("http://127.0.0.1:7777/mcp", "pitwall_secret");
+        assert_eq!(entry["type"], "remote");
+        assert_eq!(entry["oauth"], false);
+        assert!(set_opencode_server(&path, "tasks", entry.clone()).unwrap());
+        assert!(!set_opencode_server(&path, "tasks", entry).unwrap(), "second write is a no-op");
+
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["provider"]["nvidia"]["name"], "NVIDIA");
+        assert_eq!(saved["mcp"]["tasks"]["url"], "http://127.0.0.1:7777/mcp");
+        assert_eq!(saved["mcp"]["tasks"]["headers"]["Authorization"], "Bearer pitwall_secret");
+        assert_eq!(saved["mcp"]["tasks"]["headers"]["X-Pitwall-Session"], "{env:PITWALL_SESSION}");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn opencode_is_shown_its_entry_without_the_token() {
+        let text = connect(AgentCli::Opencode).instructions();
+        assert!(!text.contains("pitwall_secret"), "{text}");
+        assert!(text.contains("\"Authorization\": \"Bearer {env:PITWALL_TOKEN}\""), "{text}");
+        assert!(text.contains("\"X-Pitwall-Session\": \"{env:PITWALL_SESSION}\""), "{text}");
+        assert!(text.contains("\"type\": \"remote\"") && text.contains("\"url\": \"http://127.0.0.1:7777/mcp\""), "{text}");
+        assert!(text.contains("export PITWALL_TOKEN=\"$(pitwall token opencode)\""), "{text}");
+        assert!(text.contains("pitwall connect opencode --apply"), "{text}");
+    }
+
+    #[test]
+    fn opencode_config_keeps_the_rest_and_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let url = "http://127.0.0.1:7777/mcp";
+
+        // A new file gets opencode's schema and only our server.
+        let fresh = dir.path().join("new/opencode.json");
+        assert!(set_opencode_server(&fresh, "tasks", opencode_entry(url, "pitwall_secret")).unwrap());
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&fresh).unwrap()).unwrap();
+        assert_eq!(written["$schema"], OPENCODE_SCHEMA);
+        assert_eq!(written["mcp"]["tasks"]["headers"]["Authorization"], "Bearer pitwall_secret");
+        assert_eq!(mode(&fresh), 0o600);
+
+        // An existing file keeps its settings and other servers, and becomes private.
+        let path = dir.path().join("opencode.json");
+        std::fs::write(&path, r#"{"model": "nvidia/x", "mcp": {"other": {"type": "local", "command": ["o"]}, "tasks": {"url": "old"}}}"#).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(set_opencode_server(&path, "tasks", opencode_entry(url, "pitwall_secret")).unwrap());
+        let written: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written["model"], "nvidia/x");
+        assert!(written.get("$schema").is_none(), "an existing file is not given a schema");
+        assert_eq!(written["mcp"]["other"]["command"], json!(["o"]));
+        assert_eq!(written["mcp"]["tasks"], opencode_entry(url, "pitwall_secret"));
+        assert_eq!(mode(&path), 0o600);
+
+        // The same entry again changes nothing, but still closes a file opened since.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!set_opencode_server(&path, "tasks", opencode_entry(url, "pitwall_secret")).unwrap());
+        assert_eq!(mode(&path), 0o600);
+
+        // Not JSON (comments): left as it is.
+        std::fs::write(&path, "{ // mine\n}").unwrap();
+        assert!(set_opencode_server(&path, "tasks", opencode_entry(url, "t")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ // mine\n}");
+        assert!(!dir.path().join("opencode.json.pitwall-new").exists());
     }
 
     #[test]

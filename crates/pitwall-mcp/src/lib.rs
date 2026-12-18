@@ -7,10 +7,13 @@
 //! Every request must carry `Authorization: Bearer <token>`. The token names
 //! the agent and its roles ([`Agents`]); the roles decide which tools the
 //! agent sees and may call (`obsidian/Plan/Rollar.md`), and `pitwall-core`
-//! checks the rules of each transition.
+//! checks the rules of each transition. In server mode a terminal on a
+//! member's runner has a token of its own ([`SessionTokens`]), which names
+//! the agent `<agent>@<member>` and its terminal.
 
 mod agents;
 mod board;
+mod session_tokens;
 mod tools;
 
 use std::collections::{HashMap, HashSet};
@@ -28,8 +31,9 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use tokio_util::sync::CancellationToken;
 
-pub use agents::{Agent, Agents, default_path, tools_for};
+pub use agents::{Agent, Agents, default_path, default_roles, tools_for};
 pub use board::{Board, BoardCaller, BoardFuture, OLD_SESSION_HEADER, SESSION_HEADER};
+pub use session_tokens::{SESSION_TOKEN_PREFIX, SessionTokens, is_session_token, member_agent};
 
 /// Where the MCP endpoint is served.
 pub const PATH: &str = "/mcp";
@@ -105,6 +109,16 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
+/// What server mode adds to `/mcp`.
+#[derive(Debug, Clone, Default)]
+pub struct Public {
+    /// The tokens of the terminals on members' runners.
+    pub tokens: SessionTokens,
+    /// `Host` names taken besides the loopback ones: the public address's
+    /// (`pitwall.example.com`, or `host:port`).
+    pub hosts: Vec<String>,
+}
+
 /// The `/mcp` route. Requests with an `Origin` header must come from one of
 /// `allowed_origins`, and the `Host` must be a loopback name (against DNS
 /// rebinding). Cancelling `shutdown` closes open sessions and streams.
@@ -114,8 +128,28 @@ pub fn router(config: McpConfig, allowed_origins: Vec<String>, shutdown: Cancell
 
 /// [`router`], noting each admitted request in `seen`.
 pub fn router_seen(config: McpConfig, allowed_origins: Vec<String>, shutdown: CancellationToken, seen: Seen) -> Router {
+    router_public(config, allowed_origins, shutdown, seen, None)
+}
+
+/// [`router_seen`] for server mode with `public`: session tokens are taken
+/// too, and so is the public address as `Host`.
+pub fn router_public(
+    config: McpConfig,
+    allowed_origins: Vec<String>,
+    shutdown: CancellationToken,
+    seen: Seen,
+    public: Option<Public>,
+) -> Router {
     let McpConfig { vault, agents, board } = config;
-    let http = StreamableHttpServerConfig::default()
+    let mut http = StreamableHttpServerConfig::default();
+    let mut tokens = None;
+    if let Some(public) = public {
+        let mut hosts = http.allowed_hosts.clone();
+        hosts.extend(public.hosts);
+        http = http.with_allowed_hosts(hosts);
+        tokens = Some(public.tokens);
+    }
+    let http = http
         .with_allowed_origins(allowed_origins)
         .enforce_origin_validation()
         .with_cancellation_token(shutdown);
@@ -124,20 +158,38 @@ pub fn router_seen(config: McpConfig, allowed_origins: Vec<String>, shutdown: Ca
         Arc::new(LocalSessionManager::default()),
         http,
     );
+    let auth = Auth { agents, seen, tokens };
     Router::new()
         .route_service(PATH, service)
-        .layer(middleware::from_fn_with_state(Arc::new((agents, seen)), authenticate))
+        .layer(middleware::from_fn_with_state(Arc::new(auth), authenticate))
+}
+
+struct Auth {
+    agents: Agents,
+    seen: Seen,
+    /// Server mode's session tokens.
+    tokens: Option<SessionTokens>,
 }
 
 /// Admits a request only with a known agent's token, and records the agent
-/// on the request for the tools (and in [`Seen`]).
-async fn authenticate(State(state): State<Arc<(Agents, Seen)>>, mut request: Request, next: Next) -> Response {
-    let (agents, seen) = &*state;
+/// on the request for the tools (and in [`Seen`]). A session token also
+/// says the agent's terminal; a header cannot say otherwise.
+async fn authenticate(State(auth): State<Arc<Auth>>, mut request: Request, next: Next) -> Response {
+    let Auth { agents, seen, tokens } = &*auth;
     let token = request
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(bearer_token);
+    let by_session = token
+        .filter(|token| token.starts_with(SESSION_TOKEN_PREFIX))
+        .and_then(|token| tokens.as_ref()?.authenticate(token));
+    if let Some((agent, session)) = by_session {
+        seen.record(&agent.name, Some(&session));
+        request.extensions_mut().insert(agent);
+        request.extensions_mut().insert(board::CallerSession(session));
+        return next.run(request).await;
+    }
     let Some(agent) = token.and_then(|token| agents.authenticate(token)) else {
         let reason = if token.is_some() { "unknown agent token" } else { "missing agent token" };
         tracing::warn!(reason, "MCP request refused");
