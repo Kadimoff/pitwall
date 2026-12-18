@@ -218,6 +218,37 @@ try {
   if ((await page.getByTestId('tab-invite').count()) !== 0) fail('a member should not see the invite list')
   console.log('✓ A member sees no invite list in the tab menu')
 
+  // 3c. Owners (D-019, T-161): each card framed in its owner's colour, the same on every page; Ömər's card is locked for Bəşir.
+  const wrapper = (id) => page.locator(`.react-flow__node[data-id="${id}"]`)
+  const ownerColor = (id) => wrapper(id).evaluate((el) => el.style.getPropertyValue('--owner').trim())
+  await until('owner frames', async () => ((await wrapper('t-omer').getAttribute('class')) ?? '').includes('is-theirs'))
+  if ((await ownerColor('t-besir')) !== '#4fb3d9' || (await ownerColor('t-omer')) !== '#4cc38a') fail(`owner colours: ${await ownerColor('t-besir')} ${await ownerColor('t-omer')}`)
+  if ((await wrapper('t-besir').getAttribute('class')).includes('is-theirs')) fail('own card should not be locked')
+  const drag = async (card, dx) => {
+    const head = await card.locator('.card-head').boundingBox()
+    await page.mouse.move(head.x + 60, head.y + head.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(head.x + 60 + dx / 2, head.y + head.height / 2, { steps: 4 })
+    await page.mouse.move(head.x + 60 + dx, head.y + head.height / 2, { steps: 4 })
+    await page.mouse.up()
+    await sleep(300)
+  }
+  // Where Ömər's card is beside Bəşir's: a drag on a locked card moves the camera, not the card.
+  const gap = async () => (await wrapper('t-omer').boundingBox()).x - (await wrapper('t-besir').boundingBox()).x
+  const gapBefore = await gap()
+  await drag(omerCard, 120)
+  if (Math.abs((await gap()) - gapBefore) > 1) fail('Bəşir moved Ömər’s card')
+  if ((await omerCard.locator('.react-flow__resize-control').count()) !== 0) fail('Ömər’s card should have no resize handles for Bəşir')
+  await wrapper('t-omer').click({ position: { x: 60, y: 14 } })
+  await page.keyboard.press('Delete')
+  await sleep(300)
+  if ((await wrapper('t-omer').count()) !== 1) fail('Bəşir deleted Ömər’s card')
+  await drag(besirCard, -60)
+  if (Math.abs((await gap()) - gapBefore) < 20) fail('Bəşir could not move his own card')
+  const dots = page.getByTestId('tab-people').locator('.tab-person')
+  if ((await dots.count()) !== 3) fail(`a shared tab shows its people: ${await dots.count()}`)
+  console.log('✓ Cards framed in their owner’s colour; another member’s card cannot be moved, resized or deleted; own card moves; tab shows its people')
+
   // 3b. Duplicate own card sends card name and worktree to POST /api/sessions.
   await besirCard.getByTestId('card-duplicate').click({ force: true })
   await until('session started', async () => startedLog.length === 1)
@@ -246,6 +277,9 @@ try {
   await page.getByTestId('login-submit').click()
   await until('root me chip', async () => (await page.getByTestId('me-chip').innerText()).includes('k4'))
   if ((await omerCard.getByTestId('card-readonly').count()) !== 0) fail('root should be able to write to another member agent card')
+  await until('root view drawn', async () => ((await wrapper('t-omer').getAttribute('class')) ?? '').includes('has-owner'))
+  if ((await wrapper('t-omer').getAttribute('class')).includes('is-theirs')) fail('root may change every card')
+  if ((await ownerColor('t-omer')) !== '#4cc38a') fail('a person has the same colour on every page')
 
   await page.getByTestId('members-open').click()
   await page.getByTestId('members-panel').waitFor()
@@ -257,6 +291,10 @@ try {
   if (!tok.includes('pitwall_m_eli_secret')) fail(`unexpected token: ${tok}`)
   await page.getByTestId('runner-cmd-linux').waitFor()
   await page.getByTestId('runner-cmd-windows').waitFor()
+  const linuxCmd = await page.getByTestId('runner-cmd-linux').innerText()
+  const windowsCmd = await page.getByTestId('runner-cmd-windows').innerText()
+  if (!linuxCmd.startsWith('./pitwall-runner --server ')) fail(`Linux command: ${linuxCmd}`)
+  if (!windowsCmd.startsWith('.\\pitwall-runner.exe --server ')) fail(`Windows command: ${windowsCmd}`)
   console.log('✓ Logout, root agent write access, and Members panel add + token + runner commands verified')
 
   // 7. Root shares the workspace from the tab menu (T-163).

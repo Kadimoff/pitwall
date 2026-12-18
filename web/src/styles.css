@@ -8806,3 +8806,60 @@ input[data-bump] {
 .runner-prompt {
   width: min(560px, 100%);
 }
+
+/* Owners on a team board (D-019, T-161): each person's nodes framed in their colour, other people's named. */
+.react-flow__node.has-owner:not(.react-flow__node-ink) > div:not(.react-flow__handle):not(.react-flow__resize-control) {
+  outline: 2px solid color-mix(in srgb, var(--owner) 75%, transparent);
+  outline-offset: 1px;
+}
+
+.react-flow__node.by-other:not(.react-flow__node-terminal):not(.react-flow__node-ink)::before {
+  content: var(--owner-name);
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--owner);
+  color: #fff;
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.react-flow__node.has-owner .card-owner {
+  border-color: color-mix(in srgb, var(--owner) 55%, transparent);
+  background: color-mix(in srgb, var(--owner) 18%, transparent);
+  color: var(--text);
+}
+
+.react-flow__node.has-owner .card-owner::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--owner);
+}
+
+.react-flow__node.is-theirs .locked-mark {
+  display: none;
+}
+
+.tab-people {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+}
+
+.tab-person {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--surface);
+  border-radius: 50%;
+}
+
+.tab-person + .tab-person {
+  margin-left: -3px;
+}

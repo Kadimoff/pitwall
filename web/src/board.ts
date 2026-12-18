@@ -40,6 +40,10 @@ type Common = {
   off?: boolean
   /** Cannot be moved, resized or deleted until unlocked. */
   locked?: boolean
+  /** Server mode: who made it (`orch.owner`, D-019); the server writes it. */
+  owner?: string
+  /** Server mode, only on the board drawn (never saved): another person's, so this page may not change it (T-161). */
+  theirs?: boolean
 }
 
 export type TerminalData = Common & {
@@ -86,10 +90,11 @@ export function withVisibility<T extends BoardNode>(nodes: readonly T[], active:
   })
 }
 
-/** The layer flags as they are read from and written to the canvas. */
-const layerOf = (data: Json): Pick<Common, 'off' | 'locked'> => ({
+/** The layer flags and the owner, as they are read from and written to the canvas. */
+const layerOf = (data: Json): Pick<Common, 'off' | 'locked' | 'owner'> => ({
   ...(data.off === true ? { off: true } : {}),
   ...(data.locked === true ? { locked: true } : {}),
+  ...(typeof data.owner === 'string' && data.owner ? { owner: data.owner } : {}),
 })
 
 /** Colours a group can take. */

@@ -10,7 +10,7 @@ import { Bell } from './Bell'
 import { UsageLabels } from './Usage'
 import type { Question } from '../App'
 
-export type TabSummary = { id: string; name: string; count: number; /** Consoles there that wait for the person. */ waiting?: number; /** Server mode: the people it is shared with. */ members?: string[] }
+export type TabSummary = { id: string; name: string; count: number; /** Consoles there that wait for the person. */ waiting?: number; /** Server mode: the people it is shared with. */ members?: string[]; /** Server mode, shared: each person's colour (T-161). */ people?: { name: string; display: string; color: string }[] }
 
 /** Server mode, root or an admin: the team, to share a workspace with (T-163). */
 export type Invite = { people: { name: string; display: string; role: string }[]; onToggle: (tab: string, name: string, on: boolean) => void }
@@ -297,6 +297,13 @@ function TabButton({ tab, active, closable, others, invite, onSwitch, onRename, 
         </div>
       )}
       <InlineName value={tab.name} onCommit={onRename} className="tab-name" label={L('Workspace adı', 'Workspace name')} />
+      {tab.people && (
+        <span className="tab-people" title={tab.people.map((p) => p.display).join(', ')} data-testid="tab-people">
+          {tab.people.map((p) => (
+            <span key={p.name} className="tab-person" style={{ background: p.color }} data-name={p.name} />
+          ))}
+        </span>
+      )}
       {/* Its terminals; none, no badge (an orange «0» on the open tab said nothing, S-88). */}
       {tab.count > 0 && (
         <span className="tab-count" title={`${tab.count} terminal`} data-testid="tab-count">

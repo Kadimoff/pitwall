@@ -6,7 +6,8 @@ import { L } from '../i18n'
 const RELEASES_URL = 'https://github.com/Kadimoff/pitwall/releases/latest'
 
 export function runnerCommand(os: 'linux' | 'windows', token = '<token>'): string {
-  const bin = os === 'windows' ? 'pitwall-runner.exe' : 'pitwall-runner'
+  // Run from the folder it was downloaded to: PowerShell and a Unix shell do not look in the current folder by themselves (T-158).
+  const bin = os === 'windows' ? '.\\pitwall-runner.exe' : './pitwall-runner'
   return `${bin} --server ${window.location.origin} --token ${token}`
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -73,6 +73,7 @@ import {
   type Wire,
 } from './board'
 import { rebase } from './rebase'
+import { colorOf } from './people'
 import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
 import { assign, glide, liveOf, pulse, useLives } from './motion'
 import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, isHeld, START_MS, take, useHeld } from './held'
@@ -338,6 +339,10 @@ function BoardScreen() {
   // ── sessions on the server ───────────────────────────────────
   const [sessions, setSessions] = useState<ReadonlyMap<string, SessionInfo>>(new Map())
   const sessionsRef = useRef(sessions)
+  /** Server mode: whether a node is another person's, so this page may not change it (D-019, T-161). Set each render. */
+  const theirsRef = useRef<(node: BoardNode) => boolean>(() => false)
+  /** Not to be moved, resized, closed or deleted here: locked in Layers, or another person's. */
+  const held = (node: BoardNode) => !!node.data.locked || theirsRef.current(node)
   sessionsRef.current = sessions
   const [sessionsKnown, setSessionsKnown] = useState(false)
   const [serverOk, setServerOk] = useState(true)
@@ -1260,6 +1265,10 @@ function BoardScreen() {
         toast(L(`«${node.data.name}» kilidlidir: əvvəl Laylar panelindən kilidi aç.`, `«${node.data.name}» is locked: unlock it in the Layers panel first.`))
         return
       }
+      if (theirsRef.current(node)) {
+        toast(L(`«${node.data.name}» başqasınındır: yalnız o bağlaya bilər.`, `«${node.data.name}» is someone else's: only they can close it.`))
+        return
+      }
       // The card fades out (styles.css `.is-leaving`), then leaves the board.
       update((b) => ({ ...b, nodes: b.nodes.map((n) => (n.id === nodeId ? { ...n, className: LEAVING, selectable: false, draggable: false } : n)) }))
       await sleep(LEAVE_MS)
@@ -1704,7 +1713,8 @@ function BoardScreen() {
     const edges = b.edges.filter((e) => e.selected && e.className !== LEAVING)
     if (nodes.length === 0 && edges.length === 0) return false
     const locked = nodes.filter((n) => n.data.locked)
-    const free = nodes.filter((n) => !n.data.locked)
+    const theirs = nodes.filter((n) => !n.data.locked && theirsRef.current(n))
+    const free = nodes.filter((n) => !held(n))
     const live = free.filter((n) => isTerminal(n) && isLive(n.data.session))
     if (live.length > 0 && Date.now() - deleteArmed.current > ARMED_MS) {
       deleteArmed.current = Date.now()
@@ -1720,13 +1730,17 @@ function BoardScreen() {
     }
     deleteArmed.current = 0
     oneUndoStep()
-    for (const edge of edges) removeWire(edge.id)
+    // A wire between two of another person's cards is theirs (D-019).
+    const byId = new Map(b.nodes.map((n) => [n.id, n]))
+    const theirsEnd = (id: string) => { const end = byId.get(id); return !!end && theirsRef.current(end) }
+    for (const edge of edges) if (!(theirsEnd(edge.source) && theirsEnd(edge.target))) removeWire(edge.id)
     for (const node of free) {
       // A group frame lets its cards go; selected cards go on their own.
       if (isGroup(node)) ungroup(node.id)
       else void close(node.id)
     }
     if (locked.length) toast(L(`${locked.length} kilidli element silinmədi: əvvəl Laylar panelindən kilidi aç.`, `${locked.length} locked ${locked.length === 1 ? 'item was' : 'items were'} not deleted: unlock in the Layers panel first.`), 'info')
+    if (theirs.length) toast(L(`${theirs.length} element başqasınındır: silinmədi.`, `${theirs.length} ${theirs.length === 1 ? 'item is' : 'items are'} someone else's: not deleted.`), 'info')
     return true
   }, [close, isLive, oneUndoStep, removeWire, toast, ungroup])
 
@@ -1849,7 +1863,7 @@ function BoardScreen() {
   const nudge = useCallback(
     (dx: number, dy: number): boolean => {
       const b = boardRef.current
-      const picked = b.nodes.filter((n) => n.selected && n.data.tab === b.meta.active && !n.data.locked && !n.hidden)
+      const picked = b.nodes.filter((n) => n.selected && n.data.tab === b.meta.active && !held(n) && !n.hidden)
       if (picked.length === 0) return false
       const ids = new Set(picked.map((n) => n.id))
       // A card in a picked group moves with it.
@@ -1943,7 +1957,7 @@ function BoardScreen() {
   /** How much «Lövhəni təmizlə» would take; says so, false if the workspace is empty. */
   const askClear = useCallback((): boolean => {
     const b = boardRef.current
-    const all = b.nodes.filter((n) => n.data.tab === b.meta.active && !n.data.locked)
+    const all = b.nodes.filter((n) => n.data.tab === b.meta.active && !held(n))
     if (all.length === 0) {
       toast(L('Bu workspace onsuz da boşdur.', 'This workspace is already empty.'), 'info')
       return false
@@ -1965,9 +1979,9 @@ function BoardScreen() {
     const b = boardRef.current
     const all = b.nodes.filter((n) => n.data.tab === b.meta.active)
     oneUndoStep()
-    for (const group of all.filter((n) => isGroup(n) && !n.data.locked)) ungroup(group.id)
-    for (const node of all.filter((n) => !isGroup(n) && !n.data.locked)) void close(node.id)
-    const locked = all.filter((n) => n.data.locked).length
+    for (const group of all.filter((n) => isGroup(n) && !held(n))) ungroup(group.id)
+    for (const node of all.filter((n) => !isGroup(n) && !held(n))) void close(node.id)
+    const locked = all.filter((n) => held(n)).length
     if (locked) toast(L(`${locked} kilidli element qaldı.`, `${locked} locked ${locked === 1 ? 'item stays' : 'items stay'}.`), 'info')
   }, [close, oneUndoStep, toast, ungroup])
 
@@ -3281,6 +3295,7 @@ function BoardScreen() {
           if (card.id === caller.id) throw new Refused('you cannot stop your own card')
           if (!isTerminal(card)) throw new Refused(`«${card.data.name}» is not an agent`)
           if (card.data.locked) throw new Refused(`the person locked «${card.data.name}»`)
+          if (theirsRef.current(card)) throw new Refused(`«${card.data.name}» is another person's card: only they can close it`)
           await close(card.id)
           if (card.data.lead && tab === b.meta.active) noteWorkerDone(card.id)
           addToThread({ kind: 'command', who: caller.data.name, text: `stop: ${card.data.name}` })
@@ -3463,10 +3478,41 @@ function BoardScreen() {
   // ── derived ──────────────────────────────────────────────────
   const active = board.meta.active
   const activeNodes = board.nodes.filter((n) => n.data.tab === active)
+  // Owners on a team board (D-019, T-161): each person's colour, their nodes framed in it, other people's locked here.
+  const team = me.mode === 'server'
+  const seesAll = me.role === 'root' || me.role === 'admin'
+  const sessionOwners = [...sessions].map(([id, info]) => `${id}=${info.owner ?? ''}`).join(',')
+  const ownerOfSession = useMemo(() => new Map(sessionOwners ? sessionOwners.split(',').map((pair) => pair.split('=') as [string, string]) : []), [sessionOwners])
+  const ownerOf = (node: BoardNode) => node.data.owner ?? (isTerminal(node) && node.data.session ? ownerOfSession.get(node.data.session) || undefined : undefined)
+  theirsRef.current = (node) => {
+    if (!team || seesAll) return false
+    const owner = ownerOf(node)
+    return !!owner && owner !== me.name
+  }
+  const flowNodes = useMemo(() => {
+    if (!team) return board.nodes
+    return board.nodes.map((node) => {
+      const owner = node.data.owner ?? (isTerminal(node) && node.data.session ? ownerOfSession.get(node.data.session) || undefined : undefined)
+      if (!owner) return node
+      const person = membersList.find((m) => m.name === owner)
+      const label = (person?.display || owner).replace(/["\\]/g, '')
+      const other = owner !== me.name
+      const theirs = other && !seesAll
+      const className = [node.className, 'has-owner', other ? 'by-other' : '', theirs ? 'is-theirs' : ''].filter(Boolean).join(' ')
+      const style = { ...node.style, '--owner': colorOf(owner, membersList), '--owner-name': `"${label}"` } as CSSProperties
+      return theirs
+        ? ({ ...node, className, style, draggable: false, deletable: false, data: { ...node.data, locked: true, theirs: true } } as BoardNode)
+        : ({ ...node, className, style } as BoardNode)
+    })
+  }, [team, seesAll, board.nodes, ownerOfSession, membersList, me.name])
   const tabs = board.meta.tabs.map((t) => ({
     id: t.id,
     name: t.name,
     members: t.members,
+    people:
+      team && (t.members?.length ?? 0) > 1
+        ? (t.members ?? []).map((name) => ({ name, display: membersList.find((m) => m.name === name)?.display || name, color: colorOf(name, membersList) }))
+        : undefined,
     count: board.nodes.filter((n) => isTerminal(n) && n.data.tab === t.id).length,
     waiting: waitingCards.filter((card) => card.data.tab === t.id).length,
   }))
@@ -3613,7 +3659,7 @@ function BoardScreen() {
           onMouseLeave={() => setGhost(null)}
         >
           <ReactFlow<BoardNode, Wire>
-            nodes={board.nodes}
+            nodes={flowNodes}
             edges={board.edges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
@@ -3722,7 +3768,7 @@ function BoardScreen() {
               onStroke={addInk}
               onErase={(id) => {
                 const node = boardRef.current.nodes.find((n) => n.id === id)
-                if (node && !node.data.locked) void close(id)
+                if (node && !held(node)) void close(id)
               }}
             />
           )}
@@ -3855,7 +3901,7 @@ function BoardScreen() {
                   x={menu.x}
                   y={menu.y}
                   name={picked.length === 1 ? first.data.name : `${picked.length} element`}
-                  canDelete={!live && !picked.every((n) => n.data.locked)}
+                  canDelete={!live && !picked.every((n) => held(n))}
                   canMain={!!one && one.data.agent !== 'shell'}
                   isMain={!!one?.data.main}
                   onPick={onNodeAction}
