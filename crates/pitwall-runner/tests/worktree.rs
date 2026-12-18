@@ -88,17 +88,13 @@ async fn a_card_opens_in_its_own_worktree() {
     assert!(matches!(next_text(&mut socket).await, ToServer::Started { .. }));
     output_until(&mut socket, "w-2", "kept", &mut texts).await;
 
-    // Not a repo: refused, and nothing runs.
+    // Not a repo: the card opens in the folder itself, without a worktree (T-156).
     let plain = tmp.path().join("plain");
     std::fs::create_dir(&plain).unwrap();
-    send(&mut socket, &start("w-3", &plain, "pitwall/besir/x", "echo ran")).await;
-    match next_text(&mut socket).await {
-        ToServer::Failed { sid, error } => {
-            assert_eq!(sid, "w-3");
-            assert!(error.contains("is not in a git repository"), "{error}");
-        }
-        other => panic!("not failed: {other:?}"),
-    }
+    send(&mut socket, &start("w-3", &plain, "pitwall/besir/x", "echo \"in=$(pwd)\"; sleep 30")).await;
+    assert!(matches!(next_text(&mut socket).await, ToServer::Started { .. }));
+    output_until(&mut socket, "w-3", &format!("in={}", plain.canonicalize().unwrap().display()), &mut texts).await;
+    assert!(!plain.join(".pitwall").exists(), "no worktree folder is made");
     // A branch outside pitwall/: refused.
     send(&mut socket, &start("w-4", &root, "main", "echo ran")).await;
     match next_text(&mut socket).await {

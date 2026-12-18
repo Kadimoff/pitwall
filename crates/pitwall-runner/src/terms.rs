@@ -294,15 +294,33 @@ impl Terms {
     }
 }
 
-/// The folder a terminal starts in: its worktree when it asks for one,
-/// else `cwd` (the home folder when empty).
+/// The folder a terminal starts in: its worktree when it asks for one and
+/// can have one, else `cwd` (the home folder when empty). Without git, or
+/// outside a repository with a commit, the card opens in `cwd` itself: the
+/// board asks every agent card for a worktree, and a folder that is not a
+/// project yet must still open one (T-156).
 async fn folder(spec: &StartSpec, local: &Local) -> Result<PathBuf, String> {
     let cwd = working_folder(&spec.cwd, local.home.as_deref())?;
     let Some(branch) = spec.worktree.clone() else { return Ok(cwd) };
-    let git = Git::find(&local.lookup)?;
-    tokio::task::spawn_blocking(move || worktree::prepare(&git, &cwd, &branch))
-        .await
-        .map_err(|err| format!("the runner failed: {err}"))?
+    worktree::slug(&branch)?;
+    let Ok(git) = Git::find(&local.lookup) else {
+        without_worktree(&spec.sid, &spec.agent, &cwd, "git is not on this computer's PATH");
+        return Ok(cwd);
+    };
+    let (sid, agent) = (spec.sid.clone(), spec.agent.clone());
+    tokio::task::spawn_blocking(move || match worktree::usable(&git, &cwd) {
+        Ok(()) => worktree::prepare(&git, &cwd, &branch),
+        Err(why) => {
+            without_worktree(&sid, &agent, &cwd, &why);
+            Ok(cwd)
+        }
+    })
+    .await
+    .map_err(|err| format!("the runner failed: {err}"))?
+}
+
+fn without_worktree(sid: &str, agent: &str, cwd: &Path, why: &str) {
+    crate::log(&format!("{sid} ({agent}) opens in {} without its own worktree: {why}", cwd.display()));
 }
 
 /// The folder a terminal starts in: `cwd`, or the home folder when empty.
@@ -464,6 +482,44 @@ async fn exit_code(term: &Term) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spec(cwd: &Path, worktree: &str) -> StartSpec {
+        StartSpec {
+            sid: "s-1".into(),
+            agent: "claude".into(),
+            program: Program::Shell,
+            cwd: cwd.to_str().unwrap().into(),
+            size: Size { cols: 80, rows: 24 },
+            env: Vec::new(),
+            worktree: Some(worktree.into()),
+        }
+    }
+
+    fn local(lookup: Lookup) -> Local {
+        Local { lookup, shell: None, home: None, env_remove: Vec::new() }
+    }
+
+    #[tokio::test]
+    async fn a_card_opens_in_its_folder_when_it_cannot_have_a_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let with_git = local(Lookup::from_env());
+
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        assert_eq!(folder(&spec(&plain, "pitwall/kamil/x"), &with_git).await, Ok(plain.clone()));
+
+        let fresh = tmp.path().join("fresh");
+        std::fs::create_dir(&fresh).unwrap();
+        let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(&fresh).status().expect("the tests need git");
+        assert!(init.success());
+        assert_eq!(folder(&spec(&fresh, "pitwall/kamil/x"), &with_git).await, Ok(fresh.clone()));
+
+        let no_git = local(Lookup::new(Some("/nonexistent".into()), Vec::new(), None));
+        assert_eq!(folder(&spec(&plain, "pitwall/kamil/x"), &no_git).await, Ok(plain.clone()));
+
+        // A branch the server must not ask for is still refused.
+        assert!(folder(&spec(&plain, "main"), &with_git).await.unwrap_err().contains("must start with pitwall/"));
+    }
 
     #[test]
     fn history_keeps_the_tail_and_knows_what_was_missed() {

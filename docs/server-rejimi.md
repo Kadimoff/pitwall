@@ -161,6 +161,7 @@ Windows-da:
 
 - `Start.worktree = "pitwall/<member>/<kart-slug>"` olarsa, runner `cwd` repo-sunda `git worktree add <cwd>/.pitwall/worktrees/<kart-slug> -b <branch>` edir (branch varsa, `-b`-siz). Sessiya həmin qovluqda açılır.
 - Default: agent kartları worktree-də açılır, shell isə açılmır. Kartın menyusunda «Öz worktree-si» seçimi var.
+- Worktree yalnız mümkün olanda açılır (T-156). Kompüterdə git yoxdursa, `cwd` git repo deyilsə və ya repo-da hələ commit yoxdursa, runner sessiyanı birbaşa `cwd`-də açır və bunu öz loguna bir sətirlə yazır: `<sid> (<agent>) opens in <cwd> without its own worktree: <səbəb>`. Səhv branch adı (`pitwall/` ilə başlamayan və s.) əvvəlki kimi `Failed` olur.
 - Tapşırıqların `files` kilidi üzvlər arasında da işləyir, çünki hamı eyni serverin tapşırıqlarını götürür.
 
 ## 10. Deploy (T-145)

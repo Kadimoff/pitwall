@@ -83,6 +83,19 @@ pub fn slug(branch: &str) -> Result<&str, String> {
     Ok(slug)
 }
 
+/// Whether a worktree can be made from `cwd`: it is in a git repository
+/// whose HEAD has a commit to branch from. The reason it cannot, if it
+/// cannot. Blocking: runs git.
+pub fn usable(git: &Git, cwd: &Path) -> Result<(), String> {
+    match git.run(cwd, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) {
+        Ok(_) => Ok(()),
+        Err(_) => match git.run(cwd, &["rev-parse", "--git-dir"]) {
+            Ok(_) => Err("its repository has no commit yet".into()),
+            Err(_) => Err("it is not in a git repository".into()),
+        },
+    }
+}
+
 /// Makes or finds the worktree of `branch` in the repo `cwd` is in; returns
 /// the folder to open the terminal in. Blocking: runs git.
 pub fn prepare(git: &Git, cwd: &Path, branch: &str) -> Result<PathBuf, String> {
@@ -256,6 +269,22 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let again = prepare(&git, &root, "pitwall/besir/backend").unwrap();
         assert_eq!(head(&again), "pitwall/besir/backend");
+    }
+
+    #[test]
+    fn a_worktree_needs_a_repository_with_a_commit() {
+        let (tmp, root) = repo();
+        let git = git();
+        assert_eq!(usable(&git, &root.join("src")), Ok(()));
+
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        assert_eq!(usable(&git, &plain), Err("it is not in a git repository".into()));
+
+        let fresh = tmp.path().join("fresh");
+        std::fs::create_dir(&fresh).unwrap();
+        git.run(&fresh, &["init", "-q"]).unwrap();
+        assert_eq!(usable(&git, &fresh), Err("its repository has no commit yet".into()));
     }
 
     #[test]
