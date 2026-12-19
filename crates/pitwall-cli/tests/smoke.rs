@@ -211,6 +211,7 @@ async fn three_agents_on_one_board() {
     let all = [
         "ask_human",
         "board_status",
+        "card_changes",
         "claim_task",
         "create_task",
         "finish_task",
@@ -232,6 +233,7 @@ async fn three_agents_on_one_board() {
         agy.tools().await,
         [
             "board_status",
+            "card_changes",
             "claim_task",
             "finish_task",
             "get_task",

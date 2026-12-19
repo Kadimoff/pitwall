@@ -633,7 +633,8 @@ impl Wire for Runners {
 /// never starting or ending with `-`; `fallback` (a session id) if nothing is left.
 pub fn branch_slug(name: &str, fallback: &str) -> String {
     let mut slug = String::new();
-    for c in name.chars().flat_map(char::to_lowercase) {
+    // `İ` lowers to `i` and a combining dot (U+0307), which is dropped.
+    for c in name.chars().flat_map(char::to_lowercase).filter(|&c| c != '\u{307}') {
         let c = match c {
             'ə' => 'e',
             'ı' => 'i',
@@ -664,6 +665,7 @@ mod tests {
     #[test]
     fn a_branch_slug_is_a_safe_ref_part() {
         assert_eq!(branch_slug("Bəşir-in claude 1", "x"), "besir-in-claude-1");
+        assert_eq!(branch_slug("İşçi 1", "x"), "isci-1");
         assert_eq!(branch_slug("  ..--Ömər çay/ağ..lock ", "x"), "omer-cay-ag-lock");
         assert_eq!(branch_slug("-leading", "x"), "leading");
         assert_eq!(branch_slug("???", "19b3a-4"), "19b3a-4");

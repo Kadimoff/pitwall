@@ -311,6 +311,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         mcp.board = Some(Arc::new(desk::DeskBoard {
             desk: Arc::clone(&desk),
             sessions: Arc::clone(&sessions),
+            runners: runners.clone(),
             board: config.board.clone().filter(|_| root.is_some()),
             root,
         }));
@@ -1958,7 +1959,7 @@ struct CloneRequest {
 const CLONE_WAIT: Duration = Duration::from_secs(600);
 
 /// How long the runner may take to read what a terminal changed.
-const CHANGES_WAIT: Duration = Duration::from_secs(20);
+pub(crate) const CHANGES_WAIT: Duration = Duration::from_secs(20);
 
 /// `GET /api/sessions/{id}/changes` (D-020, T-171): what the terminal changed
 /// in its folder, read by its runner with git: its branch, how far it is from

@@ -131,6 +131,24 @@ pub fn tab_of_session(board: &Value, session: &str) -> Option<String> {
     nodes_of(board).iter().find(|node| session_of(node) == Some(session)).and_then(tab_of).map(str::to_string)
 }
 
+/// The session of the terminal card named `name` (case and spaces at the
+/// ends aside) in tab `tab`, as the page's `cardNamed` finds it.
+pub fn session_named(board: &Value, tab: &str, name: &str) -> Option<String> {
+    let wanted = folded(name);
+    nodes_of(board)
+        .iter()
+        .filter(|node| tab_of(node) == Some(tab))
+        .find(|node| node.get("orch").and_then(|o| o.get("name")).and_then(Value::as_str).is_some_and(|n| folded(n) == wanted))
+        .and_then(session_of)
+        .map(str::to_string)
+}
+
+/// A name to compare: trimmed and lower case. `İ` lowers to `i` and a
+/// combining dot, which is dropped, so «İşçi» and «işçi» are one name.
+fn folded(name: &str) -> String {
+    name.trim().to_lowercase().replace('\u{307}', "")
+}
+
 /// The ids of the tabs `me` sees, in board order.
 fn seen_tabs(board: &Value, me: &Member) -> Vec<String> {
     tabs_of(board)

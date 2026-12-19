@@ -172,14 +172,25 @@ fn task(title: &str, role: &str, owner: Option<&str>, files: &[&str]) -> Value {
 struct EchoBoard;
 
 impl pitwall_mcp::Board for EchoBoard {
-    fn call(&self, caller: BoardCaller, tool: &'static str, _args: serde_json::Value) -> BoardFuture<'_> {
+    fn call(&self, caller: BoardCaller, tool: &'static str, args: serde_json::Value) -> BoardFuture<'_> {
         Box::pin(async move {
             match (tool, caller.session) {
                 ("workspace", Some(session)) => Ok(format!("ws-{session}")),
                 ("workspace", None) => Err("no card".into()),
+                ("card_changes", _) => Ok(format!("card_changes {args} by {}", caller.agent)),
                 _ => Ok(format!("{tool} by {}", caller.agent)),
             }
         })
+    }
+}
+
+#[tokio::test]
+async fn every_role_asks_the_board_what_a_card_changed() {
+    let board = Board::start().await;
+    for token in [AGY, REV, PLAN] {
+        let agent = board.connect(token).await;
+        let said = agent.ok("card_changes", json!({ "name": "İşçi 1" })).await;
+        assert!(said.starts_with(r#"card_changes {"name":"İşçi 1"} by "#), "{said}");
     }
 }
 
@@ -224,6 +235,7 @@ async fn agents_see_only_the_tools_of_their_roles() {
     let lead = [
         "ask_human",
         "board_status",
+        "card_changes",
         "create_task",
         "get_task",
         "list_notes",
@@ -246,6 +258,7 @@ async fn agents_see_only_the_tools_of_their_roles() {
             AGY,
             vec![
                 "board_status",
+                "card_changes",
                 "claim_task",
                 "finish_task",
                 "get_task",
@@ -262,6 +275,7 @@ async fn agents_see_only_the_tools_of_their_roles() {
             REV,
             vec![
                 "board_status",
+                "card_changes",
                 "get_task",
                 "list_notes",
                 "list_tasks",

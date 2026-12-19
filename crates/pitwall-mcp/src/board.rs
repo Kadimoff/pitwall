@@ -214,6 +214,14 @@ impl TaskTools {
     async fn read_terminal(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<ReadTerminalArgs>) -> ToolResult {
         self.board(agent, session, "read_terminal", args).await
     }
+
+    #[tool(
+        description = "What a card in your workspace changed in its git worktree: its branch, how far it is ahead of and behind the branch it came from, the files changed and not committed (lines added and removed) and its own commits. Use it to see what a worker did, to check a task in review, or before editing files a neighbour may be changing.",
+        annotations(read_only_hint = true)
+    )]
+    async fn card_changes(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<NameArgs>) -> ToolResult {
+        self.board(agent, session, "card_changes", args).await
+    }
 }
 
 #[cfg(test)]

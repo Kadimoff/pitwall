@@ -182,6 +182,48 @@ impl Server {
         response.status().as_u16()
     }
 
+    /// Calls MCP tool `tool` with `token`, as an agent would: its text, or
+    /// the error it gave.
+    async fn mcp_tool(&self, token: &str, tool: &str, args: Value) -> Result<String, String> {
+        let post = |message: Value, session: Option<String>| {
+            let mut request = self
+                .http
+                .post(format!("{}/mcp", self.base))
+                .bearer_auth(token)
+                .header("content-type", "application/json")
+                .header("accept", "application/json, text/event-stream");
+            if let Some(session) = &session {
+                request = request.header("mcp-session-id", session);
+            }
+            async move {
+                let response = request.body(message.to_string()).send().await.unwrap();
+                assert!(response.status().is_success(), "/mcp: {}", response.status());
+                let id = response.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()).map(str::to_string).or(session);
+                let text = response.text().await.unwrap();
+                let messages: Vec<Value> = text
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("data:"))
+                    .filter(|data| !data.trim().is_empty())
+                    .filter_map(|data| serde_json::from_str(data).ok())
+                    .chain(serde_json::from_str::<Value>(&text).ok())
+                    .collect();
+                (id, messages)
+            }
+        };
+        let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } } });
+        let (session, _) = post(initialize, None).await;
+        post(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), session.clone()).await;
+        let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": args } });
+        let (_, messages) = post(call, session).await;
+        let reply = messages.into_iter().find(|m| m["id"] == 2).expect("a reply to the call");
+        if let Some(error) = reply.get("error") {
+            return Err(error["message"].as_str().unwrap_or_default().to_string());
+        }
+        let text = reply["result"]["content"].as_array().unwrap().iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
+        if reply["result"]["isError"] == true { Err(text) } else { Ok(text) }
+    }
+
     /// Waits until `/mcp` answers `token` with `status`.
     async fn mcp_until(&self, token: &str, status: u16) {
         let deadline = tokio::time::Instant::now() + WAIT;
@@ -920,4 +962,62 @@ async fn whoever_sees_a_card_sees_what_its_terminal_changed() {
     let reply = server.get(&format!("/api/sessions/{old_sid}/changes"), Some(&besir)).await;
     assert_eq!(reply.status, 409, "{}", reply.text);
     assert!(reply.text.contains("pitwall-runner-i yenilə"), "{}", reply.text);
+}
+
+/// A terminal card named `name` for session `sid` in tab `tab`.
+fn card(id: &str, tab: &str, name: &str, sid: &str) -> Value {
+    json!({ "id": id, "type": "text", "text": name, "x": 0, "y": 0, "width": 500, "height": 300,
+        "orch": { "kind": "terminal", "tab": tab, "name": name, "agent": "claude", "session": sid } })
+}
+
+#[tokio::test]
+async fn an_agent_reads_what_a_card_in_its_workspace_changed() {
+    let server = start_with_vault().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+    server.board(&omer).await;
+    let mut laptop = FakeRunner::connect_with(server.port(), &besir, "laptop", json!([]), &["clone", "changes"]).await;
+    let (lead, lead_token) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    let (worker, _) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    let mut pc = FakeRunner::connect(server.port(), &omer, "pc", json!([])).await;
+    let (hidden, _) = server.start_on(&mut pc, &omer, "/home/omer/x").await;
+
+    // Bəşir's two cards in his workspace; Ömər's card in his.
+    let (mut board, etag) = server.board(&besir).await;
+    let nodes = board["nodes"].as_array_mut().unwrap();
+    nodes.push(card("c-lead", "ws-besir", "Planner", &lead));
+    nodes.push(card("c-worker", "ws-besir", "İşçi 1", &worker));
+    assert_eq!(server.save(&besir, &board, &etag).await.0, 204);
+    let (mut board, etag) = server.board(&omer).await;
+    board["nodes"].as_array_mut().unwrap().push(card("c-hidden", "ws-omer", "Gizli", &hidden));
+    assert_eq!(server.save(&omer, &board, &etag).await.0, 204);
+
+    // The planner asks about its worker by name: the worker's runner is asked, no page is open.
+    let changes = json!({ "path": "/home/besir/app/.pitwall/worktrees/isci-1", "branch": "pitwall/besir/isci-1", "head": "abc1234",
+        "base": { "name": "main", "ahead": 1, "behind": 0 },
+        "files": [{ "path": "src/lib.rs", "status": "modified", "staged": false, "added": 5, "removed": 1 }],
+        "files_truncated": false, "commits": [{ "hash": "abc1234", "subject": "Kart: lib", "author": "Bəşir", "at_ms": 1 }], "commits_own": true });
+    let answer = async {
+        let ask = laptop.text().await;
+        assert_eq!(ask["ask"], json!({ "kind": "changes", "sid": worker }), "{ask}");
+        laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": changes } })).await;
+    };
+    let (_, said) = tokio::join!(answer, server.mcp_tool(&lead_token, "card_changes", json!({ "name": " işçi 1 " })));
+    let said = said.expect("the planner reads its worker's changes");
+    assert!(said.starts_with("«işçi 1» · branch pitwall/besir/isci-1 (abc1234) · 1 ahead, 0 behind main"), "{said}");
+    assert!(said.contains("  M src/lib.rs  +5 -1") && said.contains("Its commits since main (1):\n  abc1234 Kart: lib (Bəşir)"), "{said}");
+
+    // A card in another workspace is not found, and its runner is not asked.
+    let hidden_said = server.mcp_tool(&lead_token, "card_changes", json!({ "name": "Gizli" })).await.unwrap_err();
+    assert!(hidden_said.contains("no card «Gizli»"), "{hidden_said}");
+    assert!(pc.quiet().await);
+
+    // Ömər's runner is from before T-171: his own agent is told why.
+    let (mine, mine_token) = server.start_on(&mut pc, &omer, "/home/omer/x").await;
+    let (mut board, etag) = server.board(&omer).await;
+    board["nodes"].as_array_mut().unwrap().push(card("c-mine", "ws-omer", "Mən", &mine));
+    assert_eq!(server.save(&omer, &board, &etag).await.0, 204);
+    let old = server.mcp_tool(&mine_token, "card_changes", json!({ "name": "Gizli" })).await.unwrap_err();
+    assert!(old.contains("too old") && old.contains("omer/pc"), "{old}");
 }

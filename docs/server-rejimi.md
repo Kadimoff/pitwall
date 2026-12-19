@@ -246,6 +246,13 @@ Necə işləyir:
 - Runner qoşulu deyilsə və ya köhnədirsə (hello-da `changes` xüsusiyyəti yoxdursa), server `409` qaytarır və pitwall-runner-i yeniləməyi deyir. Qovluq git repo-su deyilsə, cavab `422` olur.
 - Yerli rejimdə bu bölmə yoxdur (`404`): orada kartlar worktree-siz, layihə qovluğunda açılır.
 
+**Agentlər üçün: `card_changes {name}` (T-172).** Bu MCP aləti bütün rollarda var və yalnız oxuyur. Agent öz workspace-indəki kartın dəyişikliklərini mətn kimi alır: branch, əsas branch-dan fərq, commit olunmamış fayllar (`M src/lib.rs  +5 -1`) və kartın öz commit-ləri. Kimə nə üçün lazımdır:
+- planner işçinin nə etdiyini görür;
+- reviewer tapşırığı yoxlayanda kartın dəyişikliklərinə baxır;
+- işçi qonşusunun dəyişdirdiyi faylları görür və onlara toxunmur.
+
+Server kartı lövhə faylında, agentin öz kartının tabında, ada görə tapır. Hərf böyüklüyü və kənar boşluqlar nəzərə alınmır, `İ` və `i` eyni hərf sayılır. Ona görə səhifənin açıq olması lazım deyil, başqa workspace-in kartı isə tapılmır. Runner köhnədirsə, agentə bunu deyir və sahibinin runner-i yeniləməli olduğunu bildirir.
+
 ## 10. Deploy (T-145)
 
 - `Dockerfile` (multi-stage) əvvəl `npm --prefix web ci && npm run build` edir, sonra `cargo build --release -p pitwall-cli`. Son image: `debian:stable-slim` + `git` + binar.

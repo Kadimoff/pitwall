@@ -195,6 +195,8 @@ pub struct DeskBoard {
     /// Server mode: the board file, so an agent's workspace is known from
     /// its card without a page open (T-168).
     pub board: Option<std::path::PathBuf>,
+    /// Server mode: the runners, to read what a card changed (T-172).
+    pub runners: Option<Arc<crate::runners::Runners>>,
 }
 
 impl DeskBoard {
@@ -208,9 +210,101 @@ impl DeskBoard {
     }
 }
 
+impl DeskBoard {
+    /// `card_changes {name}` (T-172): the card is found in the caller's own
+    /// tab in the board file, so no page needs to be open, and its runner
+    /// reads what it changed.
+    async fn card_changes(&self, caller: &BoardCaller, args: &Value) -> Result<String, String> {
+        let name = args.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or("give the card's name, as board_status shows it")?;
+        let (Some(runners), Some(path)) = (self.runners.as_ref(), self.board.as_deref()) else {
+            return Err("a card's changes are shown in server mode, where cards run on the members' runners".into());
+        };
+        let mine = caller.session.as_deref().ok_or("you have no card on the board")?;
+        let bytes = tokio::fs::read(path).await.map_err(|err| format!("cannot read the board: {err}"))?;
+        let board: Value = serde_json::from_slice(&bytes).map_err(|err| format!("cannot read the board: {err}"))?;
+        let tab = crate::board_view::tab_of_session(&board, mine).ok_or("your card is not on the board")?;
+        let sid = crate::board_view::session_named(&board, &tab, name).ok_or_else(|| format!("no card «{name}» with a terminal in your workspace; board_status lists them"))?;
+        let live = self.sessions.get(&sid).ok_or_else(|| format!("«{name}» has no running process"))?;
+        let remote = live.remote().ok_or_else(|| format!("«{name}» does not run on a runner"))?;
+        let conn = runners.get(&remote.runner).ok_or_else(|| format!("«{name}» runs on {}, which is not connected now", remote.runner))?;
+        if !conn.features.iter().any(|f| f == pitwall_proto::FEATURE_CHANGES) {
+            return Err(format!("«{name}» runs on {}, whose pitwall-runner is too old to tell; its owner should update it", conn.id));
+        }
+        match runners.ask_within(&conn, pitwall_proto::Ask::Changes { sid }, crate::CHANGES_WAIT).await {
+            Ok(pitwall_proto::Answer::Value { value }) => Ok(describe_changes(name, &value)),
+            Ok(pitwall_proto::Answer::Error { message }) => Err(message),
+            Ok(pitwall_proto::Answer::Dirs { .. }) => Err("the runner answered something else".into()),
+            Err(crate::runners::AskError::Away) => Err(format!("{} is not connected now", conn.id)),
+            Err(crate::runners::AskError::Timeout) => Err(format!("{} did not answer in 20 s", conn.id)),
+        }
+    }
+}
+
+/// What a card changed, as `Ask::Changes` answers it, in a few lines for an agent.
+pub fn describe_changes(name: &str, changes: &Value) -> String {
+    let text = |key: &str| changes.get(key).and_then(Value::as_str);
+    let mut out = format!("«{name}»");
+    match (text("branch"), text("head")) {
+        (Some(branch), Some(head)) => out += &format!(" · branch {branch} ({head})"),
+        (Some(branch), None) => out += &format!(" · branch {branch}, no commits yet"),
+        (None, Some(head)) => out += &format!(" · detached at {head}"),
+        (None, None) => out += " · no commits yet",
+    }
+    let base = changes.get("base").filter(|b| b.is_object());
+    let base_name = base.and_then(|b| b.get("name")).and_then(Value::as_str);
+    if let (Some(base), Some(base_name)) = (base, base_name) {
+        let count = |key: &str| base.get(key).and_then(Value::as_u64).unwrap_or(0);
+        out += &format!(" · {} ahead, {} behind {base_name}", count("ahead"), count("behind"));
+    }
+    if let Some(path) = text("path") {
+        out += &format!("\nFolder: {path}");
+    }
+    let files = changes.get("files").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    if files.is_empty() {
+        out += "\nNothing uncommitted.";
+    } else {
+        let more = if changes.get("files_truncated").and_then(Value::as_bool) == Some(true) { "+" } else { "" };
+        out += &format!("\nNot committed ({}{more}):", files.len());
+        for file in files {
+            let path = file.get("path").and_then(Value::as_str).unwrap_or("?");
+            let mark = match file.get("status").and_then(Value::as_str) {
+                Some("added") => "A",
+                Some("deleted") => "D",
+                Some("renamed") => "R",
+                Some("untracked") => "?",
+                Some("conflict") => "!",
+                _ => "M",
+            };
+            out += &format!("\n  {mark} {path}");
+            if let (Some(added), Some(removed)) = (file.get("added").and_then(Value::as_u64), file.get("removed").and_then(Value::as_u64)) {
+                out += &format!("  +{added} -{removed}");
+            }
+            if file.get("staged").and_then(Value::as_bool) == Some(true) {
+                out += "  (staged)";
+            }
+        }
+    }
+    let commits = changes.get("commits").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let own = changes.get("commits_own").and_then(Value::as_bool) == Some(true);
+    match (commits.is_empty(), own, base_name) {
+        (true, true, Some(base)) => out += &format!("\nNo commits of its own since {base} yet."),
+        (true, _, _) => out += "\nNo commits yet.",
+        (false, true, Some(base)) => out += &format!("\nIts commits since {base} ({}):", commits.len()),
+        (false, _, _) => out += &format!("\nLast commits ({}):", commits.len()),
+    }
+    for commit in commits {
+        let field = |key: &str| commit.get(key).and_then(Value::as_str).unwrap_or("");
+        out += &format!("\n  {} {} ({})", field("hash"), field("subject"), field("author"));
+    }
+    out
+}
+
 impl Board for DeskBoard {
     fn call(&self, caller: BoardCaller, tool: &'static str, args: Value) -> BoardFuture<'_> {
         Box::pin(async move {
+            if tool == "card_changes" {
+                return self.card_changes(&caller, &args).await;
+            }
             let member = self.member_of(&caller);
             let member = member.as_deref();
             if tool != "read_terminal" {
@@ -270,11 +364,59 @@ mod tests {
             sessions: Arc::new(Sessions::default()),
             root: Some("k4".into()),
             board: Some(path),
+            runners: None,
         };
         assert_eq!(desk.workspace(caller()).await.as_deref(), Ok("ws-besir"));
         // A terminal with no card asks the page, and there is none.
         let stray = BoardCaller { agent: "claude".into(), session: Some("9-9".into()) };
         assert!(desk.workspace(stray).await.unwrap_err().contains("not open"));
+    }
+
+    #[test]
+    fn a_cards_changes_read_in_a_few_lines() {
+        let changes = json!({
+            "path": "/home/besir/app/.pitwall/worktrees/isci", "branch": "pitwall/besir/isci", "head": "abc1234",
+            "base": { "name": "main", "ahead": 2, "behind": 1 },
+            "files": [
+                { "path": "src/app.rs", "status": "modified", "staged": false, "added": 12, "removed": 3 },
+                { "path": "src/new.rs", "status": "added", "staged": true, "added": 40, "removed": 0 },
+                { "path": "docs/q.md", "status": "untracked", "staged": false, "added": null, "removed": null }
+            ],
+            "files_truncated": false,
+            "commits": [{ "hash": "abc1234", "subject": "Kart: yeni modul", "author": "Bəşir", "at_ms": 1 }],
+            "commits_own": true
+        });
+        assert_eq!(
+            describe_changes("işçi", &changes),
+            "«işçi» · branch pitwall/besir/isci (abc1234) · 2 ahead, 1 behind main\n\
+             Folder: /home/besir/app/.pitwall/worktrees/isci\n\
+             Not committed (3):\n  M src/app.rs  +12 -3\n  A src/new.rs  +40 -0  (staged)\n  ? docs/q.md\n\
+             Its commits since main (1):\n  abc1234 Kart: yeni modul (Bəşir)"
+        );
+        let clean = json!({ "path": "/r", "branch": "main", "head": "fff0000", "base": null, "files": [], "files_truncated": false, "commits": [], "commits_own": false });
+        assert_eq!(describe_changes("x", &clean), "«x» · branch main (fff0000)\nFolder: /r\nNothing uncommitted.\nNo commits yet.");
+    }
+
+    #[tokio::test]
+    async fn a_cards_changes_need_server_mode_and_a_name() {
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), root: None, board: None, runners: None };
+        let local = desk.call(caller(), "card_changes", json!({ "name": "işçi" })).await.unwrap_err();
+        assert!(local.contains("server mode"), "{local}");
+        let nameless = desk.call(caller(), "card_changes", json!({ "name": "  " })).await.unwrap_err();
+        assert!(nameless.contains("card's name"), "{nameless}");
+    }
+
+    #[test]
+    fn a_card_is_found_by_its_name_in_its_tab_only() {
+        let board = json!({ "nodes": [
+            { "id": "a", "orch": { "kind": "terminal", "tab": "ws-besir", "name": "İşçi 1", "session": "1-1" } },
+            { "id": "b", "orch": { "kind": "terminal", "tab": "ws-omer", "name": "gizli", "session": "2-2" } },
+            { "id": "c", "orch": { "kind": "terminal", "tab": "ws-besir", "name": "boş" } }
+        ] });
+        assert_eq!(crate::board_view::session_named(&board, "ws-besir", "  İşçi 1 ").as_deref(), Some("1-1"));
+        assert_eq!(crate::board_view::session_named(&board, "ws-besir", "işçi 1").as_deref(), Some("1-1"), "İ and i are one letter here");
+        assert_eq!(crate::board_view::session_named(&board, "ws-besir", "gizli"), None);
+        assert_eq!(crate::board_view::session_named(&board, "ws-besir", "boş"), None);
     }
 
     #[tokio::test]
