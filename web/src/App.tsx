@@ -148,6 +148,7 @@ import { OrchMark, TopBar } from './components/TopBar'
 import { WireEdge } from './components/WireEdge'
 import { signature as taskSignature } from './tasks'
 import { setBoardZoom } from './zoomFix'
+import { connectLive, expire, MOVE_EVERY_MS, NO_GHOSTS, placeGhosts, settled, withMove, type Ghosts, type LiveLink } from './live'
 import { useBoardGestures } from './boardGestures'
 import { L, lang } from './i18n'
 import { useNewVersion } from './fresh'
@@ -165,6 +166,8 @@ const POLL_MS = 1500
 const TASKS_OPEN_MS = 1500
 const TASKS_CLOSED_MS = 8000
 const SAVE_DELAY_MS = 400
+/** Server mode: saves go sooner, since the others see them at once (T-208). */
+const SAVE_DELAY_TEAM_MS = 150
 /** Gap between typed text and Enter, so TUIs do not take the Enter as part of a paste. */
 const ENTER_DELAY_MS = 120
 /** Where a handoff summary is written, how often it is looked for, and for how long. */
@@ -174,6 +177,8 @@ const HANDOFF_DIR = '.pitwall/handoff'
 const HANDOFF_POLL_MS = 2000
 /** Server mode: how often a page asks whether someone else saved the board (T-157). */
 const BOARD_POLL_MS = 2000
+/** …and, while `/ws/board` brings every save, only this often, as a check (T-208). */
+const BOARD_CHECK_MS = 15_000
 
 /** A saved board's text without each workspace's camera: what other people see of it. */
 /** Whether the owner of terminal `session` let `name` type into it: a card of theirs lists them in `grants` (D-020). */
@@ -466,6 +471,9 @@ function BoardScreen() {
   const [conflict, setConflict] = useState(false)
   const conflictRef = useRef(false)
   const channelRef = useRef<BroadcastChannel | null>(null)
+  // Server mode: the board live (T-208). Cards someone else drags show at their ghosts.
+  const liveRef = useRef<LiveLink | null>(null)
+  const [ghosts, setGhosts] = useState<Ghosts>(NO_GHOSTS)
   /** `adopt`, for the save that runs into another person's save (it is made further down). */
   const adoptRef = useRef<(() => Promise<void>) | null>(null)
   const rebaseRef = useRef<(() => Promise<void>) | null>(null)
@@ -692,33 +700,81 @@ function BoardScreen() {
     }
   }, [adopt])
 
-  // Server mode: what other people save reaches this page in a few seconds, not
-  // at the next reload, and its own next save is not refused for it (T-157).
-  // The page asks with its version; the server answers 304 while nothing it sees changed.
+  // Server mode: what other people save reaches this page at once (T-208): `/ws/board`
+  // brings this person's view after every save, and the places of cards someone
+  // else is dragging. Asking with the version (T-157; 304 while nothing this page
+  // sees changed) is the fallback: every 2 s while the socket is down, else every 15 s.
   useEffect(() => {
     if (phase !== 'ready' || me.mode !== 'server') return
     let asking = false
+    /** A save came while this page had changes of its own: it asks once it is quiet. */
+    let owed = false
+    let lastLook = 0
     const quiet = () => pending.current === null && inFlight.current === null && !conflictRef.current
     const look = async () => {
       const version = versionRef.current
       if (asking || !version || document.visibilityState !== 'visible' || !quiet()) return
       asking = true
+      lastLook = Date.now()
       try {
         const news = await api.boardSince(version)
         // A change made or sent meanwhile is this page's: it goes to the server first.
-        if (news && quiet() && versionRef.current === version) await adopt(news)
+        if (news && quiet() && versionRef.current === version) {
+          await adopt(news)
+          setGhosts((now) => settled(now, boardRef.current.nodes))
+        }
+        if (versionRef.current === version || news) owed = false
       } catch {
         // The sessions poll already shows when the server is away.
       } finally {
         asking = false
       }
     }
-    const timer = window.setInterval(() => void look(), BOARD_POLL_MS)
+    const link = connectLive((message) => {
+      switch (message.t) {
+        case 'board':
+          // This page's own save comes back with the version it already has.
+          if (message.version === versionRef.current) return
+          if (!quiet()) {
+            owed = true
+            return
+          }
+          // Given the board, `adopt` takes it at once: `boardRef` is the new board below.
+          void adopt({ board: message.board, version: message.version })
+          setGhosts((now) => settled(now, boardRef.current.nodes))
+          lastLook = Date.now()
+          owed = false
+          return
+        case 'hello':
+          // Saves made before the socket opened.
+          if (message.version !== versionRef.current) owed = true
+          void look()
+          return
+        case 'behind':
+          owed = true
+          void look()
+          return
+        case 'move': {
+          if (message.tab !== boardRef.current.meta.active) return
+          const mine = new Set(dragFrom.current?.starts.keys() ?? [])
+          setGhosts((now) => withMove(now, message.nodes, Date.now(), mine))
+        }
+      }
+    })
+    liveRef.current = link
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      if (owed || now - lastLook >= (link.open() ? BOARD_CHECK_MS : BOARD_POLL_MS)) void look()
+      setGhosts((ghosts) => expire(ghosts, now))
+    }, 500)
     const wake = () => void look()
     document.addEventListener('visibilitychange', wake)
     return () => {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', wake)
+      link.close()
+      liveRef.current = null
+      setGhosts(NO_GHOSTS)
     }
   }, [phase, me.mode, adopt])
 
@@ -758,9 +814,9 @@ function BoardScreen() {
       return
     }
     pending.current = canvasText
-    const timer = window.setTimeout(() => void flush(), SAVE_DELAY_MS)
+    const timer = window.setTimeout(() => void flush(), me.mode === 'server' ? SAVE_DELAY_TEAM_MS : SAVE_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [canvasText, flush])
+  }, [canvasText, flush, me.mode])
   useEffect(() => {
     const hide = () => void flush(true)
     window.addEventListener('pagehide', hide)
@@ -941,6 +997,29 @@ function BoardScreen() {
     lead: { x: number; y: number }
     starts: Map<string, { x: number; y: number }>
   } | null>(null)
+  // Server mode (T-208): where the dragged cards are goes out about 25 times a
+  // second, so the others see them move before they are let go.
+  const dragIds = useRef<string[]>([])
+  const moveTimer = useRef<number | null>(null)
+  const moveSentAt = useRef(0)
+  const sendMoves = useCallback(() => {
+    moveTimer.current = null
+    const link = liveRef.current
+    if (!link || dragIds.current.length === 0) return
+    const b = boardRef.current
+    const ids = new Set(dragIds.current)
+    const places = b.nodes.filter((n) => ids.has(n.id)).map((n) => ({ id: n.id, x: n.position.x, y: n.position.y }))
+    if (link.move(b.meta.active, places)) moveSentAt.current = Date.now()
+  }, [])
+  const queueMoves = useCallback(
+    (ids: string[]) => {
+      if (!liveRef.current?.open()) return
+      dragIds.current = ids
+      if (moveTimer.current !== null) return
+      moveTimer.current = window.setTimeout(sendMoves, Math.max(0, MOVE_EVERY_MS - (Date.now() - moveSentAt.current)))
+    },
+    [sendMoves],
+  )
   /**
    * The dragged cards where the pointer has taken them from the press: each
    * one's start plus the pointer's way, the lead card snapped to the grid and
@@ -1031,6 +1110,7 @@ function BoardScreen() {
   // Alignment guides (T-070): the dragged box against what else shows in the tab.
   const onNodeDrag = useCallback(
     (_event: unknown, _node: BoardNode, dragged: BoardNode[]) => {
+      queueMoves(dragged.map((n) => n.id))
       const b = boardRef.current
       // Where the cards are on the board (S-40), not where xyflow would have put them.
       const placed = new Map(b.nodes.map((n) => [n.id, n]))
@@ -1056,7 +1136,7 @@ function BoardScreen() {
       const zoom = flow.getViewport().zoom
       setGuides(guidesFor(box, others, Math.min(3 / zoom, 3.5)), zoom)
     },
-    [flow],
+    [flow, queueMoves],
   )
 
   const onNodeDragStop = useCallback(
@@ -1067,8 +1147,15 @@ function BoardScreen() {
         const nodes = settle(b.nodes, dragged.map((n) => n.id))
         return nodes === b.nodes ? b : { ...b, nodes }
       })
+      // Where they settled goes out at once; the save follows.
+      if (liveRef.current?.open()) {
+        if (moveTimer.current !== null) window.clearTimeout(moveTimer.current)
+        dragIds.current = dragged.map((n) => n.id)
+        sendMoves()
+      }
+      dragIds.current = []
     },
-    [update],
+    [update, sendMoves],
   )
 
   const patchData = useCallback(
@@ -4083,8 +4170,9 @@ function BoardScreen() {
     return !!owner && owner !== me.name
   }
   const flowNodes = useMemo(() => {
-    if (!team) return board.nodes
-    return board.nodes.map((node) => {
+    const shown = placeGhosts(board.nodes, ghosts)
+    if (!team) return shown
+    return shown.map((node) => {
       const owner = node.data.owner ?? (isTerminal(node) && node.data.session ? ownerOfSession.get(node.data.session) || undefined : undefined)
       if (!owner) return node
       const person = membersList.find((m) => m.name === owner)
@@ -4097,7 +4185,7 @@ function BoardScreen() {
         ? ({ ...node, className, style, draggable: false, deletable: false, data: { ...node.data, locked: true, theirs: true } } as BoardNode)
         : ({ ...node, className, style } as BoardNode)
     })
-  }, [team, seesAll, board.nodes, ownerOfSession, membersList, me.name])
+  }, [team, seesAll, board.nodes, ghosts, ownerOfSession, membersList, me.name])
   const tabs = board.meta.tabs.map((t) => ({
     id: t.id,
     name: t.name,

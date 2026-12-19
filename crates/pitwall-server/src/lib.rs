@@ -82,6 +82,7 @@ mod files;
 mod github;
 mod repo;
 mod limit;
+mod live;
 mod loops;
 mod overlap;
 mod projects;
@@ -174,6 +175,8 @@ struct AppState {
     /// Ends sockets that watch sessions when the server shuts down.
     streams: CancellationToken,
     board_lock: tokio::sync::Mutex<()>,
+    /// Server mode: the board's open sockets, told of every save (T-208).
+    live: Arc<live::Live>,
     /// Repo cards' git states, kept a few seconds per runner and folder (T-199).
     repo_states: repo::States,
     /// Commands the server types into consoles again and again (T-054).
@@ -368,6 +371,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         agent_env: agent_env::default_path(),
         streams: streams.clone(),
         board_lock: tokio::sync::Mutex::new(()),
+        live: Arc::default(),
         repo_states: repo::States::default(),
         loops: Arc::default(),
         projects,
@@ -391,6 +395,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
     let guarded = Router::new()
         .route("/ws/term", get(term_ws))
         .route("/ws/runner", get(runner_ws))
+        .route("/ws/board", get(board_ws))
         .route("/api/members", get(members_list).post(team::add_member))
         .route("/api/members/{name}", delete(member_remove))
         .route("/api/members/{name}/token", post(team::renew_token))
@@ -1881,6 +1886,7 @@ pub(crate) async fn give_workspace(state: &AppState, member: &Member) -> Result<
     let mut board = stored_board(path).await?;
     if board_view::ensure_own_tab(&mut board, member) {
         store_board(path, &board).await?;
+        state.live.saved(&board);
         tracing::info!(member = %member.name, "workspace made");
     }
     Ok(())
@@ -1901,6 +1907,7 @@ async fn read_board_view(state: &AppState, me: &Member, headers: &HeaderMap) -> 
         if let Err(err) = store_board(path, &board).await {
             return reject(StatusCode::INTERNAL_SERVER_ERROR, err);
         }
+        state.live.saved(&board);
         tracing::info!(member = %me.name, "workspace made");
     }
     let view = board_view::view(&board, me);
@@ -1950,7 +1957,36 @@ async fn write_board_view(state: &AppState, me: &Member, headers: &HeaderMap, bo
     if let Err(err) = store_board(path, &merged).await {
         return reject(StatusCode::INTERNAL_SERVER_ERROR, err);
     }
+    state.live.saved(&merged);
     (StatusCode::NO_CONTENT, [(header::ETAG, view_version(&board_view::view(&merged, me)))]).into_response()
+}
+
+/// `GET /ws/board` (server mode): the board live (T-208, `live.rs`). Every
+/// save reaches the page at once as its person's view, and cards someone
+/// drags move on the other pages while they are dragged.
+async fn board_ws(State(state): State<Arc<AppState>>, me: Member, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    if let Err(refused) = origin_allowed(&state, &headers) {
+        return refused;
+    }
+    if state.team.is_none() {
+        return reject(StatusCode::NOT_FOUND, "the board is live in server mode; a browser's tabs on a local board hear each other themselves");
+    }
+    let path = match team_board(&state) {
+        Ok(path) => path,
+        Err(refused) => return refused,
+    };
+    // Listening first: a save while the board is read is not missed.
+    let events = state.live.listen();
+    let board = {
+        let _guard = state.board_lock.lock().await;
+        match stored_board(path).await {
+            Ok(board) => board,
+            Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+        }
+    };
+    let live = Arc::clone(&state.live);
+    let stop = state.streams.clone();
+    ws.on_upgrade(move |socket| live::serve(socket, me, live, events, board, stop))
 }
 
 /// The version of a view, leaving out each workspace's camera (`viewport`):

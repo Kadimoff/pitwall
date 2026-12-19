@@ -227,8 +227,9 @@ systemd user service and the Windows Task Scheduler is in [docs/coolify.md](docs
 
 What a team gets:
 - **Shared workspaces.** Root shares a tab with members from its menu. Everyone sees everyone's
-  cards there, in their own colour; other people's cards are locked. The board updates in every
-  browser without a reload, and two people saving at once don't overwrite each other.
+  cards there, in their own colour; other people's cards are locked. The board is live: every
+  change reaches the others at once over a WebSocket, a card someone drags moves on everyone's
+  screen while it is dragged, and two people saving at once don't overwrite each other.
 - **Agents talk along wires.** An agent can message another person's agent when their cards are
   wired, with a rate limit, and a card can refuse messages. Agents keep working, reporting and
   asking questions with every page closed; the Thread shows in the morning what was said overnight.

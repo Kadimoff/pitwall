@@ -1742,3 +1742,127 @@ async fn a_repo_card_reads_each_members_own_clone_through_their_own_runner() {
     let (reply, ()) = tokio::join!(server.get("/api/repo/status?tab=w-n", Some(ROOT_TOKEN)), answer);
     assert_eq!(reply.status, 200, "{}", reply.text);
 }
+
+/// A page's board socket (T-208), logged in as `token`.
+type BoardSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+impl Server {
+    async fn live(&self, token: &str) -> BoardSocket {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://127.0.0.1:{}/ws/board", self.port()).into_client_request().unwrap();
+        request.headers_mut().insert("cookie", format!("pitwall={token}").parse().unwrap());
+        request.headers_mut().insert("origin", ORIGIN.parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("the board socket opens");
+        assert_eq!(heard(&mut socket).await["t"], "hello");
+        socket
+    }
+}
+
+/// The next message on a board socket; fails after 3 s.
+async fn heard(socket: &mut BoardSocket) -> Value {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(3), socket.next()).await.expect("a message within 3 s") {
+            Some(Ok(Message::Text(text))) => return serde_json::from_str(&text).unwrap(),
+            Some(Ok(_)) => continue,
+            other => panic!("the board socket ended: {other:?}"),
+        }
+    }
+}
+
+/// Nothing comes on a board socket for a while.
+async fn hears_nothing(socket: &mut BoardSocket, why: &str) {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let until = tokio::time::Instant::now() + Duration::from_millis(400);
+    while let Ok(next) = tokio::time::timeout_at(until, socket.next()).await {
+        if let Some(Ok(Message::Text(text))) = next {
+            panic!("{why}, but it heard {text}");
+        }
+    }
+}
+
+async fn drags(socket: &mut BoardSocket, tab: &str, id: &str, x: f64) {
+    use futures_util::SinkExt;
+    let message = json!({ "t": "move", "tab": tab, "nodes": [{ "id": id, "x": x, "y": 40 }] });
+    socket.send(tokio_tungstenite::tungstenite::Message::text(message.to_string())).await.unwrap();
+    // The server drops moves closer together than 20 ms.
+    tokio::time::sleep(Duration::from_millis(30)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_board_is_live_each_save_reaches_every_page_as_its_view_and_drags_reach_who_sees_them() {
+    let server = start().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+    server.board(&besir).await;
+    server.board(&omer).await;
+
+    // No login: no socket. Another site's page: no socket either.
+    assert_eq!(server.get("/ws/board", None).await.status, 401);
+    {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://127.0.0.1:{}/ws/board", server.port()).into_client_request().unwrap();
+        request.headers_mut().insert("cookie", format!("pitwall={besir}").parse().unwrap());
+        request.headers_mut().insert("origin", "https://evil.example".parse().unwrap());
+        match tokio_tungstenite::connect_async(request).await {
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => assert_eq!(response.status(), 403),
+            other => panic!("another origin must be refused: {:?}", other.map(|_| ())),
+        }
+    }
+
+    let mut k4 = server.live(ROOT_TOKEN).await;
+    let mut b = server.live(&besir).await;
+    let mut o = server.live(&omer).await;
+
+    // Root shares his workspace with Bəşir and puts a note on it.
+    let (mut view, etag) = server.board(ROOT_TOKEN).await;
+    let tabs = view["orch"]["tabs"].as_array_mut().unwrap();
+    let shared = tabs.iter_mut().find(|t| t["id"] == "ws-k4").unwrap();
+    shared["members"] = json!(["k4", "besir"]);
+    push(&mut view, note("r1", "ws-k4"));
+    let (status, saved) = server.save(ROOT_TOKEN, &view, &etag).await;
+    assert_eq!(status, 204);
+
+    // Bəşir's page gets his new view at once: the shared tab and its note, nothing of Ömər's.
+    let got = heard(&mut b).await;
+    assert_eq!(got["t"], "board");
+    assert_eq!(node_ids(&got["board"]), ["r1"]);
+    assert_eq!(ids(&got["board"]["orch"]["tabs"]), ["ws-k4", "ws-besir"]);
+    assert_eq!(got["version"], server.board(&besir).await.1, "the version GET /api/board gives");
+    // Root's own page gets the view it saved, with the version its save returned: nothing to take.
+    let own = heard(&mut k4).await;
+    assert_eq!((own["t"].as_str(), own["version"].as_str()), (Some("board"), Some(saved.as_str())));
+    // Ömər's view did not change: his page hears nothing.
+    hears_nothing(&mut o, "root's save is outside Ömər's view").await;
+
+    // Bəşir puts his own note on the shared tab.
+    let (mut b_view, b_etag) = server.board(&besir).await;
+    push(&mut b_view, note("b1", "ws-k4"));
+    assert_eq!(server.save(&besir, &b_view, &b_etag).await.0, 204);
+    assert_eq!(heard(&mut b).await["t"], "board");
+    let got = heard(&mut k4).await;
+    assert_eq!(node_ids(&got["board"]), ["b1", "r1"]);
+
+    // Root drags his note: Bəşir sees it move, Ömər does not, root's own page is not told.
+    drags(&mut k4, "ws-k4", "r1", 120.0).await;
+    let moved = heard(&mut b).await;
+    assert_eq!(moved, json!({ "t": "move", "by": "k4", "tab": "ws-k4", "nodes": [{ "id": "r1", "x": 120.0, "y": 40.0 }] }));
+    hears_nothing(&mut o, "Ömər does not see the shared tab").await;
+    hears_nothing(&mut k4, "a page's own drag does not come back to it").await;
+
+    // Bəşir cannot drag root's note, nor a card on a tab he does not see; his own goes to root.
+    drags(&mut b, "ws-k4", "r1", 300.0).await;
+    drags(&mut b, "ws-omer", "r1", 300.0).await;
+    hears_nothing(&mut k4, "Bəşir moves only his own cards").await;
+    drags(&mut b, "ws-k4", "b1", 64.0).await;
+    let moved = heard(&mut k4).await;
+    assert_eq!((moved["by"].as_str(), moved["nodes"][0]["id"].as_str()), (Some("besir"), Some("b1")));
+
+    // A drag is not written down: the stored note is where it was saved.
+    let (now, _) = server.board(ROOT_TOKEN).await;
+    let r1 = now["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "r1").unwrap();
+    assert_eq!(r1["x"], 0);
+}

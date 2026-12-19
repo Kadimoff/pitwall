@@ -213,8 +213,9 @@ servisi və Windows Task Scheduler qaydası [docs/coolify.md](docs/coolify.md) �
 
 Komanda nə alır:
 - **Ortaq workspace.** Root tabı menyusundan üzvlərlə bölüşür. Orada hamı hamının kartlarını öz
-  rəngində görür, başqasının kartı kilidlidir. Lövhə hər brauzerdə F5-siz yenilənir, iki nəfər eyni
-  anda saxlayanda biri digərinin işini silmir.
+  rəngində görür, başqasının kartı kilidlidir. Lövhə canlıdır: hər dəyişiklik başqalarına WebSocket
+  ilə dərhal çatır, kimsə kartı sürükləyəndə o hamının ekranında elə sürüklənərkən hərəkət edir. İki
+  nəfər eyni anda saxlayanda biri digərinin işini silmir.
 - **Agentlər tel ilə danışır.** Kartlar tel ilə bağlıdırsa, agent başqa adamın agentinə yaza bilər.
   Bunun limiti var, kart mesaj qəbul etməməyi də seçə bilər. Bütün səhifələr bağlı olanda da
   agentlər işləyir, hesabat verir, sual soruşur. Gecə danışılanlar səhər Thread-də görünür.
