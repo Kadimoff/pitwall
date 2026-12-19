@@ -251,12 +251,21 @@ export const api = {
       ...(name ? { name } : {}),
     }),
   close: (id: string) => call<void>('DELETE', `/api/sessions/${encodeURIComponent(id)}`),
-  /** `from`: the agent session a message comes from (`send_message`), so a workspace mate's wired agent takes it (D-019). */
-  input: (id: string, text: string, enter = true, from?: string) => {
+  /**
+   * `from`: the agent session a message comes from (`send_message`), so a workspace mate's wired agent takes it (D-019).
+   * `queue`: typed for the board, not by the person. With either, the server types it once nobody types there
+   * and answers `{queued}` (its place) while it waits (T-186).
+   */
+  input: (id: string, text: string, enter = true, from?: string, queue = false) => {
     // What comes after this line is its answer (the output viewer, T-075).
     if (text || enter) markSent(id, !text)
     noteSent(id, text)
-    return call<void>('POST', `/api/sessions/${encodeURIComponent(id)}/input`, { text, enter, ...(from ? { from } : {}) })
+    return call<{ queued: number } | undefined>('POST', `/api/sessions/${encodeURIComponent(id)}/input`, {
+      text,
+      enter,
+      ...(from ? { from } : {}),
+      ...(queue ? { queue: true } : {}),
+    })
   },
   signal: (id: string, signal: 'INT' | 'STOP' | 'CONT') =>
     call<void>('POST', `/api/sessions/${encodeURIComponent(id)}/signal`, { signal }),

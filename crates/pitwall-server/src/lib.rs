@@ -85,6 +85,7 @@ mod speech;
 mod team;
 mod usage;
 mod tree;
+mod typing;
 mod vault_zip;
 pub mod web;
 
@@ -185,6 +186,8 @@ struct AppState {
     tokens: SessionTokens,
     /// How long a runner has to start a terminal (`PITWALL_START_WAIT_MS`, 15 s).
     start_wait: Duration,
+    /// Messages for agents wait while their person types (D-021, T-186).
+    typing: Arc<typing::Typing>,
 }
 
 /// How long a runner has to start a terminal, unless `PITWALL_START_WAIT_MS` says.
@@ -307,6 +310,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
     let sessions = Arc::new(Sessions::default());
     let desk = Arc::new(desk::Desk::default());
     let tokens = SessionTokens::default();
+    let typing = Arc::new(typing::Typing::default());
     let root = team.as_ref().map(|team| team.root().to_string());
     let runners = root.as_ref().map(|root| {
         let listed = mcp.as_ref().map(|mcp| mcp.agents.clone());
@@ -316,6 +320,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         mcp.board = Some(Arc::new(desk::DeskBoard {
             desk: Arc::clone(&desk),
             sessions: Arc::clone(&sessions),
+            typing: Arc::clone(&typing),
             runners: runners.clone(),
             board: config.board.clone().filter(|_| root.is_some()),
             root,
@@ -348,6 +353,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         runners,
         tokens,
         start_wait: timing.start_wait,
+        typing,
     });
     // Open to all: the login screen needs these.
     let open = Router::new()
@@ -1021,7 +1027,8 @@ async fn term_ws(
             Err(refused) => return refused,
         };
         let streams = state.streams.clone();
-        return ws.on_upgrade(move |socket| watch(socket, live, streams, access >= Access::Use));
+        let keys = Arc::clone(&state.typing);
+        return ws.on_upgrade(move |socket| watch(socket, live, streams, (access >= Access::Use).then_some(keys)));
     }
 
     if state.team.is_some() {
@@ -1103,7 +1110,9 @@ fn exit_message(code: Option<u32>) -> Message {
 /// new, until the process ends, the socket closes or the server stops. The
 /// process keeps running when the socket goes. Without `typing` what comes
 /// from the socket (input, resizes) is dropped: the terminal is someone else's.
-async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToken, typing: bool) {
+/// With it, what the person types is noted there, so messages for the agent
+/// wait until they stop (T-186).
+async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToken, typing: Option<Arc<typing::Typing>>) {
     let attached = live.attach();
     if !attached.history.is_empty() && socket.send(Message::Binary(attached.history.into())).await.is_err() {
         return;
@@ -1139,7 +1148,8 @@ async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToke
                 Err(RecvError::Closed) => break,
             },
             message = socket.recv() => match message {
-                Some(Ok(Message::Binary(bytes))) if typing => {
+                Some(Ok(Message::Binary(bytes))) if let Some(keys) = &typing => {
+                    keys.human(&live.id, &bytes);
                     // A local process that cannot take input has ended; a
                     // runner that is away may come back: its typing is lost.
                     if let Err(err) = live.write(bytes)
@@ -1149,7 +1159,7 @@ async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToke
                         break;
                     }
                 }
-                Some(Ok(Message::Text(text))) if typing => match serde_json::from_str(&text) {
+                Some(Ok(Message::Text(text))) if typing.is_some() => match serde_json::from_str(&text) {
                     Ok(ClientMessage::Resize { cols, rows }) => live.resize(Size { cols, rows }),
                     Err(err) => tracing::debug!(%err, "ignoring control message"),
                 },
@@ -1337,6 +1347,7 @@ async fn close_session(State(state): State<Arc<AppState>>, me: Member, UrlPath(i
     }
     if state.sessions.remove(&id) {
         state.tokens.revoke_session(&id);
+        state.typing.forget(&id);
         if let Some(runners) = &state.runners {
             runners.forget(&id);
         }
@@ -1364,6 +1375,11 @@ struct Input {
     /// workspace mate's agent wired to that one may be written to (D-019).
     #[serde(default)]
     from: Option<String>,
+    /// Typed for the board, not by the person (a `[Pitwall]` note, a
+    /// worker's first prompt). Like a message with `from`, it waits while
+    /// the person types there (T-186).
+    #[serde(default)]
+    queue: bool,
 }
 
 async fn session_input(
@@ -1382,10 +1398,20 @@ async fn session_input(
             _ => return refused,
         },
     };
+    // A message waits while the person types there (T-186): `202 {queued}` says it waits.
+    if input.from.is_some() || input.queue {
+        return match state.typing.message(&live, input.text, input.enter).await {
+            Ok(typing::Delivery::Typed) => StatusCode::NO_CONTENT.into_response(),
+            Ok(typing::Delivery::Queued { place }) => (StatusCode::ACCEPTED, Json(json!({ "queued": place }))).into_response(),
+            Err(err) => reject(StatusCode::CONFLICT, err),
+        };
+    }
     let mut bytes = input.text.into_bytes();
     if input.enter {
         bytes.push(b'\r');
     }
+    // The person's own typing is never held; it is noted.
+    state.typing.human(&id, &bytes);
     match live.write(bytes) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => reject(StatusCode::CONFLICT, err),

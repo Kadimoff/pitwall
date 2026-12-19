@@ -250,6 +250,8 @@ impl Desk {
 pub struct DeskBoard {
     pub desk: Arc<Desk>,
     pub sessions: Arc<Sessions>,
+    /// A message waits while its terminal's person types (T-186).
+    pub typing: Arc<crate::typing::Typing>,
     /// Server mode: root's name, whose pages take the asks of agents
     /// without a member. `None`: local mode, any page takes any ask.
     pub root: Option<String>,
@@ -349,10 +351,8 @@ impl DeskBoard {
                 }
                 let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
                 let line = pageless::message(&me.name, text).ok_or("the message is empty")?;
-                live.write(line.as_bytes().to_vec())?;
-                tokio::time::sleep(ENTER_DELAY).await;
-                live.write(b"\r".to_vec())?;
-                tracing::info!(from = %me.name, to = %card.name, "message typed without a page");
+                let delivery = self.typing.message(&live, line.clone(), true).await?;
+                tracing::info!(from = %me.name, to = %card.name, ?delivery, "message without a page");
                 // Their Threads show it when their pages open (T-179).
                 let shown = line.trim_start_matches(&format!("[{}]: ", me.name)).to_string();
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
@@ -364,15 +364,15 @@ impl DeskBoard {
                 {
                     self.desk.note_for(Some(owner), caller, note);
                 }
-                Ok(format!("Sent to «{}».", card.name))
+                Ok(match delivery {
+                    crate::typing::Delivery::Typed => format!("Sent to «{}».", card.name),
+                    crate::typing::Delivery::Queued { place } => format!("Queued for «{}»: its person is typing there; it is typed once they stop ({place} waiting).", card.name),
+                })
             }
             _ => Err(format!("{tool} waits for the person's board page")),
         }
     }
 }
-
-/// Between a message and its Enter, as the page waits (`ENTER_DELAY_MS`).
-const ENTER_DELAY: Duration = Duration::from_millis(120);
 
 /// What a card changed, as `Ask::Changes` answers it, in a few lines for an agent.
 pub fn describe_changes(name: &str, changes: &Value) -> String {
@@ -601,6 +601,7 @@ mod tests {
         let desk = DeskBoard {
             desk: Arc::new(Desk::default()),
             sessions: Arc::new(Sessions::default()),
+            typing: Arc::default(),
             root: Some("k4".into()),
             board: Some(path),
             runners: None,
@@ -613,7 +614,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_question_asked_with_the_page_closed_waits_for_it() {
-        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), root: Some("k4".into()), board: None, runners: None };
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), root: Some("k4".into()), board: None, runners: None };
         let asked = desk.call(caller(), "ask_human", json!({ "question": "Hansı branch?", "options": ["main", "dev"] })).await;
         assert_eq!(asked.as_deref(), Ok(LEFT), "the agent hears at once that it waits");
         assert!(desk.call(caller(), "ask_human", json!({ "question": "  " })).await.unwrap_err().contains("empty"));
@@ -698,7 +699,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cards_changes_need_server_mode_and_a_name() {
-        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), root: None, board: None, runners: None };
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), root: None, board: None, runners: None };
         let local = desk.call(caller(), "card_changes", json!({ "name": "işçi" })).await.unwrap_err();
         assert!(local.contains("server mode"), "{local}");
         let nameless = desk.call(caller(), "card_changes", json!({ "name": "  " })).await.unwrap_err();

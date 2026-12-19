@@ -3091,13 +3091,19 @@ function BoardScreen() {
 
   /** Types `text` into a session, then Enter a moment later (a TUI takes a quick Enter as part of a paste). */
   /** `from`: an agent's message to another agent (`send_message`); the server decides whether a workspace mate's agent takes it (D-019). */
-  const typeInto = useCallback(async (session: string, text: string, from?: string) => {
+  /**
+   * `queue`: not the person's own typing (a message, a `[Pitwall]` note): the server types it, Enter included,
+   * once nobody types there (T-186). Answers its place in that queue; 0: typed now.
+   */
+  const typeInto = useCallback(async (session: string, text: string, from?: string, queue = from !== undefined): Promise<number> => {
     const card = boardRef.current.nodes.filter(isTerminal).find((n) => n.data.session === session)
-    if (card && !from && !canWriteCard(session, card.data.agent)) return
+    if (card && !from && !canWriteCard(session, card.data.agent)) return 0
     assign(session)
+    if (queue) return (await api.input(session, text, true, from, true))?.queued ?? 0
     await api.input(session, text, false, from)
     await sleep(ENTER_DELAY_MS)
     await api.input(session, '', true, from)
+    return 0
   }, [canWriteCard])
 
   // Held commands (P-43): once a question has stayed gone for CLEAR_MS they
@@ -3183,7 +3189,7 @@ function BoardScreen() {
         const waited = Date.now() - started
         if ((waited > 2500 && info && info.quiet_ms >= 1500) || waited > 25_000) break
       }
-      await typeInto(session, text).catch(() => undefined)
+      await typeInto(session, text, undefined, true).catch(() => undefined)
     },
     [typeInto],
   )
@@ -3496,9 +3502,11 @@ function BoardScreen() {
           const shared = hubsOf(caller.id, b.nodes, b.edges).filter((h) => hubsOf(card.id, b.nodes, b.edges).some((x) => x.id === h.id))
           const ends = new Set([caller.id, caller.parentId, card.id, card.parentId].filter(Boolean) as string[])
           pulse(b.edges.filter((e) => isWire(e) && shared.some((h) => h.id === e.source) && ends.has(e.target)).map((e) => e.id))
-          await typeInto(card.data.session as string, `[${caller.data.name}]: ${body}`, caller.data.session ?? undefined)
+          const queued = await typeInto(card.data.session as string, `[${caller.data.name}]: ${body}`, caller.data.session ?? undefined, true)
           if (card.data.main && caller.data.lead === card.id && tab === b.meta.active) noteWorkerDone(caller.id)
           addToThread({ kind: 'command', who: caller.data.name, text: `→ ${card.data.name}: ${body}` })
+          // Its person is typing there: the server types it once they stop (T-186).
+          if (queued) return `Queued for «${card.data.name}»: its person is typing there; it is typed once they stop (${queued} waiting).`
           return `Sent to «${card.data.name}».`
         }
 
@@ -3557,6 +3565,8 @@ function BoardScreen() {
             `[Pitwall]: «${card.data.name}» səni gözləyir (sual və ya icazə). Ekranına bax: read_terminal {"name": ${name}}; cavab ver: send_message {"to": ${name}, "text": "…"}. Qərarı yalnız insan verə bilərsə ask_human.`,
             `[Pitwall]: «${card.data.name}» is waiting for you (a question or a permission). Look at its screen: read_terminal {"name": ${name}}; answer: send_message {"to": ${name}, "text": "…"}. If only a human can decide, ask_human.`,
           ),
+          undefined,
+          true,
         ).catch(() => reported.current.delete(card.id))
       }
     }, 1500)

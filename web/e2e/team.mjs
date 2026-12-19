@@ -57,11 +57,35 @@ await scenario(
     const worker = { session: (await card('Backend').getAttribute('data-session')) ?? '' }
     await mcp('send_message', { to: 'claude 1', text: 'hesabat-hazir' }, worker)
     await until('report arrived', async () => (await screenText(card('claude 1'))).includes('[Backend]: hesabat-hazir'))
+
+    // D-021 (T-186): while the person types in a terminal, a message for it waits, and the sender is told so.
+    const typeInBackend = async (keys) => {
+      // The shield covers a card that is not the active one; on the active card there is none.
+      await card('Backend').locator('.card-shield').click({ timeout: 1000 }).catch(() => {})
+      await card('Backend').locator('.xterm-helper-textarea').focus()
+      await page.keyboard.type(keys)
+    }
+    await typeInBackend('echo insan-yazir')
+    await until('the person’s half line shows', async () => (await screenText(card('Backend'))).includes('echo insan-yazir'))
+    const queued = await mcp('send_message', { to: 'Backend', text: 'novbe-mesaji' }, me)
+    if (!queued.includes('Queued for «Backend»')) fail(`the sender is not told the message waits: ${queued}`)
+    await page.waitForTimeout(800)
+    if ((await screenText(card('Backend'))).includes('novbe-mesaji')) fail('a message was typed into the person’s half-written line')
+    await card('Backend').locator('.card-shield').click({ timeout: 1000 }).catch(() => {})
+    await card('Backend').locator('.xterm-helper-textarea').focus()
+    await page.keyboard.press('Enter')
+    await until('the person’s line ran alone', async () => /\ninsan-yazir/.test(await screenText(card('Backend'))))
+    await until('the message after they stopped', async () => (await screenText(card('Backend'))).includes('[claude 1]: novbe-mesaji'), 10_000)
+    const text = await screenText(card('Backend'))
+    if (text.includes('insan-yazir[claude 1]') || text.includes('echo insan-yazir[')) fail(`the message mixed with the person’s line: ${JSON.stringify(text)}`)
+    step('a message sent while the person types waits («Queued for «Backend»»), then goes once they press Enter and stop')
+
     await quickAdd(page, 'shell')
     await until('a loose shell', async () => (await cards.count()) === 4)
     const off = await mcp('send_message', { to: 'shell 1', text: 'x' }, { ...me, refused: true })
     if (!off.includes('not wired to you')) fail(`a message past the wires: ${off}`)
     step('send_message reaches teammates both ways ([claude 1]: …, [Backend]: …) and is refused to a card outside the team')
+
 
     const screen = await mcp('read_terminal', { name: 'Backend' }, me)
     if (!screen.includes('backend-hazir')) fail(`read_terminal: ${screen}`)
@@ -89,7 +113,8 @@ await scenario(
     // A worker waiting for an answer is reported to its lead once.
     await mcp('send_message', { to: 'Backend', text: 'x' }, me)
     await page.waitForTimeout(300)
-    await card('Backend').locator('.card-shield').click().catch(() => {})
+    await card('Backend').locator('.card-shield').click({ timeout: 1000 }).catch(() => {})
+    await card('Backend').locator('.xterm-helper-textarea').focus()
     await page.keyboard.type("printf 'Do you want to proceed?\\n'")
     await page.keyboard.press('Enter')
     await until('reported to the lead', async () => (await screenText(card('claude 1'))).includes('«Backend» səni gözləyir'), 15_000)

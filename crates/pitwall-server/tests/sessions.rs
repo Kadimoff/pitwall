@@ -420,3 +420,31 @@ async fn each_terminal_knows_its_own_session() {
     // `ORCH_SESSION` too: agent configs from before the rename (D-012) read it.
     read_until(&mut ws, &format!("me=[{id}] old=[{id}]")).await;
 }
+
+#[tokio::test]
+async fn a_message_waits_while_the_person_types_there() {
+    let server = start(None).await;
+    let id = server.start_shell().await;
+    let mut ws = server.watch(&id).await;
+    let input = format!("/api/sessions/{id}/input");
+
+    // Nobody typing: the message goes at once.
+    let now = json!({"text": "printf 'fi%s\\n' rst-msg", "enter": true, "queue": true});
+    assert_eq!(server.send(reqwest::Method::POST, &input, Some(now), None).await.0, 204);
+    read_until(&mut ws, "first-msg").await;
+
+    // The person starts a line on the page; a message for the agent waits (T-186).
+    ws.send(Message::Binary(b"printf 'pe%s\\n' rson".to_vec().into())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let message = json!({"text": "printf 'ag%s\\n' ent-msg", "enter": true, "from": "s-lead"});
+    let (status, body) = server.send(reqwest::Method::POST, &input, Some(message), None).await;
+    assert_eq!((status, body.clone()), (202, json!({ "queued": 1 })), "{body}");
+    // The person's own typing is never held: their Enter goes now, and their line runs alone.
+    let started = tokio::time::Instant::now();
+    ws.send(Message::Binary(b"\n".to_vec().into())).await.unwrap();
+    let seen = read_until(&mut ws, "person").await;
+    assert!(!seen.contains("agent-msg"), "the message waited: {seen:?}");
+    // Two seconds after their Enter, the message is typed.
+    read_until(&mut ws, "agent-msg").await;
+    assert!(started.elapsed() >= Duration::from_millis(1800), "too soon: {:?}", started.elapsed());
+}

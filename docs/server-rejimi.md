@@ -156,7 +156,7 @@ Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi i�
 - **Səhifə bağlı olanda** (T-173) insan gecə brauzeri bağlayanda da agentlər işləməyə davam edir. Üç aləti server özü lövhə faylı və sessiyalar əsasında yerinə yetirir:
   - `board_status`: workspace, agentin kartı, orkestratorlar və komandaları, kartların vəziyyəti (`working` / `ready` / `ended`), kimə yaza bildiyi. Sonunda səhifənin bağlı olduğu yazılır;
   - `read_terminal`: kart agentin tabında ada görə tapılır, ekranı qaytarılır;
-  - `send_message`: mesaj yalnız tellə bağlı karta gedir (ortaq orkestrator və ya lead/işçi), `[ad]: mətn` kimi yazılır və 120 ms sonra Enter basılır. Başqa üzvün kartına yalnız D-019 şərtləri ilə yazılır (hər ikisi agentdir, hər iki üzv workspace-dədir).
+  - `send_message`: mesaj yalnız tellə bağlı karta gedir (ortaq orkestrator və ya lead/işçi), `[ad]: mətn` kimi yazılır və 120 ms sonra Enter basılır. İnsan orada yazırsa, mesaj növbədə gözləyir (T-186). Başqa üzvün kartına yalnız D-019 şərtləri ilə yazılır (hər ikisi agentdir, hər iki üzv workspace-dədir).
 
   Qaydalar səhifədəkilərlə eynidir (`web/src/team.ts`). `spawn_agent`, `stop_agent` və `open_web` lövhəni dəyişir, ona görə səhifəni gözləyir: «lövhə brauzerdə açıq deyil». Agentin kartı lövhə faylında hələ yoxdursa, eyni xəta qaytarılır. Səhifə açıq olanda hər şey əvvəlki kimi səhifədən keçir: tellərdə işıq yanır, mesaj lentə yazılır.
 - **Gecə verilən sual** (T-175). Səhifə bağlı olanda `ask_human` sualı desk növbəsində qalır:
@@ -164,6 +164,12 @@ Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi i�
   - insan səhifəni açanda sual zəngin altında görünür;
   - bir üzv üçün növbədə ən çox 20 sual gözləyə bilər, artığı rədd edilir;
   - boş sual rədd edilir.
+- **İnsan yazarkən mesaj gözləyir (D-021, T-186).** Agentin mesajı (`send_message`, səhifədən də, səhifəsiz də) və səhifənin özünün yazdığı `[Pitwall]` qeydləri insan həmin terminala yazarkən oraya düşmür, növbədə gözləyir:
+  - Server hər sessiya üçün insanın son düyməsinin vaxtını və sətrin bağlanıb-bağlanmadığını saxlayır: Enter, Ctrl+C və Ctrl+U sətri bağlayır, Backspace silir. Terminalın özünün göndərdiyi cavablar (fokus, siçan, kursor yeri, rənglər) yazı sayılmır.
+  - Mesaj Enter-dən sonra 2 s sükut olanda yazılır (`PITWALL_TYPING_QUIET_MS`). Sətir Enter-siz qalıbsa, 30 s sükutdan sonra (`PITWALL_TYPING_OPEN_MS`). Menyuya bir düymə ilə cavab Enter qoymur, buna görə gözləmənin həddi var. Amma yarımçıq yazını 30 s saxlasan, mesaj onun arxasına yazılar.
+  - Növbədəki mesajlar gəldikləri sıra ilə gedir. Bir terminal üçün növbədə ən çox 20 mesaj olur, artığı rədd edilir. Sessiya bağlananda növbə silinir.
+  - Göndərən agent «Queued for «X»: its person is typing there; it is typed once they stop (N waiting)» cavabını alır. `/input` belə mesaja `202 {queued: N}` qaytarır, dərhal yazılanda isə `204`.
+  - İnsanın öz yazısı heç vaxt gecikmir: o, yalnız qeyd olunur.
 - **Gecənin mesajları Thread-də** (T-179). Səhifəsiz `send_message` mesajı desk növbəsinə `thread_note` kimi də qoyur. Qeyd göndərənin sahibinə, alan başqa üzvdürsə ona da gedir.
   - Səhifə açılanda qeydlər Thread-ə əsl vaxtı ilə yazılır: «İşçi 1 → Planner: …».
   - Qeydlər T-175-in 20 sual limitinə sayılmır. Bir üzv üçün ən çox 100 qeyd qalır, köhnələri atılır: mesajın özü onsuz da çatıb.
