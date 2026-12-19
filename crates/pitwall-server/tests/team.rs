@@ -1624,3 +1624,91 @@ async fn the_github_panel_is_roots_and_asks_roots_runner_that_has_gh() {
     assert_eq!(again.get("/api/github", Some(ROOT_TOKEN)).await.body, json!({ "watch": ["Kadimoff/pitwall", "Kadimoff/nervis"] }));
     drop((old, laptop));
 }
+
+#[tokio::test]
+async fn a_repo_card_reads_each_members_own_clone_through_their_own_runner() {
+    let server = start_with_vault().await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+
+    // Root makes the workspace with its project and another repo; each sets their own folder.
+    let (mut board, etag) = server.board(ROOT_TOKEN).await;
+    board["orch"]["tabs"].as_array_mut().unwrap().push(json!({
+        "id": "w-n", "name": "Nervis", "members": ["k4", "besir"],
+        "project": { "repo": "git@github.com:Kadimoff/nervis.git", "branch": "main" },
+        "folders": { "k4": "/home/k4/nervis" },
+        "repos": [{ "name": "nervis-api", "repo": "git@github.com:Kadimoff/nervis-api.git", "folders": { "k4": "/home/k4/nervis-api" } }]
+    }));
+    let (status, _) = server.save(ROOT_TOKEN, &board, &etag).await;
+    assert_eq!(status, 204);
+    let (mut view, etag) = server.board(&besir).await;
+    let tab = view["orch"]["tabs"].as_array_mut().unwrap().iter_mut().find(|t| t["id"] == "w-n").expect("besir sees the workspace");
+    tab["folders"] = json!({ "besir": "/home/besir/nervis", "k4": "/tmp/not-k4s" });
+    assert_eq!(server.save(&besir, &view, &etag).await.0, 204);
+
+    // Someone outside the workspace is refused before any runner is asked.
+    let mut omer_pc = FakeRunner::connect_with(server.port(), &omer, "pc", json!([]), &["clone", "changes", "repo"]).await;
+    assert_eq!(server.get("/api/repo/status?tab=w-n", Some(&omer)).await.status, 403);
+    assert_eq!(server.get("/api/fs/list?path=&tab=w-n", Some(&omer)).await.status, 403);
+    assert!(omer_pc.quiet().await, "omer's runner is never asked about the workspace");
+
+    // No folder of one's own for a repo, or no such repo: 404 that says so.
+    let none = server.get("/api/repo/status?tab=w-n&repo=nervis-api", Some(&besir)).await;
+    assert_eq!(none.status, 404, "{}", none.text);
+    assert!(none.text.contains("klonla"), "{}", none.text);
+    assert_eq!(server.get("/api/repo/status?tab=w-n&repo=other", Some(&besir)).await.status, 404);
+
+    // No runner: 409; an old runner without `repo`: 409 that says to update it.
+    assert_eq!(server.get("/api/repo/status?tab=w-n", Some(&besir)).await.status, 409);
+    let mut old = FakeRunner::connect_with(server.port(), &besir, "old", json!([]), &["clone", "changes"]).await;
+    let refused = server.get("/api/repo/status?tab=w-n", Some(&besir)).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert!(refused.text.contains("0.1.5") && refused.text.contains("besir/old"), "{}", refused.text);
+
+    // The runner that has it is asked about besir's own folder, and its answer passes through.
+    let mut laptop = FakeRunner::connect_with(server.port(), &besir, "laptop", json!([]), &["clone", "changes", "repo"]).await;
+    let state = json!({ "path": "/home/besir/nervis", "branch": "main", "head": "abc1234", "base": { "name": "origin/main", "ahead": 0, "behind": 2 }, "files": [], "recent": [] });
+    let answer = async {
+        let ask = laptop.text().await;
+        assert_eq!(ask["ask"], json!({ "kind": "repo", "root": "/home/besir/nervis" }), "{ask}");
+        laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": state } })).await;
+    };
+    let (reply, ()) = tokio::join!(server.get("/api/repo/status?tab=w-n", Some(&besir)), answer);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(reply.body["base"]["behind"], 2);
+    let answer = async {
+        let ask = laptop.text().await;
+        laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "error", "message": "/home/besir/nervis is not in a git repository" } })).await;
+    };
+    let (reply, ()) = tokio::join!(server.get("/api/repo/status?tab=w-n", Some(&besir)), answer);
+    assert_eq!(reply.status, 422, "{}", reply.text);
+
+    // The card's files: the same folder, through the runner the page names.
+    let listing = json!({ "path": "src", "entries": [{ "name": "main.ts", "dir": false, "size": 12 }], "truncated": false });
+    let answer = async {
+        let ask = laptop.text().await;
+        assert_eq!(ask["ask"], json!({ "kind": "list", "root": "/home/besir/nervis", "path": "src" }), "{ask}");
+        laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": listing } })).await;
+    };
+    let (reply, ()) = tokio::join!(server.get("/api/fs/list?path=src&tab=w-n&runner=laptop", Some(&besir)), answer);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(reply.body["entries"][0]["name"], "main.ts");
+    assert!(old.quiet().await, "the runner the page did not name is not asked");
+
+    // Root's folder of the other repo is root's own, whatever besir sent.
+    let mut desk = FakeRunner::connect_with(server.port(), ROOT_TOKEN, "desk", json!([]), &["clone", "changes", "repo"]).await;
+    let answer = async {
+        let ask = desk.text().await;
+        assert_eq!(ask["ask"], json!({ "kind": "read", "root": "/home/k4/nervis-api", "path": "README.md" }), "{ask}");
+        desk.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": { "path": "README.md", "size": 2, "text": "hi", "truncated": false, "binary": false } } })).await;
+    };
+    let (reply, ()) = tokio::join!(server.get("/api/fs/read?path=README.md&tab=w-n&repo=nervis-api", Some(ROOT_TOKEN)), answer);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let answer = async {
+        let ask = desk.text().await;
+        assert_eq!(ask["ask"], json!({ "kind": "repo", "root": "/home/k4/nervis" }), "{ask}");
+        desk.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": {} } })).await;
+    };
+    let (reply, ()) = tokio::join!(server.get("/api/repo/status?tab=w-n", Some(ROOT_TOKEN)), answer);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+}

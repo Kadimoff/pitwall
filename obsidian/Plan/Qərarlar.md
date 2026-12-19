@@ -145,3 +145,20 @@ Burada qəbul edilmiş qərarlar saxlanılır. Qərar dəyişəndə köhnəsi si
 - Panel yalnız root-undur (sağ alət paneli → GitHub). İzlənən repo-ların siyahısı serverdə lövhənin yanındakı `github.json`-da saxlanır. Repo `owner/name` kimi əlavə edilir və GitHub API ilə yoxlanır. Repo düyməylə workspace-ə bağlanır: tabın layihəsi boşdursa layihə olur, deyilsə əlavə repo olur (T-190).
 - Runner `gh` tapanda serverə `github` imkanını bildirir. Bu, runner-in yeni release-ini (0.1.4) tələb edir. Tag insanın icazəsi ilə qoyulur.
 - T-193 fayl siyahısı dar olduğu üçün (proto və server testləri yox idi) ləğv edilir, iş T-195 ilə görülür.
+
+### D-024 — Repo kartı: kanvada canlı qovluq, Main-ə xəttlə bağlanır
+- 2026-12-19 · qəbul (insan, 19:00: «indi burada misal üçün nervisi və nervis-api-ni yükləyə bilərik, canlı qovluq kanvada olsun, main-dən ora sadəcə keçid olsun»; seçimlər: «Repo kartı + fayl ağacı», «Main agent-dən kartlara xətt»)
+- **Repo kartı:** workspace-in hər repo-su (layihə və əlavə repo-lar, T-190) üçün kanvaya kart qoyula bilər.
+  - Kartın başlığında repo-nun adı, branch-i və GitHub linki olur.
+  - Altında baxan adamın öz klonunun git vəziyyəti görünür: branch, `origin`-dən nə qədər önə və ya geri olduğu, commit edilməmiş fayllar və son commit-lər.
+  - Ən altda qovluğun fayl ağacı olur. Fayla klikləyəndə kod kartı açılır.
+  - Kart açıq olduqca məlumatı özü yeniləyir.
+  - Hər üzv kartda öz qovluğunu öz runner-i vasitəsilə görür. Qovluğu yoxdursa, kart onu layihə panelində klonlamağı təklif edir.
+- **GitHub hissəsi:** CI və açıq PR-lar kartda yalnız root-a görünür, çünki onlar root-un `gh` girişindən gəlir (D-023). Üzvlər yalnız öz klonlarının git məlumatını görür.
+- **Main-ə xətt:** agent kartından (Main və ya başqa agent) və ya orkestratordan repo kartına xətt çəkilir.
+  - Bağlı agent `board_status`-da repo-nu görür: adını, branch-ini və kartın sahibinin kompüterindəki qovluğunu.
+  - Main `spawn_agent`-də `repo` verəndə işçi həmin repo-nun qovluğunda açılır. Main-ə bir repo bağlıdırsa, `repo` verilməsə də işçi orada açılır.
+- **Təhlükəsizlik:** server fayl və git suallarını yalnız baxan adamın lövhədə yazılmış öz qovluğu üçün soruşur, adam istədiyi yolu verə bilmir. Sirr kimi görünən fayllar əvvəlki kimi göstərilmir.
+- **GitHub panelindən:** root üçün repo-nun yanında «Kanvaya qoy» düyməsi olur. O, repo-nu workspace-ə bağlayır (D-023) və onun kartını kanvaya qoyur.
+- **Runner:** git vəziyyəti üçün runner-in yeni sualı lazımdır (`repo` imkanı, runner 0.1.5). Köhnə runner-də kart fayl ağacını göstərir, git hissəsində isə «runner-i yenilə» yazır. Tag insanın icazəsi ilə qoyulur.
+- Tapşırıqlar: T-196 backend (proto, runner, server, MCP), T-197 frontend (kart, xətlər, `board_status`, `spawn_agent`, GitHub paneli). Owner claude, D-018 kimi yoxlanır və `main`-ə push edilir.

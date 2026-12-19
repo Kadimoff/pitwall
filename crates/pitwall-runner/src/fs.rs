@@ -30,7 +30,7 @@ pub fn answer(ask: &Ask, home: Option<&Path>) -> Answer {
         Ask::List { root, path } => list(root, path),
         Ask::Read { root, path } => read(root, path),
         // `link.rs` hands a clone to `clone.rs`, which needs git.
-        Ask::Clone { .. } | Ask::Changes { .. } | Ask::Github { .. } => Err("that is not a folder question".into()),
+        Ask::Clone { .. } | Ask::Changes { .. } | Ask::Github { .. } | Ask::Repo { .. } => Err("that is not a folder question".into()),
     };
     result.unwrap_or_else(|message| Answer::Error { message })
 }

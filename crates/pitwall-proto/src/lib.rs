@@ -106,6 +106,14 @@ pub enum Ask {
     /// own `gh` login. A runner that has `gh` says [`FEATURE_GITHUB`] in its
     /// hello. Answered with [`Answer::Value`] as [`github::answer`] shapes it.
     Github { query: github::Query },
+    /// The git state of the member's own clone `root` (absolute), for a repo
+    /// card on the board (D-024): its branch, how far it is from its
+    /// upstream, the files changed and not committed, and its last commits.
+    /// The server takes `root` from the folder the member set for the
+    /// workspace's repo, never from the page. A runner that has it says
+    /// [`FEATURE_REPO`] in its hello. Answered with [`Answer::Value`] in the
+    /// shape of [`Ask::Changes`]' answer, plus `recent`: its last commits.
+    Repo { root: String },
 }
 
 /// In [`ToServer::Hello`]`.features`: the runner answers [`Ask::Clone`].
@@ -116,6 +124,9 @@ pub const FEATURE_CHANGES: &str = "changes";
 
 /// In [`ToServer::Hello`]`.features`: the runner has `gh` and answers [`Ask::Github`].
 pub const FEATURE_GITHUB: &str = "github";
+
+/// In [`ToServer::Hello`]`.features`: the runner answers [`Ask::Repo`] (D-024).
+pub const FEATURE_REPO: &str = "repo";
 
 /// Whether `repo` is a repository address the runner clones: `https://`,
 /// `http://`, `ssh://`, `git://` or `file://` URLs, `user@host:path`, or an
@@ -355,6 +366,15 @@ mod tests {
         assert!(matches!(hello, ToServer::Hello { ref features, .. } if features.is_empty()));
         let ask: ToRunner = serde_json::from_value(json!({ "t": "ask", "req": 3, "ask": { "kind": "clone", "repo": "/r.git", "path": "/home/me/r" } })).unwrap();
         assert_eq!(ask, ToRunner::Ask { req: 3, ask: Ask::Clone { repo: "/r.git".into(), branch: None, path: "/home/me/r".into() } });
+    }
+
+    #[test]
+    fn a_repo_card_asks_for_the_git_state_of_a_folder() {
+        let ask = ToRunner::Ask { req: 4, ask: Ask::Repo { root: "/home/me/nervis".into() } };
+        let sent = serde_json::to_value(&ask).unwrap();
+        assert_eq!(sent, json!({ "t": "ask", "req": 4, "ask": { "kind": "repo", "root": "/home/me/nervis" } }));
+        assert_eq!(serde_json::from_value::<ToRunner>(sent).unwrap(), ask);
+        assert_eq!(FEATURE_REPO, "repo");
     }
 
     #[test]

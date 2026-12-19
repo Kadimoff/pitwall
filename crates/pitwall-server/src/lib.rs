@@ -37,7 +37,9 @@
 //! - `GET /api/fs/list?path=` and `GET /api/fs/read?path=`: a read-only view of the project
 //!   folder (`tree.rs`); paths stay inside it and secret-looking files are never read. In server
 //!   mode the member's runner answers, for their open project; `GET /api/fs/dirs?path=&runner=`
-//!   lists the folders on their computer, for the folder picker;
+//!   lists the folders on their computer, for the folder picker. With `tab=&repo=` (a repo card,
+//!   D-024) it is their own folder of that workspace's repo; `GET /api/repo/status?tab=&repo=`
+//!   gives that clone's git state (`repo.rs`);
 //! - `GET /api/agents` → `[{id, label, command, found, yolo, resume, custom}]`: the agent catalog
 //!   (`agents.rs`), the shell first; it is also the list of what may be started. Agent terminals
 //!   (not the shell) also get the variables in `~/.config/nvidia/agent.env` (`agent_env.rs`);
@@ -78,6 +80,7 @@ mod board_view;
 mod desk;
 mod files;
 mod github;
+mod repo;
 mod limit;
 mod loops;
 mod overlap;
@@ -395,6 +398,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/github/watch", put(github::set_watched))
         .route("/api/github/repos", get(github::repos))
         .route("/api/github/repo", get(github::repo))
+        .route("/api/repo/status", get(repo::status))
         .route("/api/agents", get(list_agents))
         .route("/api/fs/list", get(fs_list))
         .route("/api/fs/read", get(fs_read))
@@ -480,6 +484,13 @@ struct FsQuery {
     /// Server mode: which of the member's runners (`host` or `member/host`); else the latest.
     #[serde(default)]
     runner: Option<String>,
+    /// Server mode: a repo card's workspace (D-024). With it the folder is
+    /// the member's own for that workspace's `repo`, not their open project.
+    #[serde(default)]
+    tab: Option<String>,
+    /// With `tab`: empty for the workspace's project, else one of its other repos.
+    #[serde(default)]
+    repo: String,
 }
 
 fn fs_refused(refused: tree::Refused, path: &str) -> Response {
@@ -508,11 +519,22 @@ async fn ask_runner(state: &AppState, me: &Member, runner: Option<&str>, ask: pi
     }
 }
 
-/// Server mode's «Fayllar»: the member's runner looks into their open project.
+/// Server mode's «Fayllar»: the member's runner looks into their open
+/// project, or, for a repo card (`tab`, D-024), into their own folder of
+/// that workspace's repo.
 async fn fs_on_runner(state: &AppState, me: &Member, query: &FsQuery, read: bool) -> Response {
-    let open = state.team.as_ref().and_then(|team| team.projects(&me.name)).and_then(|(_, open)| open);
-    let Some(root) = open else {
-        return reject(StatusCode::CONFLICT, "no project is open: open one first");
+    let root = match query.tab.as_deref() {
+        Some(tab) => match repo::folder(state, me, tab, &query.repo).await {
+            Ok(folder) => folder,
+            Err(refused) => return refused,
+        },
+        None => {
+            let open = state.team.as_ref().and_then(|team| team.projects(&me.name)).and_then(|(_, open)| open);
+            let Some(root) = open else {
+                return reject(StatusCode::CONFLICT, "no project is open: open one first");
+            };
+            root
+        }
     };
     let path = query.path.clone();
     let ask = if read { pitwall_proto::Ask::Read { root, path } } else { pitwall_proto::Ask::List { root, path } };

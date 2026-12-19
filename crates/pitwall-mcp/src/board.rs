@@ -105,6 +105,10 @@ pub(crate) struct SpawnAgentArgs {
     /// board's YOLO switch. Without prompts only while the person has YOLO on at the board,
     /// or when you run without prompts yourself (the main agent does).
     yolo: Option<bool>,
+    /// A repo card wired to you, by its name as board_status lists it (e.g. «nervis-api»):
+    /// the agent starts in your folder of that repo. Omit: the one repo wired to you, if
+    /// just one; else the workspace's project folder.
+    repo: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -226,7 +230,7 @@ impl TaskTools {
 
 #[cfg(test)]
 mod tests {
-    use super::session_id;
+    use super::{SpawnAgentArgs, session_id};
 
     #[test]
     fn takes_only_orch_session_ids() {
@@ -234,5 +238,15 @@ mod tests {
         assert_eq!(session_id(""), None);
         assert_eq!(session_id("../etc"), None);
         assert_eq!(session_id(&"a".repeat(65)), None);
+    }
+
+    #[test]
+    fn spawn_agent_takes_a_wired_repo_and_passes_it_to_the_page() {
+        let schema = serde_json::to_value(schemars::schema_for!(SpawnAgentArgs)).unwrap();
+        let repo = &schema["properties"]["repo"];
+        assert!(repo["description"].as_str().unwrap().contains("repo card wired to you"), "{schema}");
+        assert!(!schema["required"].as_array().unwrap().iter().any(|r| r == "repo"), "{schema}");
+        let args: SpawnAgentArgs = serde_json::from_value(serde_json::json!({ "agent": "codex", "name": "API", "repo": "nervis-api" })).unwrap();
+        assert_eq!(serde_json::to_value(&args).unwrap()["repo"], "nervis-api");
     }
 }

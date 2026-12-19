@@ -376,6 +376,8 @@ systemctl --user restart pitwall-runner   # Windows: Stop-ScheduledTask / Start-
 
 Runner `gh`-ı başlayanda axtarır: `gh`-ı sonradan quraşdırmısansa, runner-i yenidən başlat. Başqa üzvlərə `gh` lazım deyil, panel yalnız root-undur.
 
+**v0.1.5: repo kartı** (D-024, T-196). Runner kanvadakı repo kartına üzvün öz klonunun git vəziyyətini göndərir: branch, `origin`-dən önə və ya geri, commit edilməmiş fayllar, son commit-lər. Köhnə runner-də kart fayl ağacını yenə göstərir, git hissəsində isə «runner-i yenilə» yazır. Hər üzv `pitwall-runner update` edib runner-i yenidən başladır.
+
 v0.1.2 və əvvəlki runner-də `update` əmri yoxdur. Onları bir dəfə əl ilə yenilə.
 
 Linux:

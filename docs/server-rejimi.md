@@ -192,6 +192,35 @@ Sonra hər kəs layihə panelində öz qovluğunu klonlayır.
 
 **Quraşdırma.** Root-un kompüterində `gh` olmalıdır (Arch-da `pacman -S github-cli`, və ya rəsmi release-in `gh` faylı `~/.local/bin`-də). Bir dəfə `gh auth login` edilir, sonra runner yenidən başladılır ki, `github` imkanını bildirsin.
 
+### 6d. Repo kartı (D-024)
+
+Workspace-in hər repo-su (layihə və əlavə repo-lar, §9a, T-190) kanvada kart kimi dura bilər.
+
+**Kim nəyi görür.** Hər adam kartda öz klonunu görür: tabda **öz** qovluğunu (`folders[me]`). Sorğuya öz runner-i cavab verir.
+- Server qovluğu həmişə lövhədən götürür, səhifə yol verə bilmir. Ona görə heç kim başqasının kompüterində istədiyi yolu soruşa bilmir.
+- Sirr kimi görünən fayllar əvvəlki kimi göstərilmir.
+
+**API**
+| | |
+|---|---|
+| `GET /api/repo/status?tab=&repo=[&runner=]` | klonun git vəziyyəti: `{path, branch, head, base: {name, ahead, behind}, files, files_truncated, commits, recent, repo}`. `recent` son 5 commit-dir |
+| `GET /api/fs/list?path=&tab=&repo=[&runner=]` | həmin klonun qovluğu, «Fayllar» kimi (§6) |
+| `GET /api/fs/read?path=&tab=&repo=[&runner=]` | həmin klonun faylı |
+
+- `repo` boşdursa, tabın layihəsi nəzərdə tutulur. Deyilsə, əlavə repo-nun adıdır.
+- `runner` verilməsə: `status` `repo` imkanı olan son runner-i seçir, `fs` isə son runner-i.
+
+**Cavablar**
+- Tabı görməyən (üzv deyil) `403` alır. Root və admin hər tabı görür.
+- Tabda belə repo yoxdursa və ya sənin qovluğun yoxdursa, `404` qayıdır: «layihə panelində onu klonla».
+- Runner yoxdursa və ya `repo` imkanı olmayan köhnə runner-dirsə, `409` qayıdır: «pitwall-runner 0.1.5 … update».
+- git-in öz xətası (məs. qovluq git repo-su deyil) `422` qaytarır.
+- Lokal rejimdə `status` `404` qaytarır, `fs` isə layihə qovluğunu göstərir.
+
+**Runner.** `Ask::Repo {root}` (`FEATURE_REPO`, runner 0.1.5). Runner kartın «Dəyişikliklər»-indəki kimi git-i oxuyur (T-171) və cavaba son 5 commit-i (`recent`) əlavə edir. Yalnız mütləq yolu olan mövcud qovluğa baxır.
+
+**Main-ə xətt.** `spawn_agent`-in könüllü `repo` arqumenti var: agentə bağlı repo kartının adı. İşçi həmin repo-nun qovluğunda açılır (çağıranın sahibinin klonunda). `repo` verilməsə və agentə bir repo bağlıdırsa, işçi orada açılır.
+
 ### Sessiya tokenləri və agent kimliyi (MCP)
 
 - Hər uzaq sessiyaya ayrıca token verilir: `pitwall_s_<32 bayt hex>`. Server bu xəritəni yaddaşda saxlayır: token → `{member, agent, sid, roles}`. Sessiya bitəndə (`Stop`) token silinir.

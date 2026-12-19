@@ -353,7 +353,9 @@ async fn handle(message: ToRunner, local: &Local, terms: &Arc<Terms>, out: &mpsc
             let out = out.clone();
             let home = local.home.clone();
             let git = match ask {
-                pitwall_proto::Ask::Clone { .. } | pitwall_proto::Ask::Changes { .. } => Some(crate::worktree::Git::find(&local.lookup)),
+                pitwall_proto::Ask::Clone { .. } | pitwall_proto::Ask::Changes { .. } | pitwall_proto::Ask::Repo { .. } => {
+                    Some(crate::worktree::Git::find(&local.lookup))
+                }
                 _ => None,
             };
             // The GitHub panel's `gh`, with root's own login (D-023).
@@ -376,6 +378,7 @@ async fn handle(message: ToRunner, local: &Local, terms: &Arc<Terms>, out: &mpsc
                         None => pitwall_proto::Answer::Error { message: NO_GH.into() },
                     },
                     (pitwall_proto::Ask::Clone { repo, branch, path }, Some(git)) => crate::clone::answer(git, repo, branch.as_deref(), path, home.as_deref()),
+                    (pitwall_proto::Ask::Repo { root }, Some(git)) => crate::repo::answer(git, root),
                     (pitwall_proto::Ask::Changes { sid }, Some(git)) => match folder {
                         Some(folder) => crate::changes::answer(git, &folder),
                         None => pitwall_proto::Answer::Error { message: format!("this computer has no terminal {sid}") },
@@ -395,9 +398,10 @@ async fn handle(message: ToRunner, local: &Local, terms: &Arc<Terms>, out: &mpsc
 const NO_GH: &str = "bu kompüterdə gh yoxdur: GitHub CLI-ı quraşdır və `gh auth login` işlət";
 
 /// What this runner answers besides terminals: a clone, a card's changes,
-/// and the GitHub panel when this computer has `gh` (D-023).
+/// a repo card's git state (D-024), and the GitHub panel when this computer
+/// has `gh` (D-023).
 fn features(lookup: &crate::agents::Lookup) -> Vec<String> {
-    let mut features = vec![pitwall_proto::FEATURE_CLONE.to_string(), pitwall_proto::FEATURE_CHANGES.to_string()];
+    let mut features = vec![pitwall_proto::FEATURE_CLONE.to_string(), pitwall_proto::FEATURE_CHANGES.to_string(), pitwall_proto::FEATURE_REPO.to_string()];
     if lookup.find("gh").is_some() {
         features.push(pitwall_proto::FEATURE_GITHUB.into());
     }

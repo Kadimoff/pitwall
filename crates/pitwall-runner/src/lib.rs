@@ -19,6 +19,7 @@ pub mod config;
 pub mod connect;
 pub mod fs;
 pub mod link;
+pub mod repo;
 pub mod terms;
 pub mod update;
 pub mod worktree;
