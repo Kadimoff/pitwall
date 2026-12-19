@@ -196,7 +196,7 @@ export const api = {
     agent: string,
     cols: number,
     rows: number,
-    { yolo = false, resume = false, runner, worktree, name }: { yolo?: boolean; resume?: boolean; runner?: string; worktree?: boolean; name?: string } = {},
+    { yolo = false, resume = false, runner, worktree, name, cwd }: { yolo?: boolean; resume?: boolean; runner?: string; worktree?: boolean; name?: string; cwd?: string } = {},
   ) =>
     call<SessionInfo>('POST', '/api/sessions', {
       agent,
@@ -205,6 +205,7 @@ export const api = {
       ...(yolo ? { yolo } : {}),
       ...(resume ? { resume } : {}),
       ...(runner ? { runner } : {}),
+      ...(cwd ? { cwd } : {}),
       ...(worktree !== undefined ? { worktree } : {}),
       ...(name ? { name } : {}),
     }),

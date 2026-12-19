@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal, type IMarker } from '@xterm/xterm'
-import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, History, KeyRound, Laptop, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, History, KeyRound, Laptop, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X, Zap } from 'lucide-react'
 import { agentOf, useCatalog } from '../agents'
 import { api, sessionSocketUrl } from '../api'
 import { MIN_H, MIN_W, type TerminalNode } from '../board'
@@ -54,64 +54,207 @@ type Link = 'connecting' | 'open' | 'closed'
 const encoder = new TextEncoder()
 
 /** The agent's icon; a click lists the agents, and a pick restarts the card with that CLI. */
-function AgentMenu({ id, current }: { id: string; current: TerminalNode['data']['agent'] }) {
+/** How long the pointer rests on the badge before its menu opens, and stays after it leaves (T-164). */
+const MENU_OPEN_MS = 300
+const MENU_CLOSE_MS = 320
+
+/**
+ * The card's agent badge (T-164): resting on it or a click opens every
+ * thing a card can do with its agent: restart (with or without yolo),
+ * continue the last conversation, duplicate, another agent, another computer.
+ * On a card one may only watch, it says whose it is and where it runs.
+ */
+function AgentMenu({ id, current, info, writable }: { id: string; current: TerminalNode['data']['agent']; info?: SessionInfo; writable: boolean }) {
   const board = useBoardApi()
   const agent = agentOf(current)
   const catalog = useCatalog()
   const [open, setOpen] = useState(false)
+  const pinned = useRef(false)
+  const timer = useRef<number | undefined>(undefined)
   const rootRef = useRef<HTMLSpanElement>(null)
+  const server = board.me.mode === 'server'
+
+  const close = () => {
+    window.clearTimeout(timer.current)
+    pinned.current = false
+    setOpen(false)
+  }
 
   useEffect(() => {
     if (!open) return
-    const close = (event: MouseEvent) => !rootRef.current?.contains(event.target as Node) && setOpen(false)
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false)
-    window.addEventListener('mousedown', close, { capture: true })
+    const onDown = (event: MouseEvent) => {
+      if (rootRef.current?.contains(event.target as Node)) return
+      pinned.current = false
+      setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      pinned.current = false
+      setOpen(false)
+    }
+    window.addEventListener('mousedown', onDown, { capture: true })
     window.addEventListener('keydown', onKey)
     return () => {
-      window.removeEventListener('mousedown', close, { capture: true })
+      window.removeEventListener('mousedown', onDown, { capture: true })
       window.removeEventListener('keydown', onKey)
     }
   }, [open])
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  const enter = () => {
+    window.clearTimeout(timer.current)
+    if (!open) timer.current = window.setTimeout(() => setOpen(true), MENU_OPEN_MS)
+  }
+  const leave = () => {
+    window.clearTimeout(timer.current)
+    if (open && !pinned.current) timer.current = window.setTimeout(() => setOpen(false), MENU_CLOSE_MS)
+  }
+  // A click opens it and keeps it open; on one opened by resting, it only keeps it; then it closes.
+  const toggle = () => {
+    window.clearTimeout(timer.current)
+    if (open && pinned.current) return close()
+    pinned.current = true
+    setOpen(true)
+  }
+  const act = (run: () => void) => () => {
+    close()
+    run()
+  }
+
+  const runner = info?.runner ?? ''
+  const on = board.computers.find((c) => c.id === runner)
+  const why = (item: (typeof catalog)[number]) => {
+    if (!server) return item.found ? null : L('PATH-da yoxdur', 'not on PATH')
+    const where = on ?? board.computers.find((c) => c.mine)
+    if (!where) return null
+    return item.id === 'shell' || where.agents.includes(item.id) ? null : L(`${where.host}-da yoxdur`, `not on ${where.host}`)
+  }
+  const ready = catalog.filter((item) => item.id === current || !why(item))
+  const missing = catalog.filter((item) => item.id !== current && why(item))
+  const owner = info?.owner ? (board.members.find((m) => m.name === info.owner)?.display ?? info.owner) : ''
 
   return (
-    <span className="agent-menu nodrag" ref={rootRef}>
+    <span className="agent-menu nodrag" ref={rootRef} onMouseEnter={enter} onMouseLeave={leave}>
       <button
         type="button"
         className={`agent-badge agent-switch${open ? ' is-on' : ''}`}
         style={{ '--tint': agent.tint } as React.CSSProperties}
-        title={L(`${agent.label} · başqa agentlə yenidən başlat`, `${agent.label} · restart with another agent`)}
-        aria-label={L('Agenti dəyiş', 'Change the agent')}
+        title={writable ? L(`${agent.label} · bütün seçimlər`, `${agent.label} · all the choices`) : agent.label}
+        aria-label={L('Agent menyusu', 'Agent menu')}
+        aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={toggle}
         data-testid="agent-switch"
       >
         <agent.icon size={13} strokeWidth={2.2} />
         <ChevronDown size={9} strokeWidth={3} className="agent-switch-caret" />
       </button>
       {open && (
-        <ul className="agent-list" role="menu" data-testid="agent-list">
-          <li className="agent-list-head">{L('Bu kartı başqa CLI ilə başlat', 'Start this card with another CLI')}</li>
-          {catalog.filter((item) => item.found || item.id === current).map((item) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                role="menuitem"
-                className={item.id === current ? 'is-current' : ''}
-                onClick={() => {
-                  setOpen(false)
-                  board.restartAs(id, item.id)
-                }}
-                data-testid={`agent-pick-${item.id}`}
-              >
-                <span className="agent-badge" style={{ '--tint': item.tint } as React.CSSProperties}>
-                  <item.icon size={12} strokeWidth={2.2} />
-                </span>
-                <span className="agent-list-name">{item.label}</span>
-                {item.id === current ? <Check size={13} className="agent-list-check" /> : <span className="agent-list-hint">{L('yenidən başlat', 'restart')}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="agent-pop" data-testid="agent-pop">
+          <div className="agent-pop-head">
+            <span className="agent-badge" style={{ '--tint': agent.tint } as React.CSSProperties}>
+              <agent.icon size={12} strokeWidth={2.2} />
+            </span>
+            <span className="agent-pop-title">
+              {agent.label}
+              {info?.yolo && <span className="agent-pop-tag">YOLO</span>}
+            </span>
+            {server && info?.host && (
+              <span className="agent-pop-where">
+                <Laptop size={11} /> {info.host}
+              </span>
+            )}
+          </div>
+          {!writable ? (
+            <p className="agent-pop-note" data-testid="agent-pop-readonly">
+              {owner ? L(`${owner}-in kartıdır: yalnız baxa bilərsən.`, `${owner}’s card: you can only watch.`) : L('Bu karta yalnız baxa bilərsən.', 'You can only watch this card.')}
+            </p>
+          ) : (
+            <>
+              <ul className="agent-actions" role="menu" aria-label={L('Əməllər', 'Actions')}>
+                <li>
+                  <button type="button" role="menuitem" onClick={act(() => board.restart(id))} data-testid="agent-act-restart">
+                    <RotateCcw size={13} /> {L('Yenidən başlat', 'Restart')}
+                  </button>
+                </li>
+                {agent.yolo && (
+                  <li>
+                    <button type="button" role="menuitem" onClick={act(() => board.restartWith(id, { yolo: !info?.yolo }))} data-testid="agent-act-yolo">
+                      <Zap size={13} /> {info?.yolo ? L('YOLO-suz yenidən başlat', 'Restart without yolo') : L('YOLO ilə yenidən başlat', 'Restart in yolo')}
+                    </button>
+                  </li>
+                )}
+                {agent.resume && (
+                  <li>
+                    <button type="button" role="menuitem" onClick={act(() => board.resume(id))} data-testid="agent-act-resume">
+                      <History size={13} /> {L('Söhbəti davam etdir', 'Continue the conversation')}
+                    </button>
+                  </li>
+                )}
+                <li>
+                  <button type="button" role="menuitem" onClick={act(() => board.duplicate(id))} data-testid="agent-act-duplicate">
+                    <Copy size={13} /> {L('Dublikat', 'Duplicate')}
+                  </button>
+                </li>
+              </ul>
+              <div className="agent-pop-section">{L('Başqa agentlə yenidən başlat', 'Restart with another agent')}</div>
+              <ul className="agent-list" role="menu" data-testid="agent-list">
+                {ready.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={item.id === current ? 'is-current' : ''}
+                      onClick={act(() => board.restartAs(id, item.id))}
+                      data-testid={`agent-pick-${item.id}`}
+                    >
+                      <span className="agent-badge" style={{ '--tint': item.tint } as React.CSSProperties}>
+                        <item.icon size={12} strokeWidth={2.2} />
+                      </span>
+                      <span className="agent-list-name">{item.label}</span>
+                      {item.id === current ? <Check size={13} className="agent-list-check" /> : <span className="agent-list-hint">{L('yenidən başlat', 'restart')}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {missing.length > 0 && (
+                <ul className="agent-missing" aria-label={L('Quraşdırılmayanlar', 'Not installed')} data-testid="agent-missing-list">
+                  {missing.map((item) => (
+                    <li key={item.id} title={why(item) ?? ''}>
+                      <span className="agent-badge" style={{ '--tint': item.tint } as React.CSSProperties}>
+                        <item.icon size={11} strokeWidth={2.2} />
+                      </span>
+                      <span className="agent-list-name">{item.label}</span>
+                      <span className="agent-list-why">{why(item)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {server && board.computers.length > 1 && (
+                <>
+                  <div className="agent-pop-section">{L('Başqa kompüterdə yenidən başlat', 'Restart on another computer')}</div>
+                  <ul className="agent-actions" role="menu" aria-label={L('Kompüter', 'Computer')}>
+                    {board.computers.map((c) => (
+                      <li key={c.id}>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={c.id === runner ? 'is-current' : ''}
+                          disabled={c.id === runner || (current !== 'shell' && !c.agents.includes(current))}
+                          onClick={act(() => board.restartWith(id, { runner: c.id }))}
+                          data-testid={`agent-computer-${c.id}`}
+                        >
+                          <Laptop size={13} /> {c.mine ? c.host : `${c.host} · ${c.ownerDisplay}`}
+                          {c.id === runner && <Check size={13} className="agent-list-check" />}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </>
+          )}
+        </div>
       )}
     </span>
   )
@@ -477,7 +620,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
         }}
       >
         <header className="card-head card-drag">
-          <AgentMenu id={id} current={data.agent} />
+          <AgentMenu id={id} current={data.agent} info={info} writable={canWrite && !data.theirs} />
           <PixelKitty
             state={phaseToKittyState(phase)}
             size={26}

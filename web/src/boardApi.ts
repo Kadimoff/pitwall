@@ -68,6 +68,8 @@ export type BoardApi = {
   styleGroup: (groupId: string, patch: { tint?: string; role?: string }) => void
   /** Restarts the card with another CLI. */
   restartAs: (nodeId: string, agent: AgentId) => void
+  /** Restarts the card with or without yolo, or on another computer (T-164). */
+  restartWith: (nodeId: string, opts: { yolo?: boolean; runner?: string }) => void
   duplicate: (nodeId: string) => void
   /** Fills the screen with the card, or goes back if it already does. */
   maximize: (nodeId: string) => void
@@ -93,6 +95,8 @@ export type BoardApi = {
   /** Current user and mode (`/api/me`), plus team members in server mode. */
   me: MeInfo
   members: readonly MemberInfo[]
+  /** Server mode: the computers a card can run on, own first, then helpers lent to this person (D-020). */
+  computers: readonly import('./components/SpawnPanel').Computer[]
   /** Whether the current user may write to / control this terminal card. */
   canWrite: (sessionId: string | null, agentId: string) => boolean
 }

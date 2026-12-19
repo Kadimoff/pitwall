@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Circle, Diamond, Eraser, Globe, ImagePlus, LayoutGrid, ListTodo, MousePointer2, MoveUpRight, PenLine, Plus, Shapes, Square, StickyNote, Type, Workflow, X, type LucideIcon } from 'lucide-react'
 import { AGENTS, useCatalog, type Agent, type AgentId } from '../agents'
 import { L } from '../i18n'
 import type { AgentIcon } from '../logos'
+import { Launcher } from './Launcher'
 
 /** Notes the panel can place: free text, a sticky note, a checklist, or a shape. */
 export type NoteKind = 'text' | 'sticky' | 'checklist' | 'rect' | 'ellipse' | 'diamond'
@@ -77,7 +78,21 @@ type Props = {
   computers?: Computer[]
   computer?: string
   onComputer?: (id: string) => void
+  /** The launcher over an agent's logo (T-164): opens cards with all their choices. */
+  onLaunch?: (launch: Launch, how: 'now' | 'place') => void
+  /** Folders the launcher offers. */
+  folders?: string[]
+  serverMode?: boolean
+  /** Whether new agents start in yolo by default. */
+  yolo?: boolean
 }
+
+/** What the launcher opens (T-164): `count` cards of `agent`; '' and false mean the defaults. */
+export type Launch = { agent: AgentId; count: number; runner: string; cwd: string; name: string; yolo: boolean; worktree: boolean }
+
+/** How long the pointer rests on a logo before the launcher opens, and how long it stays after it leaves. */
+const HOVER_OPEN_MS = 380
+const HOVER_CLOSE_MS = 320
 
 /** A computer a card can open on (D-020): one of the person's runners, or a helper lent to them. */
 export type Computer = { id: string; host: string; owner: string; ownerDisplay: string; mine: boolean; agents: string[] }
@@ -92,7 +107,23 @@ export const computerLabel = (c: Computer) => (c.mine ? c.host : `${c.host} · $
 /** Single keys of the board's tools (T-081): shown in their tooltips. */
 export const TOOL_KEYS = { select: 'V', agent: 'T', pen: 'P', eraser: 'E', mission: 'X' } as const
 
-export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, onSelect, lastAgent, computers = [], computer = '', onComputer }: Props) {
+export function SpawnPanel({
+  placing,
+  open,
+  onOpen,
+  onPick,
+  onQuick,
+  onImages,
+  onSelect,
+  lastAgent,
+  computers = [],
+  computer = '',
+  onComputer,
+  onLaunch,
+  folders = [],
+  serverMode = false,
+  yolo = false,
+}: Props) {
   const keyOf = (id: Placeable) => (id === 'pen' ? TOOL_KEYS.pen : id === 'eraser' ? TOOL_KEYS.eraser : id === lastAgent ? TOOL_KEYS.agent : null)
   const withKey = (title: string, id: Placeable) => {
     const key = keyOf(id)
@@ -105,6 +136,42 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
   const core = AGENTS.map((a) => catalog.find((c) => c.id === a.id) ?? a)
   const others = catalog.filter((a) => !AGENTS.some((core) => core.id === a.id))
   const shapePicked = SHAPES.find((entry) => entry.id === placing)
+
+  // The launcher (T-164): resting on an agent's logo, or a right click, opens it beside the logo.
+  const [launcher, setLauncher] = useState<{ agent: AgentId; top: number; left: number } | null>(null)
+  const openTimer = useRef<number | undefined>(undefined)
+  const closeTimer = useRef<number | undefined>(undefined)
+  const pinned = useRef(false)
+  const clearTimers = () => {
+    window.clearTimeout(openTimer.current)
+    window.clearTimeout(closeTimer.current)
+  }
+  const closeLauncher = useCallback(() => {
+    window.clearTimeout(openTimer.current)
+    window.clearTimeout(closeTimer.current)
+    pinned.current = false
+    setLauncher(null)
+  }, [])
+  useEffect(() => () => clearTimers(), [])
+  const showLauncher = (agent: AgentId, target: HTMLElement) => {
+    const rect = target.getBoundingClientRect()
+    clearTimers()
+    setLauncher({ agent, top: rect.top, left: rect.right + 10 })
+  }
+  const hoverLogo = (agent: AgentId, target: HTMLElement) => {
+    if (!onLaunch) return
+    window.clearTimeout(closeTimer.current)
+    window.clearTimeout(openTimer.current)
+    // Open already: another logo just switches its agent.
+    if (launcher) return showLauncher(agent, target)
+    openTimer.current = window.setTimeout(() => showLauncher(agent, target), HOVER_OPEN_MS)
+  }
+  const leaveLogo = () => {
+    window.clearTimeout(openTimer.current)
+    if (pinned.current) return
+    closeTimer.current = window.setTimeout(() => setLauncher(null), HOVER_CLOSE_MS)
+  }
+  const isAgentEntry = (id: Placeable): id is AgentId => AGENTS.some((a) => a.id === id)
 
   useEffect(() => {
     if (!shapes) return
@@ -212,9 +279,25 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
             type="button"
             className={`rail-agent${placing === entry.id ? ' is-picked' : ''}`}
             style={{ '--tint': entry.tint } as React.CSSProperties}
-            title={withKey(L(`${entry.label} — seç, sonra lövhəyə klik et`, `${entry.label} — pick, then click the board`), entry.id)}
+            title={withKey(
+              isAgentEntry(entry.id) && onLaunch
+                ? L(`${entry.label} — seç, sonra lövhəyə klik et · üstündə saxla: bütün seçimlər`, `${entry.label} — pick, then click the board · rest on it: all the choices`)
+                : L(`${entry.label} — seç, sonra lövhəyə klik et`, `${entry.label} — pick, then click the board`),
+              entry.id,
+            )}
             aria-label={entry.label}
-            onClick={() => onPick(entry.id)}
+            onClick={() => {
+              if (isAgentEntry(entry.id)) closeLauncher()
+              onPick(entry.id)
+            }}
+            onMouseEnter={(event) => isAgentEntry(entry.id) && hoverLogo(entry.id, event.currentTarget)}
+            onMouseLeave={() => isAgentEntry(entry.id) && leaveLogo()}
+            onContextMenu={(event) => {
+              if (!isAgentEntry(entry.id) || !onLaunch) return
+              event.preventDefault()
+              pinned.current = true
+              showLauncher(entry.id, event.currentTarget)
+            }}
             data-testid={`spawn-${entry.id}`}
           >
             <entry.icon size={17} />
@@ -306,6 +389,26 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
           </button>
         ))}
       </aside>
+      {launcher && onLaunch && (
+        <Launcher
+          agent={launcher.agent}
+          top={launcher.top}
+          left={launcher.left}
+          catalog={[...core, ...others]}
+          computers={computers}
+          computer={computer}
+          folders={folders}
+          serverMode={serverMode}
+          yolo={yolo}
+          onLaunch={onLaunch}
+          onClose={closeLauncher}
+          onHover={(inside) => (inside ? window.clearTimeout(closeTimer.current) : leaveLogo())}
+          onPin={() => {
+            pinned.current = true
+            window.clearTimeout(closeTimer.current)
+          }}
+        />
+      )}
       {open && (
         <aside className="spawn spawn-pop" aria-label={L('Agent yarat', 'Add an agent')} ref={listRef} data-testid="spawn-list">
           <div className="spawn-head">

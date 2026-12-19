@@ -75,7 +75,7 @@ import {
 import { rebase } from './rebase'
 import { colorOf } from './people'
 import { helpsMe } from './components/MembersPanel'
-import type { Computer } from './components/SpawnPanel'
+import type { Computer, Launch } from './components/SpawnPanel'
 import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
 import { assign, glide, liveOf, pulse, useLives } from './motion'
 import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, isHeld, START_MS, take, useHeld } from './held'
@@ -155,6 +155,8 @@ const COMPUTER_KEY = 'pitwall.computer'
 
 /** Two tries at putting this page's changes onto a board saved elsewhere (T-162); then the page asks. */
 const MAX_REBASES = 2
+/** The most cards the launcher opens at once (T-164). */
+const MAX_LAUNCH = 8
 
 /**
  * A board the server gave, in this page's own place: its workspace, each
@@ -1048,13 +1050,22 @@ function BoardScreen() {
    * and continuing its last conversation if asked.
    */
   const startAgent = useCallback(
-    async (agent: AgentId, grid: { cols: number; rows: number }, resume = false, yolo = yoloRef.current, name?: string, on?: string) => {
+    async (
+      agent: AgentId,
+      grid: { cols: number; rows: number },
+      resume = false,
+      yolo = yoloRef.current,
+      name?: string,
+      on?: string,
+      extra: { cwd?: string; worktree?: boolean } = {},
+    ) => {
       const known = agentOf(agent)
       const wantYolo = yolo && known.yolo
       if (yolo && !known.yolo && agent !== 'shell') toast(L(`${known.label} üçün yolo bayrağı yoxdur: adi rejimdə başlayır.`, `${known.label} has no yolo flag: it starts in normal mode.`), 'info')
       // A card restarted stays on its computer while that is there; a new one opens on the chosen computer (D-020).
       const runner = (on && computersRef.current.some((c) => c.id === on) ? on : computerRef.current) || undefined
-      const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume, worktree: agent !== 'shell', name, runner })
+      const worktree = agent !== 'shell' && (extra.worktree ?? true)
+      const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume, worktree, name, runner, cwd: extra.cwd?.trim() || undefined })
       if (wantYolo && !info.yolo) toast(L('Server yolo-nu tanımır: agent adi rejimdə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know yolo: the agent started in normal mode. Restart `pitwall serve`.'))
       if (resume && !info.resumed) toast(L('Server «davam et»-i tanımır: agent yeni söhbətlə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know «continue»: the agent started a new conversation. Restart `pitwall serve`.'))
       return info
@@ -1066,7 +1077,7 @@ function BoardScreen() {
     async (
       agent: AgentId,
       at?: { x: number; y: number },
-      opts: { tab?: string; name?: string; lead?: string; yolo?: boolean; quiet?: boolean } = {},
+      opts: { tab?: string; name?: string; lead?: string; yolo?: boolean; quiet?: boolean; runner?: string; cwd?: string; worktree?: boolean } = {},
     ): Promise<TerminalNode | null> => {
       if (!opts.lead) setLastAgent(agent)
       const tab = opts.tab ?? boardRef.current.meta.active
@@ -1078,7 +1089,7 @@ function BoardScreen() {
           : nextName(currentAtStart.nodes, opts.name ?? agent)
       let info: SessionInfo
       try {
-        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current, cardName)
+        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current, cardName, opts.runner, { cwd: opts.cwd, worktree: opts.worktree })
       } catch (error) {
         // The board tools want the reason, not a toast.
         if (opts.quiet) throw error
@@ -1232,9 +1243,53 @@ function BoardScreen() {
     [update],
   )
 
+  /**
+   * The launcher (D-020, T-164): `count` cards of one agent with its choices.
+   * «Dərhal aç» puts them in free spots; «Lövhəyə qoy» waits for a click on
+   * the board and lines them up from there.
+   */
+  const launchRef = useRef<Launch | null>(null)
+  const launchMany = useCallback(
+    async (l: Launch, at?: { x: number; y: number }) => {
+      setLastAgent(l.agent)
+      const count = Math.max(1, Math.min(MAX_LAUNCH, Math.round(l.count)))
+      const base = l.name?.trim()
+      let last: TerminalNode | null = null
+      // One after another: each card's name counts the ones before it.
+      for (let i = 0; i < count; i += 1) {
+        const name = base ? (count > 1 ? `${base} ${i + 1}` : base) : undefined
+        const spot = at ? { x: at.x + i * (CARD_W + 24), y: at.y } : undefined
+        const made = await spawn(l.agent, spot, { name, yolo: l.yolo, runner: l.runner || undefined, cwd: l.cwd, worktree: l.worktree })
+        if (!made) break
+        last = made
+      }
+      if (last && !at) reveal(last.id)
+    },
+    [reveal, spawn],
+  )
+  const launch = useCallback(
+    (l: Launch, how: 'now' | 'place') => {
+      if (how === 'now') {
+        launchRef.current = null
+        void launchMany(l)
+        return
+      }
+      launchRef.current = l
+      setPlacing(l.agent)
+      setGhost(null)
+    },
+    [launchMany],
+  )
+
   const place = useCallback(
     async (what: Placeable, at?: { x: number; y: number }) => {
       if (what === 'arrow' || isDrawTool(what)) return
+      // Picked in the launcher: its count and choices (T-164).
+      const chosen = launchRef.current
+      if (at && chosen && chosen.agent === what) {
+        await launchMany(chosen, at)
+        return
+      }
       const node =
         what === 'orchestrator'
           ? addOrchestrator(at)
@@ -1245,7 +1300,7 @@ function BoardScreen() {
               : await spawn(what, at)
       if (node && !at) reveal(node.id)
     },
-    [addOrchestrator, addWeb, addNote, spawn, reveal],
+    [addOrchestrator, addWeb, addNote, spawn, reveal, launchMany],
   )
 
   const unpause = useCallback(
@@ -1259,16 +1314,16 @@ function BoardScreen() {
   )
 
   const restart = useCallback(
-    async (nodeId: string, resume = false) => {
+    async (nodeId: string, resume = false, opts: { yolo?: boolean; runner?: string } = {}) => {
       const node = boardRef.current.nodes.find((n) => n.id === nodeId)
       if (!node || !isTerminal(node)) return
       const old = node.data.session
-      const was = old ? sessionsRef.current.get(old)?.runner : undefined
+      const was = opts.runner ?? (old ? sessionsRef.current.get(old)?.runner : undefined)
       if (old && sessionsRef.current.has(old)) await api.close(old).catch(() => undefined)
       unpause(old)
       const grid = estimateGrid(node.width, node.height)
       try {
-        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', yoloRef.current, node.data.name, was)
+        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', opts.yolo ?? yoloRef.current, node.data.name, was)
         markFresh(info.id)
         remember(info)
         patchData(nodeId, { session: info.id })
@@ -2417,6 +2472,24 @@ function BoardScreen() {
     [me.mode, me.name, me.role, sessions, board.nodes],
   )
 
+  // The computers new cards can open on (D-020): the person's runners, then helpers lent to them.
+  const computers = useMemo<Computer[]>(
+    () =>
+      me.mode !== 'server'
+        ? []
+        : membersList.flatMap((m) =>
+            m.runners
+              .filter((r) => m.name === me.name || helpsMe(r, me.name))
+              .map((r) => ({ id: r.id, host: r.host, owner: m.name, ownerDisplay: m.display || m.name, mine: m.name === me.name, agents: r.agents })),
+          ).sort((a, b) => Number(b.mine) - Number(a.mine)),
+    [me.mode, me.name, membersList],
+  )
+  computersRef.current = computers
+  // Folders the launcher offers (T-164): the open project first, then recent ones.
+  const folders = useMemo(() => {
+    const list = [repos?.current?.path, ...(repos?.projects ?? []).map((p) => p.path)].filter((p): p is string => !!p)
+    return [...new Set(list)].slice(0, 8)
+  }, [repos])
   const boardApi = useMemo<BoardApi>(
     () => ({
       sessions,
@@ -2432,6 +2505,7 @@ function BoardScreen() {
       openFile,
       restart: (id) => void restart(id),
       resume: (id) => void restart(id, true),
+      restartWith: (id, opts) => void restart(id, false, opts),
       styleGroup,
       restartAs,
       duplicate: (id) => void duplicate(id),
@@ -2451,9 +2525,10 @@ function BoardScreen() {
       refreshSessions: () => poll.current(),
       me,
       members: membersList,
+      computers,
       canWrite,
     }),
-    [sessions, sessionsKnown, paused, shape, rename, setLayer, setGrants, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run, me, membersList, canWrite],
+    [sessions, sessionsKnown, paused, shape, rename, setLayer, setGrants, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run, me, membersList, computers, canWrite],
   )
 
   // ── workspaces ───────────────────────────────────────────────
@@ -2605,6 +2680,10 @@ function BoardScreen() {
   // ── placing a new card ───────────────────────────────────────
   const [placing, setPlacing] = useState<Placeable | null>(null)
   const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null)
+  // The launcher's choices hold while its agent is being placed.
+  useEffect(() => {
+    if (placing !== launchRef.current?.agent) launchRef.current = null
+  }, [placing])
 
   const pick = useCallback((what: Placeable) => {
     setPlacing((current) => (current === what ? null : what))
@@ -3518,19 +3597,6 @@ function BoardScreen() {
   // ── derived ──────────────────────────────────────────────────
   const active = board.meta.active
   const activeNodes = board.nodes.filter((n) => n.data.tab === active)
-  // The computers new cards can open on (D-020): the person's runners, then helpers lent to them.
-  const computers = useMemo<Computer[]>(
-    () =>
-      me.mode !== 'server'
-        ? []
-        : membersList.flatMap((m) =>
-            m.runners
-              .filter((r) => m.name === me.name || helpsMe(r, me.name))
-              .map((r) => ({ id: r.id, host: r.host, owner: m.name, ownerDisplay: m.display || m.name, mine: m.name === me.name, agents: r.agents })),
-          ).sort((a, b) => Number(b.mine) - Number(a.mine)),
-    [me.mode, me.name, membersList],
-  )
-  computersRef.current = computers
   // Owners on a team board (D-019, T-161): each person's colour, their nodes framed in it, other people's locked here.
   const team = me.mode === 'server'
   const seesAll = me.role === 'root' || me.role === 'admin'
@@ -3841,6 +3907,10 @@ function BoardScreen() {
             computers={computers}
             computer={computer}
             onComputer={setComputer}
+            onLaunch={launch}
+            folders={folders}
+            serverMode={me.mode === 'server'}
+            yolo={yolo}
           />
           <RightToolbar
             onFit={fitAll}
