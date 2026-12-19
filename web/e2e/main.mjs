@@ -3,7 +3,8 @@
 // a Main mark) and the task goes to it with a short brief, once it is ready;
 // the next text goes to the same Main, plainly; Main's spawn_agent starts its
 // agents without prompts too, though YOLO is off at the board, and
-// board_status tells Main its part; a picked card gets the text instead; the
+// board_status tells Main its part; a picked card does not take the text, it
+// still goes to Main (T-203), and @name goes to one card; the
 // Main mark is kept on the board file and after a reload. The CLI Main runs
 // is picked left of the field (T-108): one not installed cannot be picked, a
 // Main already there keeps the tasks, and a new workspace opens a Codex Main.
@@ -16,7 +17,7 @@
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fail, scenario, screenText, sleep, until } from './harness.mjs'
+import { fail, intoTerminal, scenario, screenText, sleep, until } from './harness.mjs'
 
 await scenario(
   'main',
@@ -85,11 +86,19 @@ await scenario(
     if (await page.getByTestId('yolo-chip').count()) fail('YOLO is on at the board: the test means it off')
     step('board_status tells Main its part, and its «ALƏTSİZ» mark goes; Main’s spawn_agent starts «Backend» (Codex) without prompts, though YOLO is off at the board')
 
+    // The bar is Main's (T-203): a picked card, or one with the cursor in it, does not take the text.
     await card('Backend').locator('.card-name').click()
     await say('secilmis-karta')
-    await until('to the picked card', async () => (await screenText(card('Backend'))).includes('secilmis-karta'))
-    if ((await flat('Main')).includes('secilmis-karta')) fail('the text for the picked card went to Main too')
-    step('with a card picked, the text goes to it, not to Main')
+    await until('to Main', async () => (await flat('Main')).includes('secilmis-karta'))
+    await intoTerminal(card('Backend'))
+    await say('kursor-backendde')
+    await until('to Main again', async () => (await flat('Main')).includes('kursor-backendde'))
+    const backendText = await screenText(card('Backend'))
+    if (backendText.includes('secilmis-karta') || backendText.includes('kursor-backendde')) fail('the picked card took the text meant for Main')
+    await say('@backend yalniz-backende')
+    await until('@backend to Backend', async () => (await screenText(card('Backend'))).includes('yalniz-backende'))
+    if ((await flat('Main')).includes('yalniz-backende')) fail('the text for @backend went to Main too')
+    step('with a card picked, or the cursor in it, the text still goes to Main; @backend goes to Backend only')
 
     await until('saved with the mark', async () => {
       const canvas = JSON.parse(readFileSync(board, 'utf8'))

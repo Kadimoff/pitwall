@@ -67,13 +67,13 @@ await scenario('commands', Number(process.env.ORCH_E2E_PORT ?? 7784), async ({ p
   await toastSays('who finished', 'Hazır: shell 1')
   step(`kim bitirdi: «${await lastToast()}»`)
 
-  // A shell's own kill is not taken for a card name: with shell 1 picked, it
-  // goes to shell 1 as text. (With nothing picked, free text opens the main
-  // agent, T-072; that is main.mjs, with a stand-in Claude.)
-  await card('shell 1').locator('.card-name').click()
-  await say('kill 1234')
+  // A shell's own kill is not taken for a card name: «@shell-1 kill 1234» goes
+  // to shell 1 as text. (Free text goes to Main, T-203, opened if there is
+  // none, T-072; that is main.mjs, with a stand-in Claude.)
+  await say('@shell-1 kill 1234')
   await toastSays('kill 1234 goes out as text', 'shell 1-ə göndərildi')
-  step('«kill 1234» is not a card: it goes out as text, to the picked shell 1')
+  if ((await card('shell 1').getAttribute('data-phase')) === 'gone') fail('«kill 1234» ended shell 1')
+  step('«@shell-1 kill 1234» is not a kill of a card: it goes out as text, to shell 1')
 
   // Ctrl+K takes the cursor to the bar, Esc gives it back; a terminal keeps its own Ctrl+K.
   await bar.fill('')

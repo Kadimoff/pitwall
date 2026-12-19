@@ -2604,24 +2604,17 @@ function BoardScreen() {
           if (orchestratorId) {
             targets = wiredTo(orchestratorId)
           } else {
-            // Picked cards first; then the workspace's main agent; then what is wired
-            // to an orchestrator; and with none of them, a main agent is opened (T-072).
-            const selected = b.nodes.filter(isTerminal).filter((n) => n.selected && n.data.tab === tab)
+            // The bar is Main's (T-203): the text goes to the workspace's main agent,
+            // whichever card is picked or has the cursor; one is opened if there is
+            // none (T-072). To one card: @name.
             const main = b.nodes.find((n): n is TerminalNode => isTerminal(n) && !!n.data.main && n.data.tab === tab)
-            const wired = b.nodes
-              .filter(isOrchestrator)
-              .filter((o) => o.data.tab === tab)
-              .flatMap((o) => wiredTo(o.id))
-            if (selected.length) targets = selected
-            else if (main) {
-              if (!isLive(main.data.session)) {
-                toast(L(`«${main.data.name}» işləmir: kartında «Yenidən başlat» bas, sonra yenə yaz`, `«${main.data.name}» is not running: press «Restart» on its card, then write again`), 'info')
-                reveal(main.id)
-                return false
-              }
-              targets = [main]
-            } else if (wired.length) targets = [...new Map(wired.map((card) => [card.id, card])).values()]
-            else return startMainRef.current(command.text)
+            if (!main) return startMainRef.current(command.text)
+            if (!isLive(main.data.session)) {
+              toast(L(`«${main.data.name}» işləmir: kartında «Yenidən başlat» bas, sonra yenə yaz`, `«${main.data.name}» is not running: press «Restart» on its card, then write again`), 'info')
+              reveal(main.id)
+              return false
+            }
+            targets = [main]
           }
           if (targets.length === 0) {
             toast(orchestratorId ? L('Bu orkestratora heç bir agent bağlı deyil', 'No agent is wired to this orchestrator') : L('Kimə? Kart seç, orkestratora bağla və ya @ad yaz', 'To whom? Select a card, wire one to an orchestrator or write @name'), 'info')

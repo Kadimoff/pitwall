@@ -1,6 +1,7 @@
 // The command language of the board's command bar and the orchestrator card:
 //
-//   mətn              → to the cards the command is meant for (wired, selected)
+//   mətn              → from the bar: to the workspace's Main (T-203), opened if
+//                       there is none; from an orchestrator: to the cards wired to it
 //   @ad mətn          → only to the card called «ad» («claude 1» is @claude-1)
 //   ad: mətn          → the same without @ (also «ad, mətn», and «shell-1 mətn»
 //                       for a name with a number in it)
