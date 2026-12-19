@@ -366,6 +366,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/sessions/{id}/input", post(session_input))
         .route("/api/sessions/{id}/signal", post(session_signal))
         .route("/api/sessions/{id}/screen", get(session_screen))
+        .route("/api/sessions/{id}/changes", get(session_changes))
         .route("/api/board", get(read_board).put(write_board))
         .route("/api/files", post(upload_file).layer(DefaultBodyLimit::max(files::MAX_BYTES + 1)))
         .route("/api/files/{name}", get(read_file))
@@ -1955,6 +1956,36 @@ struct CloneRequest {
 
 /// How long a clone may take before the page is told it did not finish.
 const CLONE_WAIT: Duration = Duration::from_secs(600);
+
+/// How long the runner may take to read what a terminal changed.
+const CHANGES_WAIT: Duration = Duration::from_secs(20);
+
+/// `GET /api/sessions/{id}/changes` (D-020, T-171): what the terminal changed
+/// in its folder, read by its runner with git: its branch, how far it is from
+/// the branch it came from, files not committed and its own commits. Whoever
+/// sees the card may look.
+async fn session_changes(State(state): State<Arc<AppState>>, me: Member, UrlPath(id): UrlPath<String>) -> Response {
+    let (live, _) = match session_for(&state, &me, &id, Access::See).await {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    let (Some(runners), Some(remote)) = (&state.runners, live.remote()) else {
+        return reject(StatusCode::NOT_FOUND, "changes are shown for terminals that run on a runner (server mode)");
+    };
+    let Some(conn) = runners.get(&remote.runner) else {
+        return reject(StatusCode::CONFLICT, format!("{} qoşulu deyil: terminalın kompüteri qayıdanda bax", remote.runner));
+    };
+    if !conn.features.iter().any(|f| f == pitwall_proto::FEATURE_CHANGES) {
+        return reject(StatusCode::CONFLICT, format!("{} köhnədir və dəyişiklikləri göstərə bilmir: pitwall-runner-i yenilə", conn.id));
+    }
+    match runners.ask_within(&conn, pitwall_proto::Ask::Changes { sid: id }, CHANGES_WAIT).await {
+        Ok(Answer::Value { value }) => Json(value).into_response(),
+        Ok(Answer::Error { message }) => reject(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Ok(Answer::Dirs { .. }) => reject(StatusCode::BAD_GATEWAY, "the runner answered something else"),
+        Err(runners::AskError::Away) => reject(StatusCode::CONFLICT, format!("{} qoşulu deyil", conn.id)),
+        Err(runners::AskError::Timeout) => reject(StatusCode::GATEWAY_TIMEOUT, "the runner did not answer in 20 s"),
+    }
+}
 
 /// `POST /api/clone {repo, branch?, path, runner?}` (D-020, T-167): the
 /// member's own runner clones a workspace's repo into a folder under their

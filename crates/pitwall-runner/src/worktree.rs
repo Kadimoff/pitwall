@@ -58,6 +58,18 @@ impl Git {
         command
     }
 
+    /// Runs git in `dir`; its whole output, or what it said on stderr.
+    pub(crate) fn raw<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Result<String, String> {
+        let output = self.command(dir).args(args).output().map_err(|err| format!("cannot run git: {err}"))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            let said = String::from_utf8_lossy(&output.stderr);
+            let said: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("hint:")).take(3).collect();
+            Err(if said.is_empty() { format!("git failed ({})", output.status) } else { said.join(" ") })
+        }
+    }
+
     /// Runs git in `dir`; its trimmed output, or what it said on stderr.
     pub(crate) fn run<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Result<String, String> {
         let output = self.command(dir).args(args).output().map_err(|err| format!("cannot run git: {err}"))?;

@@ -9621,3 +9621,244 @@ input[data-bump] {
 .notes-status.is-error {
   color: var(--danger);
 }
+
+/* What a card's terminal changed (T-171): over the card's screen, below its head. */
+.changes {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--glass);
+  color: var(--text);
+  font-size: 12px;
+  backdrop-filter: blur(6px);
+  animation: changes-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes changes-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.changes-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.changes-branch {
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes-base {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.changes-base > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.changes-base .is-ahead {
+  color: var(--ok);
+}
+
+.changes-base .is-behind {
+  color: var(--warn);
+}
+
+.changes-base-name {
+  color: var(--faint);
+}
+
+.changes-tools {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.changes-tools .is-spinning svg {
+  animation: changes-spin 900ms linear infinite;
+}
+
+@keyframes changes-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.changes-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 10px 12px;
+}
+
+.changes-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.changes-count {
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--chip);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.changes-files,
+.changes-commits {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.changes-file,
+.changes-commit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+}
+
+.changes-file:hover,
+.changes-commit:hover {
+  background: var(--chip);
+}
+
+.changes-mark {
+  flex: none;
+  width: 12px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  text-align: center;
+}
+
+.changes-file.is-added .changes-mark,
+.changes-file.is-untracked .changes-mark {
+  color: var(--ok);
+}
+
+.changes-file.is-modified .changes-mark,
+.changes-file.is-renamed .changes-mark {
+  color: var(--warn);
+}
+
+.changes-file.is-deleted .changes-mark,
+.changes-file.is-conflict .changes-mark {
+  color: var(--danger);
+}
+
+.changes-path,
+.changes-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes-subject {
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.changes-staged {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 10.5px;
+}
+
+.changes-lines {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.changes-lines .is-plus {
+  color: var(--ok);
+}
+
+.changes-lines .is-minus {
+  color: var(--danger);
+}
+
+.changes-commit svg {
+  flex: none;
+  color: var(--faint);
+}
+
+.changes-hash {
+  flex: none;
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.changes-meta {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.changes-empty {
+  margin: 4px 6px;
+  color: var(--faint);
+}
+
+.changes-error {
+  margin: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  color: var(--danger-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .changes,
+  .changes-tools .is-spinning svg {
+    animation: none;
+  }
+}

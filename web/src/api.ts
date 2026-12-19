@@ -57,6 +57,27 @@ export type RunnerInfo = {
 /** What `POST /api/clone` answers (T-167). */
 export type CloneResult = { path: string; cloned: boolean }
 
+/** A file changed and not committed in a card's folder (T-171). */
+export type ChangedFile = {
+  path: string
+  status: 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked' | 'conflict'
+  staged: boolean
+  added: number | null
+  removed: number | null
+}
+
+/** What a card's terminal changed in its folder, read by its runner (T-171). */
+export type CardChanges = {
+  path: string
+  branch: string | null
+  head: string | null
+  base: { name: string; ahead: number; behind: number } | null
+  files: ChangedFile[]
+  files_truncated: boolean
+  commits: { hash: string; subject: string; author: string; at_ms: number }[]
+  commits_own: boolean
+}
+
 export type MemberInfo = {
   name: string
   display: string
@@ -291,6 +312,8 @@ export const api = {
   },
   projects: () => call<ProjectListing>('GET', '/api/projects'),
   /** The bottom of a terminal's screen as text (T-068). */
+  /** What the card's terminal changed in its folder (T-171). */
+  changes: (id: string) => call<CardChanges>('GET', `/api/sessions/${encodeURIComponent(id)}/changes`),
   screen: (id: string, lines = 12) => call<{ id: string; text: string }>('GET', `/api/sessions/${encodeURIComponent(id)}/screen?lines=${lines}`),
   usage: (days = 14) => call<UsageReport>('GET', `/api/usage?days=${days}`),
   openProject: (path: string) => call<ProjectInfo>('POST', '/api/projects/open', { path }),

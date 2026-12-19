@@ -94,10 +94,19 @@ pub enum Ask {
         branch: Option<String>,
         path: String,
     },
+    /// What terminal `sid` changed in its folder (D-020, T-171): its branch,
+    /// how far it is from the branch it came from, the files changed and not
+    /// committed, and its own commits. A runner that has it says
+    /// [`FEATURE_CHANGES`] in its hello. Answered with [`Answer::Value`]
+    /// `{path, branch, head, base, files, files_truncated, commits}`.
+    Changes { sid: String },
 }
 
 /// In [`ToServer::Hello`]`.features`: the runner answers [`Ask::Clone`].
 pub const FEATURE_CLONE: &str = "clone";
+
+/// In [`ToServer::Hello`]`.features`: the runner answers [`Ask::Changes`].
+pub const FEATURE_CHANGES: &str = "changes";
 
 /// Whether `repo` is a repository address the runner clones: `https://`,
 /// `http://`, `ssh://`, `git://` or `file://` URLs, `user@host:path`, or an

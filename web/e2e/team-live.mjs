@@ -3,7 +3,8 @@
 // on this computer. It checks who sees and who may type into which terminal,
 // a merged workspace, a runner that drops and comes back, a server restart
 // that the terminals outlive, a card in its own git worktree, and the agent's
-// identity on the task tools (`claude@besir`). The «claude» here is a script
+// identity on the task tools (`claude@besir`), what a card changed in its
+// worktree (T-171). The «claude» here is a script
 // that runs a shell, so no real CLI or account is used.
 //
 //   cargo build -p pitwall-cli -p pitwall-runner && npm --prefix web run build && node web/e2e/team-live.mjs
@@ -199,6 +200,20 @@ try {
   await type(rootToken, c1.id, 'echo root-was-here')
   await until('root typed into Bəşir\'s agent', async () => (await screen(besir, c1.id)).includes('\nroot-was-here'))
   step('an agent card runs in its own worktree on pitwall/besir/…; root may type into an agent card')
+
+  // What the card changed (T-171): its runner reads the worktree with git.
+  const changesOf = (token) => call(token, 'GET', `/api/sessions/${encodeURIComponent(c1.id)}/changes`)
+  const fresh = await changesOf(besir)
+  if (fresh.status !== 200) fail(`changes: ${fresh.status} ${JSON.stringify(fresh.body)}`)
+  if (!fresh.body.branch?.startsWith('pitwall/besir/') || fresh.body.base?.name !== 'main' || fresh.body.base.ahead !== 0 || fresh.body.files.length !== 0) fail(`a fresh card's changes: ${JSON.stringify(fresh.body)}`)
+  await type(besir, c1.id, 'echo salam > qeyd.md && git add qeyd.md && git -c user.name=e2e -c user.email=e2e@example.invalid commit -qm "Kart: qeyd" && echo deyisdi >> README.md && echo committed-$((40+2))')
+  await until('the card committed', async () => (await screen(besir, c1.id)).includes('\ncommitted-42'))
+  const worked = (await changesOf(besir)).body
+  const readme = worked.files?.find((f) => f.path === 'README.md')
+  if (worked.base?.ahead !== 1 || worked.commits?.[0]?.subject !== 'Kart: qeyd' || !worked.commits_own || readme?.status !== 'modified' || readme.added !== 1) fail(`the card's changes after work: ${JSON.stringify(worked)}`)
+  if ((await changesOf(rootToken)).status !== 200) fail('root does not see the card\'s changes')
+  await expectStatus(404, omer, 'GET', `/api/sessions/${encodeURIComponent(c1.id)}/changes`)
+  step('the card\'s changes: its branch is 1 ahead of main with its own commit and README.md +1; root sees them, Ömər (another workspace) gets 404')
 
   const sessionToken = await until('the session token file', async () => existsSync(tokenFile) && readFileSync(tokenFile, 'utf8'))
   if (!sessionToken.startsWith('pitwall_s_')) fail('the agent got no session token')

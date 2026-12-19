@@ -220,7 +220,7 @@ async fn connect(settings: &Settings, local: &Local, terms: &Arc<Terms>, timing:
         home: local.home.as_deref().map(fs::shown).unwrap_or_default(),
         agents: local.lookup.agents(),
         sessions: terms.held(),
-        features: vec![pitwall_proto::FEATURE_CLONE.into()],
+        features: vec![pitwall_proto::FEATURE_CLONE.into(), pitwall_proto::FEATURE_CHANGES.into()],
     };
     if out.send(text(&hello)).await.is_err() {
         return lost(false, "the connection closed");
@@ -353,12 +353,21 @@ async fn handle(message: ToRunner, local: &Local, terms: &Arc<Terms>, out: &mpsc
             let out = out.clone();
             let home = local.home.clone();
             let git = match ask {
-                pitwall_proto::Ask::Clone { .. } => Some(crate::worktree::Git::find(&local.lookup)),
+                pitwall_proto::Ask::Clone { .. } | pitwall_proto::Ask::Changes { .. } => Some(crate::worktree::Git::find(&local.lookup)),
+                _ => None,
+            };
+            // A terminal's folder, for what it changed.
+            let folder = match &ask {
+                pitwall_proto::Ask::Changes { sid } => terms.get(sid).map(|term| term.folder().to_path_buf()),
                 _ => None,
             };
             tokio::spawn(async move {
                 let answer = tokio::task::spawn_blocking(move || match (&ask, git) {
                     (pitwall_proto::Ask::Clone { repo, branch, path }, Some(git)) => crate::clone::answer(git, repo, branch.as_deref(), path, home.as_deref()),
+                    (pitwall_proto::Ask::Changes { sid }, Some(git)) => match folder {
+                        Some(folder) => crate::changes::answer(git, &folder),
+                        None => pitwall_proto::Answer::Error { message: format!("this computer has no terminal {sid}") },
+                    },
                     _ => fs::answer(&ask, home.as_deref()),
                 })
                     .await

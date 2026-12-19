@@ -232,6 +232,20 @@ Bir workspace-də işləyən agentlər bir-birinin nə etdiyini və nə qərar v
 - **Gizlilik.** `/api/docs` (Sənədlər paneli) üzvə yalnız onun olduğu workspace-lərin `Qeydlər/<ws>` qovluqlarını göstərir. Başqasının qeydini oxumaq və yazmaq `404` qaytarır.
 - **Vault zip.** `GET /api/vault.zip` vault-u Obsidian üçün zip kimi verir (paneldəki endirmə düyməsi). Ora yalnız bunlar düşür: `.md`, `.canvas`, şəkillər, PDF və `.obsidian/*.json`. Digər gizli fayllar, linklər və başqa fayllar düşmür. Üzvün görmədiyi workspace-lərin qeydləri də çıxarılır. Hədd: 5000 fayl / 64 MiB, artığına `413` qaytarılır.
 
+### 9c. Kartın dəyişiklikləri (D-020, T-171)
+
+Hər agent kartı öz worktree-sində, öz branch-ında işləyir. Kartın nə etdiyini görmək üçün onun agent nişanına gəl və ya bas, sonra «Dəyişikliklər» seç. Panel kartın ekranının üstündə açılır, açıq qaldıqca 5 saniyədən bir yenilənir, `Esc` və ya × ilə bağlanır. Göstərdikləri:
+- **branch** və son commit;
+- **əsas branch-dan fərq:** neçə commit irəlidə (↑) və geridə (↓) olduğu. Əsas branch bu sıra ilə seçilir: branch-ın upstream-i; yoxdursa, kart worktree-sidirsə, əsas worktree-nin branch-ı (worktree ondan yaradılıb); yoxdursa `origin/HEAD`;
+- **commit olunmamış fayllar** (`git status`): status (A, M, D, R, ?, !), commit üçün hazır olub-olmadığı, `HEAD`-ə görə əlavə və silinən sətirlər. Ən çox 300 fayl göstərilir;
+- **commit-lər:** kartın əsas branch-dan sonrakı öz commit-ləri (ən çox 20). Əsas branch tapılmasa, son 10 commit.
+
+Necə işləyir:
+- Server `GET /api/sessions/{id}/changes` sorğusunu terminalın runner-inə `Ask::Changes {sid}` kimi ötürür. Runner `git`-i terminalın öz qovluğunda işlədir, ona görə yol yoxlaması lazım deyil.
+- Kartı görən hər kəs (yalnız baxa bilən də) dəyişikliklərə baxa bilər, görməyən `404` alır.
+- Runner qoşulu deyilsə və ya köhnədirsə (hello-da `changes` xüsusiyyəti yoxdursa), server `409` qaytarır və pitwall-runner-i yeniləməyi deyir. Qovluq git repo-su deyilsə, cavab `422` olur.
+- Yerli rejimdə bu bölmə yoxdur (`404`): orada kartlar worktree-siz, layihə qovluğunda açılır.
+
 ## 10. Deploy (T-145)
 
 - `Dockerfile` (multi-stage) əvvəl `npm --prefix web ci && npm run build` edir, sonra `cargo build --release -p pitwall-cli`. Son image: `debian:stable-slim` + `git` + binar.

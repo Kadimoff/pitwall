@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal, type IMarker } from '@xterm/xterm'
-import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, History, KeyRound, Laptop, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, GitBranch, History, KeyRound, Laptop, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X, Zap } from 'lucide-react'
 import { agentOf, useCatalog } from '../agents'
 import { api, sessionSocketUrl } from '../api'
 import { MIN_H, MIN_W, type TerminalNode } from '../board'
@@ -12,6 +12,7 @@ import { asksPerson, bottomLines } from '../status'
 import { useRenameRequest } from '../rename'
 import { cleanOutput, LONG_LINES, LONG_MS, onSent } from '../output'
 import { OutputViewer } from './OutputViewer'
+import { ChangesPanel } from './ChangesPanel'
 import { PixelKitty, phaseToKittyState } from './PixelKitty'
 import '../kitty-agent.css'
 import { cancel, useHeldFor } from '../held'
@@ -63,8 +64,9 @@ const MENU_CLOSE_MS = 320
  * thing a card can do with its agent: restart (with or without yolo),
  * continue the last conversation, duplicate, another agent, another computer.
  * On a card one may only watch, it says whose it is and where it runs.
+ * On a runner, anyone who sees the card may open what it changed (T-171).
  */
-function AgentMenu({ id, current, info, writable }: { id: string; current: TerminalNode['data']['agent']; info?: SessionInfo; writable: boolean }) {
+function AgentMenu({ id, current, info, writable, onChanges }: { id: string; current: TerminalNode['data']['agent']; info?: SessionInfo; writable: boolean; onChanges?: () => void }) {
   const board = useBoardApi()
   const agent = agentOf(current)
   const catalog = useCatalog()
@@ -165,6 +167,16 @@ function AgentMenu({ id, current, info, writable }: { id: string; current: Termi
               </span>
             )}
           </div>
+          {server && info?.runner && onChanges && (
+            <ul className="agent-actions" role="menu" aria-label={L('Kod', 'Code')}>
+              <li>
+                <button type="button" role="menuitem" onClick={act(onChanges)} data-testid="agent-act-changes">
+                  <GitBranch size={13} /> {L('Dəyişikliklər', 'Changes')}
+                  <span className="agent-list-hint">{L('branch, fayllar, commit-lər', 'branch, files, commits')}</span>
+                </button>
+              </li>
+            </ul>
+          )}
           {!writable ? (
             <p className="agent-pop-note" data-testid="agent-pop-readonly">
               {owner ? L(`${owner}-in kartıdır: yalnız baxa bilərsən.`, `${owner}’s card: you can only watch.`) : L('Bu karta yalnız baxa bilərsən.', 'You can only watch this card.')}
@@ -292,6 +304,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
   useRenameRequest(id, () => setEditing(true))
   const [confirmClose, setConfirmClose] = useState(false)
   const [grantsOpen, setGrantsOpen] = useState(false)
+  const [changesOpen, setChangesOpen] = useState(false)
 
   // The output viewer (T-075): a mark where the last line was sent; a long
   // answer after it offers «Çıxışı gör».
@@ -620,7 +633,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
         }}
       >
         <header className="card-head card-drag">
-          <AgentMenu id={id} current={data.agent} info={info} writable={canWrite && !data.theirs} />
+          <AgentMenu id={id} current={data.agent} info={info} writable={canWrite && !data.theirs} onChanges={() => setChangesOpen(true)} />
           <PixelKitty
             state={phaseToKittyState(phase)}
             size={26}
@@ -839,6 +852,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
             {L('Çıxışı gör', 'See the output')}
           </button>
         )}
+        {changesOpen && data.session && <ChangesPanel session={data.session} onClose={() => setChangesOpen(false)} />}
         {viewing !== null && <OutputViewer name={data.name} text={viewing} onReply={reply} onClose={() => setViewing(null)} />}
         {board.linking && <LinkCover hub={board.linking} card={id} tab={data.tab} />}
         {(phase === 'exited' || phase === 'gone') && (

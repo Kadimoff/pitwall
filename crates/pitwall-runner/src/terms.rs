@@ -66,6 +66,8 @@ pub struct Term {
     agent: String,
     /// The `PITWALL_TOKEN` it was started with, for `Hello` after a reconnect.
     token: String,
+    /// The folder it runs in: its worktree, or the folder it was opened in.
+    folder: PathBuf,
     started_ms: u64,
     pid: Option<u32>,
     /// `None` once stopped: dropping the session ends the process.
@@ -77,6 +79,11 @@ pub struct Term {
 impl Term {
     pub fn pid(&self) -> Option<u32> {
         self.pid
+    }
+
+    /// The folder it runs in.
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     pub fn write(&self, bytes: &[u8]) -> Result<(), String> {
@@ -220,6 +227,7 @@ impl Terms {
     }
 
     fn spawn(&self, spec: &StartSpec, program: pitwall_pty::Program, cwd: PathBuf, local: &Local) -> Result<Arc<Term>, String> {
+        let folder = cwd.clone();
         let pty_spec = Spec {
             program,
             cwd,
@@ -238,6 +246,7 @@ impl Terms {
         let term = Arc::new(Term {
             sid: spec.sid.clone(),
             agent: spec.agent.clone(),
+            folder,
             token,
             started_ms: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64),
             pid: session.pid(),

@@ -233,9 +233,14 @@ impl FakeRunner {
 
     /// A runner on `host` with `token`, holding `sessions`, said hello and was welcomed.
     async fn connect(port: u16, token: &str, host: &str, sessions: Value) -> FakeRunner {
+        Self::connect_with(port, token, host, sessions, &[]).await
+    }
+
+    /// [`FakeRunner::connect`], saying it has `features` too.
+    async fn connect_with(port: u16, token: &str, host: &str, sessions: Value, features: &[&str]) -> FakeRunner {
         let ws = Self::dial(port, token).await.expect("the runner is let in");
         let mut runner = FakeRunner { ws };
-        let hello = json!({ "t": "hello", "proto": 1, "host": host, "os": "linux", "home": "/home/me", "agents": ["claude"], "sessions": sessions });
+        let hello = json!({ "t": "hello", "proto": 1, "host": host, "os": "linux", "home": "/home/me", "agents": ["claude"], "sessions": sessions, "features": features });
         runner.say(hello).await;
         let welcome = runner.text().await;
         assert_eq!(welcome["t"], "welcome", "{welcome}");
@@ -870,4 +875,49 @@ async fn a_renewed_token_cuts_the_runner_off_and_its_terminals_wait_for_the_new_
     server.wait_for(&new, &sid, |s| s["online"] == true).await;
     assert!(laptop.quiet().await, "a terminal the server knows is not replayed");
     assert_eq!(server.mcp_status(&token).await, 200);
+}
+
+#[tokio::test]
+async fn whoever_sees_a_card_sees_what_its_terminal_changed() {
+    let server = start().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omar = server.add("omar", "Ömər").await;
+    let mut laptop = FakeRunner::connect_with(server.port(), &besir, "laptop", json!([]), &["clone", "changes"]).await;
+    let (sid, _) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+
+    // The runner reads the terminal's folder; the server passes its answer on.
+    let changes = json!({ "path": "/home/besir/app", "branch": "pitwall/besir/kart", "head": "abc1234",
+        "base": { "name": "main", "ahead": 2, "behind": 0 }, "files": [], "files_truncated": false, "commits": [], "commits_own": true });
+    let answer = async {
+        let ask = laptop.text().await;
+        assert_eq!(ask["t"], "ask", "{ask}");
+        assert_eq!(ask["ask"], json!({ "kind": "changes", "sid": sid }));
+        laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": changes } })).await;
+    };
+    let path = format!("/api/sessions/{sid}/changes");
+    let (_, reply) = tokio::join!(answer, server.get(&path, Some(&besir)));
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(reply.body, changes);
+
+    // Root sees every card; what the runner cannot read comes back as its message.
+    let answer = async {
+        let ask = laptop.text().await;
+        laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "error", "message": "/x is not in a git repository" } })).await;
+    };
+    let (_, reply) = tokio::join!(answer, server.get(&path, Some(ROOT_TOKEN)));
+    assert_eq!(reply.status, 422, "{}", reply.text);
+    assert!(reply.text.contains("not in a git repository"), "{}", reply.text);
+
+    // Ömər does not see the card: there is nothing to look at, and the runner is not asked.
+    assert_eq!(server.get(&path, Some(&omar)).await.status, 404);
+    assert!(laptop.quiet().await);
+
+    // A runner from before T-171 cannot say: update it.
+    drop(laptop);
+    let mut old = FakeRunner::connect(server.port(), &besir, "desk", json!([])).await;
+    let (old_sid, _) = server.start_on(&mut old, &besir, "/home/besir/app").await;
+    let reply = server.get(&format!("/api/sessions/{old_sid}/changes"), Some(&besir)).await;
+    assert_eq!(reply.status, 409, "{}", reply.text);
+    assert!(reply.text.contains("pitwall-runner-i yenilə"), "{}", reply.text);
 }
