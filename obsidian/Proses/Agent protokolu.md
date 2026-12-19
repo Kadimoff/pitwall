@@ -33,6 +33,7 @@ Diaqram: [[İş axını.canvas]]
 | «T-004-ü götür» | istənilən agent | `claim_task {id}` → işləmək → `finish_task` |
 | «review-ları yoxla» | reviewer | `list_tasks {status: review}` → `get_task {id}` → `review_task` |
 | «… üçün tapşırıqlar yarat» | planner | `create_task` (hər tapşırıq üçün bir dəfə) |
+| «T-00X-i ləğv et» | planner | `cancel_task {id, reason}` (yalnız todo) |
 | «tapşırıqlara bax», «vəziyyət nədir» | istənilən agent | `list_tasks`, `get_task {id}` |
 
 ## 1. Götürmək: `claim_task`
@@ -40,7 +41,7 @@ Diaqram: [[İş axını.canvas]]
 - Seçimi server edir:
   - `status: todo`;
   - `owner` sənin adındır, və ya `owner` boşdur və `role` sənin rollarından biridir;
-  - `depends_on`-dakı bütün tapşırıqlar `done`-dır;
+  - `depends_on`-dakı bütün tapşırıqlar `done` və ya `cancelled`-dır;
   - `files` siyahısı başqa `in_progress` tapşırığın `files`-ı ilə üst-üstə düşmür;
   - bir neçə uyğun tapşırıq olanda ID-si ən kiçik olan seçilir.
 - Cavab tapşırığın tam mətnidir. Ayrıca fayl oxumağa ehtiyac yoxdur.
@@ -69,6 +70,12 @@ Server statusu `review` edir, `updated`-i yeniləyir və jurnala sətir yazır. 
 4. Çatışmazlıq varsa: `review_task {id, verdict: "reject", note: "<nə çatışmır>"}`. `note` məcburidir. Server statusu `todo` edir, `claimed_by`-ı boşaldır (`owner` qalır) və qeydi «Review» bölməsinə yazır.
 
 İnsan da yoxlaya bilər: Obsidian-da və ya lövhənin tapşırıqlar panelində ([[T-015]]-dən sonra).
+
+### Ləğv: `cancel_task` (D-021)
+Lazım olmayan tapşırıq silinmir, ləğv edilir: status `cancelled` olur, səbəb «Review» bölməsinə yazılır, jurnala sətir düşür.
+- Planner yalnız heç kimin götürmədiyi (todo) tapşırığı `cancel_task {id, reason}` ilə ləğv edir. Səbəb məcburidir, məsələn «T-161 bu işi gördü».
+- Götürülmüş və ya review-dakı tapşırığı yalnız insan lövhənin tapşırıqlar panelindən ləğv edir. Server rejimində bunu root və adminlər edir.
+- Ləğv edilmiş tapşırığı heç kim götürmür. Ondan asılı tapşırıqlar isə götürülə bilir: `depends_on`-da bitmiş sayılır.
 
 ## 5. Yaratmaq: `create_task` (yalnız planner)
 `create_task` ilə hər tapşırıq üçün bunları ver: `title`, `role`, `owner?`, `files`, `depends_on`, `phase?`, `task`, `criteria`, `context`. ID-ni, tarixləri və faylın formatını ([[Tapşırıq formatı]]) server təyin edir.

@@ -58,6 +58,7 @@ pub fn tools_for(role: Role) -> &'static [&'static str] {
     match role {
         Role::Planner => &[
             "create_task",
+            "cancel_task",
             "list_tasks",
             "get_task",
             "board_status",
@@ -403,7 +404,7 @@ mod tests {
             roles: roles.to_vec(),
         };
         let planner = agent(&[Role::Planner]);
-        assert!(planner.may_use("create_task") && planner.may_use("list_tasks"));
+        assert!(planner.may_use("create_task") && planner.may_use("list_tasks") && planner.may_use("cancel_task"));
         assert!(!planner.may_use("review_task") && !planner.may_use("claim_task"));
         let reviewer = agent(&[Role::Reviewer]);
         assert!(reviewer.may_use("review_task") && !reviewer.may_use("finish_task"));

@@ -6172,6 +6172,10 @@ button {
   --status: var(--ok);
 }
 
+.status-cancelled {
+  --status: var(--faint);
+}
+
 .col-dot {
   background: var(--status);
 }
@@ -6479,6 +6483,50 @@ button {
 .task-error {
   color: var(--danger);
   font-size: 12px;
+}
+
+/* Cancelling a task not done yet (D-021): a quiet button, then the reason. */
+.task-cancel {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.task-cancel .button {
+  color: var(--muted);
+}
+
+.task-cancel .button:hover {
+  color: var(--danger);
+}
+
+/* Cancelled tasks: folded away under the columns, dimmed. */
+.tasks-cancelled {
+  flex: none;
+  margin: 0 12px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.tasks-cancelled > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tasks-cancelled .kanban-list {
+  max-height: 220px;
+  opacity: 0.6;
+}
+
+.tasks-cancelled .task-title {
+  text-decoration: line-through;
+  text-decoration-color: var(--faint);
 }
 
 /* The person's decision on a task in review. */

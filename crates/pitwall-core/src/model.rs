@@ -10,6 +10,9 @@ pub enum Status {
     InProgress,
     Review,
     Done,
+    /// Dropped, with a reason (D-021): nobody takes it, and a task that
+    /// depends on it may go ahead.
+    Cancelled,
 }
 
 impl Status {
@@ -19,7 +22,14 @@ impl Status {
             Self::InProgress => "in_progress",
             Self::Review => "review",
             Self::Done => "done",
+            Self::Cancelled => "cancelled",
         }
+    }
+
+    /// Finished one way or the other: a dependency in this status no longer
+    /// holds anyone up.
+    pub fn is_settled(self) -> bool {
+        matches!(self, Self::Done | Self::Cancelled)
     }
 }
 

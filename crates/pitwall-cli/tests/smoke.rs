@@ -211,6 +211,7 @@ async fn three_agents_on_one_board() {
     let all = [
         "ask_human",
         "board_status",
+        "cancel_task",
         "card_changes",
         "claim_task",
         "create_task",

@@ -38,7 +38,7 @@ Pitwall kodlaşdırma agentlərinin CLI-larını (Claude Code `claude`, Antigrav
 | **Orkestrator** | Agentləri bir-birinə bağlayan kart. Ona naqillə bağlı agentlər bir komandadır. Əmr orkestratordan bütün bağlı agentlərə gedir. |
 | **Naqil** | Kart ilə orkestrator arasındakı xətt. İş axını naqillər boyu gedir. |
 | **Workspace** | Lövhənin tabı. Hər workspace-in öz kartları və öz tapşırıqları var. Azərbaycanca interfeysdə də yalnız bu termin işlədilir, «iş sahəsi» yox (T-117, S-75). |
-| **Tapşırıq** | `obsidian/Tapşırıqlar/T-XXX.md` faylı. Statusu `todo → in_progress → review → done` ardıcıllığı ilə dəyişir. |
+| **Tapşırıq** | `obsidian/Tapşırıqlar/T-XXX.md` faylı. Statusu `todo → in_progress → review → done` ardıcıllığı ilə dəyişir. Lazım olmayan tapşırıq `cancelled` olur. |
 | **Vault** | `obsidian/` qovluğu: plan, qərarlar, tapşırıqlar, jurnal. Obsidian ilə də açılır. |
 | **Əsas (lider) agent** | Lövhə alətləri olan agent: komandanı özü yaradır, işi paylayır və sənə yalnız qərar lazım olanda sual verir. |
 
@@ -621,6 +621,7 @@ todo ──claim_task──▶ in_progress ──finish_task──▶ review ─
   ▲                                                  │
   └──────────────── review_task(reject, qeyd) ◀──────┘
 ```
+- **Ləğv (D-021).** Bitməmiş tapşırıq səbəblə `cancelled` olur. İnsan bunu lövhədən istənilən statusda edir (server rejimində root və adminlər). Planner isə yalnız todo-nu `cancel_task` ilə ləğv edir. Ləğv edilmiş tapşırığı heç kim götürmür, `depends_on`-da bitmiş sayılır, paneldə sütunların altında «Ləğv edilmiş» kimi qatlanır. API: `POST /api/tasks/{id}/cancel {reason}`. Lövhənin öz `Origin`-i tələb olunur.
 - Hər keçid günün jurnal faylına (`obsidian/Jurnal/<YYYY-MM-DD>.md`, «Agent qeydləri» bölməsinə) avtomatik yazılır.
 - Agent öz işini review edə bilməz. Agentin işini insan lövhədən və ya `reviewer` rollu başqa agent qəbul edir.
 
@@ -855,6 +856,7 @@ Bütün `/api/*` marşrutları və `/ws/term` yalnız lövhənin öz səhifəsin
 | `claim_task {id?}` | Tapşırığı götürür. Id verilməsə, götürə biləcəyin ən kiçik ID-li tapşırığı öz workspace-indən götürür. |
 | `finish_task {id, result, met}` | Nəticəni yazır, yerinə yetirilən meyarları işarələyir, tapşırığı review-a keçirir |
 | `review_task {id, verdict, note}` | `approve` tapşırığı done edir, `reject` todo-ya qaytarır. Öz işini review etmək olmur. |
+| `cancel_task {id, reason}` | Yalnız planner. Todo tapşırığı səbəblə ləğv edir (`cancelled`). |
 
 **Lövhə alətləri** yalnız server lövhə ilə işləyəndə verilir:
 

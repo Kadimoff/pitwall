@@ -202,6 +202,28 @@ await scenario(
     await shot('4-approved.png')
     step(`«Qəbul et» moved the task to «Bitib» in ${took} ms, with the note`)
 
+    // D-021 (T-183): the person cancels a task not done yet, with a reason; it folds away.
+    await mcp('create_task', task('Köhnə fikir', 'backend'))
+    await until('T-003 to do', async () => (await card('T-003').getAttribute('data-status')) === 'todo')
+    await card('T-003').click()
+    await page.getByTestId('task-cancel').click()
+    if (await page.getByTestId('task-cancel-confirm').isEnabled()) fail('a task can be cancelled without a reason')
+    await page.getByTestId('task-cancel-reason').fill('T-002 bu işi görür')
+    await page.getByTestId('task-cancel-confirm').click()
+    await until('cancel form gone', async () => (await page.getByTestId('task-cancel-form').count()) === 0)
+    if (!(await page.locator('.task-status').innerText()).includes('ləğv edildi')) fail('the task does not say it is cancelled')
+    await page.keyboard.press('Escape')
+    await until('cancelled folded away', async () => (await page.getByTestId('tasks-cancelled').count()) === 1)
+    if ((await column('todo').locator('[data-id="T-003"]').count()) !== 0) fail('a cancelled task is still in «Görüləcək»')
+    await page.getByTestId('tasks-cancelled').locator('summary').click()
+    await card('T-003').waitFor()
+    const cancelled = await mcp('get_task', { id: 'T-003' })
+    if (!JSON.stringify(cancelled).includes('insan: ləğv edildi — T-002 bu işi görür')) fail('the reason is not in the task')
+    const refusal = await mcp('claim_task', { id: 'T-003' }, { refused: true })
+    if (!refusal.includes('cancelled')) fail(`claiming a cancelled task said: ${refusal}`)
+    await shot('5-cancelled.png')
+    step('«Tapşırığı ləğv et» needs a reason; the task folds into «Ləğv edilmiş» and nobody can claim it')
+
     await sleep(200)
   },
   { tasks: true },

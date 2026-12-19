@@ -375,6 +375,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/tasks", get(list_tasks))
         .route("/api/tasks/{id}", get(read_task))
         .route("/api/tasks/{id}/review", post(review_task))
+        .route("/api/tasks/{id}/cancel", post(cancel_task))
         .route("/api/usage", get(usage_report))
         .route("/api/speech", get(speech_status).post(speech_text).layer(DefaultBodyLimit::max(speech::MAX_BYTES + 1)))
         .route("/api/projects", get(projects_list).delete(project_close))
@@ -2239,6 +2240,54 @@ async fn review_task(
             reject(status, err.to_string())
         }
         Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot review the task: {err}")),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CancelBody {
+    reason: String,
+}
+
+/// The person at the board cancels a task (D-021): any task not done yet,
+/// with a reason. Like a review it needs the board's own `Origin`; in server
+/// mode only root and admins may, as they run the team's tasks.
+async fn cancel_task(
+    State(state): State<Arc<AppState>>,
+    me: Member,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    body: Result<Json<CancelBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    if !headers.contains_key(header::ORIGIN) {
+        return reject(StatusCode::FORBIDDEN, "cancelling comes from the board's own page");
+    }
+    if !me.sees_all() {
+        return reject(StatusCode::FORBIDDEN, "only root and admins cancel tasks");
+    }
+    let Some(vault) = state.tasks.clone() else {
+        return no_tasks();
+    };
+    let reason = match body {
+        Ok(Json(CancelBody { reason })) => reason,
+        Err(err) => return reject(StatusCode::UNPROCESSABLE_ENTITY, err.body_text()),
+    };
+    match tokio::task::spawn_blocking(move || vault.cancel(&Actor::Human, &id, &reason)).await {
+        Ok(Ok(task)) => Json(TaskText {
+            text: task.text(),
+            meta: task.meta,
+        })
+        .into_response(),
+        Ok(Err(err)) => {
+            let status = match &err {
+                pitwall_core::Error::NotFound(_) => StatusCode::NOT_FOUND,
+                pitwall_core::Error::WrongStatus { .. } => StatusCode::CONFLICT,
+                pitwall_core::Error::InvalidInput(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                pitwall_core::Error::Forbidden(_) => StatusCode::FORBIDDEN,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            reject(status, err.to_string())
+        }
+        Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot cancel the task: {err}")),
     }
 }
 

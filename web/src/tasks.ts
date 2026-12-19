@@ -3,7 +3,7 @@
 import type { TaskMeta, TaskStatus } from './api'
 import { L } from './i18n'
 
-export const COLUMNS: { status: TaskStatus; label: string }[] = [
+export const COLUMNS: { status: Exclude<TaskStatus, 'cancelled'>; label: string }[] = [
   { status: 'todo', label: L('Görüləcək', 'To do') },
   { status: 'in_progress', label: L('İşdə', 'In progress') },
   { status: 'review', label: 'Review' },
@@ -15,6 +15,12 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   in_progress: L('işdə', 'in progress'),
   review: 'review',
   done: L('bitib', 'done'),
+  cancelled: L('ləğv edildi', 'cancelled'),
+}
+
+/** Done or cancelled: a dependency in either no longer holds anyone up. */
+export function settled(status: TaskStatus | undefined): boolean {
+  return status === 'done' || status === 'cancelled'
 }
 
 /**
@@ -40,7 +46,7 @@ export function takeCommand(id: string): string {
 
 /** Tasks a task waits on that are not done yet. */
 export function waitingOn(task: TaskMeta, all: readonly TaskMeta[]): string[] {
-  return task.depends_on.filter((id) => all.find((t) => t.id === id)?.status !== 'done')
+  return task.depends_on.filter((id) => !settled(all.find((t) => t.id === id)?.status))
 }
 
 /** Same list, same order and same states: nothing to redraw. */

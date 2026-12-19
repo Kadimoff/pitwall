@@ -77,6 +77,7 @@ enum StatusArg {
     InProgress,
     Review,
     Done,
+    Cancelled,
 }
 
 impl From<StatusArg> for Status {
@@ -86,6 +87,7 @@ impl From<StatusArg> for Status {
             StatusArg::InProgress => Self::InProgress,
             StatusArg::Review => Self::Review,
             StatusArg::Done => Self::Done,
+            StatusArg::Cancelled => Self::Cancelled,
         }
     }
 }
@@ -187,6 +189,14 @@ struct ReviewTaskArgs {
     verdict: VerdictArg,
     /// Required to reject: what is missing. Optional when approving.
     note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct CancelTaskArgs {
+    /// Task ID, e.g. T-001.
+    id: String,
+    /// Why it is dropped, e.g. «T-161 did this work». Required.
+    reason: String,
 }
 
 type ToolResult = Result<String, String>;
@@ -418,6 +428,18 @@ impl TaskTools {
         let actor = agent.actor();
         let task = blocking(move || vault.review(&actor, &args.id, verdict)).await?;
         tracing::info!(agent = %agent.name, id = %task.meta.id, status = %task.meta.status, "task reviewed");
+        Ok(task.meta.line())
+    }
+
+    #[tool(
+        description = "Cancel a task nobody has taken yet (todo), with the reason: it is no longer needed, or another task did its work. Nobody can take it after that, and tasks that depend on it may go ahead. A task already taken or in review only the person cancels.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    async fn cancel_task(&self, Caller(agent): Caller, Parameters(args): Parameters<CancelTaskArgs>) -> ToolResult {
+        let vault = Arc::clone(&self.vault);
+        let actor = agent.actor();
+        let task = blocking(move || vault.cancel(&actor, &args.id, &args.reason)).await?;
+        tracing::info!(agent = %agent.name, id = %task.meta.id, "task cancelled");
         Ok(task.meta.line())
     }
 }

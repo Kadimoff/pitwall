@@ -237,3 +237,40 @@ async fn a_review_needs_a_task_in_review() {
     let without = start(false).await;
     assert_eq!(review(&without, "T-001", body, Some(&without.base)).await.0, 404);
 }
+
+async fn cancel(server: &Server, id: &str, body: Value, origin: Option<&str>) -> (u16, String) {
+    let mut request = reqwest::Client::new()
+        .post(format!("{}/api/tasks/{id}/cancel", server.base))
+        .header("content-type", "application/json")
+        .body(body.to_string());
+    if let Some(origin) = origin {
+        request = request.header("origin", origin);
+    }
+    let response = request.send().await.unwrap();
+    (response.status().as_u16(), response.text().await.unwrap())
+}
+
+#[tokio::test]
+async fn the_person_at_the_board_cancels_a_task_with_a_reason() {
+    let server = start(true).await;
+    let id = in_review(&server, "Lazım deyil");
+    let body = serde_json::json!({"reason": "T-161 bu işi gördü"});
+    // Only from the board's own page, and only with a reason.
+    assert_eq!(cancel(&server, &id, body.clone(), None).await.0, 403);
+    assert_eq!(cancel(&server, &id, serde_json::json!({"reason": " "}), Some(&server.base)).await.0, 422);
+    assert_eq!(cancel(&server, &id, serde_json::json!({}), Some(&server.base)).await.0, 422);
+
+    let (status, text) = cancel(&server, &id, body.clone(), Some(&server.base)).await;
+    assert_eq!(status, 200, "{text}");
+    let task = json(&text);
+    assert_eq!(task["status"], "cancelled");
+    assert!(task["text"].as_str().unwrap().contains("- 2026-12-15 · insan: ləğv edildi — T-161 bu işi gördü"), "{text}");
+    let journal = std::fs::read_to_string(server.journal.path().join("2026-12-15.md")).unwrap();
+    assert!(journal.contains(&format!("· insan · {id} → cancelled")), "{journal}");
+
+    // The list says so, and a cancelled task cannot be cancelled again.
+    let (_, list) = get(&format!("{}/api/tasks", server.base)).await;
+    assert!(json(&list)["tasks"].as_array().unwrap().iter().any(|t| t["id"] == id.as_str() && t["status"] == "cancelled"), "{list}");
+    assert_eq!(cancel(&server, &id, body.clone(), Some(&server.base)).await.0, 409);
+    assert_eq!(cancel(&server, "T-999", body, Some(&server.base)).await.0, 404);
+}

@@ -1202,3 +1202,24 @@ async fn the_members_list_says_each_runners_version() {
     let besir_row = list.body.as_array().unwrap().iter().find(|m| m["name"] == "besir").unwrap();
     assert_eq!(besir_row["runners"][0]["version"], "9.8.7-test", "from its User-Agent: {}", list.text);
 }
+
+#[tokio::test]
+async fn only_root_and_admins_cancel_a_task() {
+    let server = start_with_vault().await;
+    let tasks = server.data.path().join("vault/obsidian/Tapşırıqlar");
+    std::fs::write(
+        tasks.join("T-001.md"),
+        "---\nid: T-001\ntitle: Köhnə\nstatus: todo\nrole: backend\nowner: \nclaimed_by: \nfiles: [\"src/**\"]\ndepends_on: []\nphase: \ncreated: 2026-12-19\nupdated: 2026-12-19\ntags: [tapşırıq]\n---\n## Tapşırıq\nKöhnə.\n\n## Meyar\n- [ ] işləyir\n\n## Kontekst\n\n\n## Nəticə\n\n\n## Review\n\n",
+    )
+    .unwrap();
+    let besir = server.add("besir", "Bəşir").await;
+    let body = json!({ "reason": "artıq lazım deyil" });
+    let page = [("origin", ORIGIN)];
+    let refused = server.send("POST", "/api/tasks/T-001/cancel", Some(&besir), Some(body.clone()), &page).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert!(std::fs::read_to_string(tasks.join("T-001.md")).unwrap().contains("status: todo"));
+
+    let done = server.send("POST", "/api/tasks/T-001/cancel", Some(ROOT_TOKEN), Some(body), &page).await;
+    assert_eq!(done.status, 200, "{}", done.text);
+    assert_eq!(done.body["status"], "cancelled");
+}

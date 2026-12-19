@@ -94,7 +94,7 @@ export type CreatedMember = { name: string; token: string }
 export type DirEntry = { name: string; path: string; git: boolean }
 export type DirListing = { path: string; parent: string | null; dirs: DirEntry[]; truncated?: boolean }
 
-export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'done'
+export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'done' | 'cancelled'
 
 /** A task's frontmatter, as `GET /api/tasks` gives it (T-014). */
 export type TaskMeta = {
@@ -326,6 +326,8 @@ export const api = {
   /** The person at the board approves a task in review, or sends it back with a reason. */
   review: (id: string, verdict: { verdict: 'approve'; note?: string } | { verdict: 'reject'; reason: string }) =>
     call<TaskText>('POST', `/api/tasks/${encodeURIComponent(id)}/review`, verdict),
+  /** The person cancels a task not done yet, with the reason (D-021). */
+  cancelTask: (id: string, reason: string) => call<TaskText>('POST', `/api/tasks/${encodeURIComponent(id)}/cancel`, { reason }),
   /** Board tools agents called; waits up to 20 s for one. */
   desk: (signal?: AbortSignal) => call<{ asks: DeskAsk[] }>('GET', '/api/desk', undefined, false, signal),
   deskAnswer: (id: number, ok: boolean, text: string) => call<void>('POST', `/api/desk/${id}`, { ok, text }),

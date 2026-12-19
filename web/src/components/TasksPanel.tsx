@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Check, Clock3, Copy, ListChecks, Send, Undo2, X } from 'lucide-react'
+import { ArrowLeft, Ban, Check, Clock3, Copy, ListChecks, Send, Undo2, X } from 'lucide-react'
 import { agentOf, knownAgent } from '../agents'
 import { api, describe, type TaskMeta, type TaskText } from '../api'
 import type { TerminalNode } from '../board'
-import { COLUMNS, STATUS_LABEL, body, byId, takeCommand, waitingOn } from '../tasks'
+import { COLUMNS, STATUS_LABEL, body, byId, settled, takeCommand, waitingOn } from '../tasks'
 import { L, lang } from '../i18n'
 import { usePanelWidth } from './PanelResize'
 
@@ -147,6 +147,8 @@ function Detail({
   onBack,
   onGive,
   onDecided,
+  canCancel,
+  onCancelled,
 }: {
   id: string
   all: TaskMeta[]
@@ -155,6 +157,8 @@ function Detail({
   onBack: () => void
   onGive: (card: TerminalNode, text: string) => Promise<boolean>
   onDecided: (id: string, approved: boolean) => void
+  canCancel: boolean
+  onCancelled: (id: string) => void
 }) {
   const [task, setTask] = useState<TaskText | null>(null)
   const [error, setError] = useState('')
@@ -233,9 +237,10 @@ function Detail({
               <dt>{L('Əvvəl', 'After')}</dt>
               <dd className="task-files">
                 {meta.depends_on.map((dep) => {
-                  const done = all.find((t) => t.id === dep)?.status === 'done'
+                  const status = all.find((t) => t.id === dep)?.status
+                  const done = settled(status)
                   return (
-                    <code key={dep} className={done ? 'is-done' : 'is-waiting'} title={done ? L('bitib', 'done') : L('hələ bitməyib', 'not done yet')}>
+                    <code key={dep} className={done ? 'is-done' : 'is-waiting'} title={done ? STATUS_LABEL[status!] : L('hələ bitməyib', 'not done yet')}>
                       {dep}
                     </code>
                   )
@@ -262,6 +267,15 @@ function Detail({
           onDone={(updated, approved) => {
             setTask(updated)
             onDecided(id, approved)
+          }}
+        />
+      )}
+      {canCancel && meta && !settled(meta.status) && task && (
+        <CancelTask
+          id={id}
+          onDone={(updated) => {
+            setTask(updated)
+            onCancelled(id)
           }}
         />
       )}
@@ -362,7 +376,67 @@ function Decide({ id, onDone }: { id: string; onDone: (task: TaskText, approved:
   )
 }
 
-const EMPTY_COLUMN: Record<TaskMeta['status'], string> = {
+/** Cancel a task not done yet, with the reason; asked for before it is sent (D-021). */
+function CancelTask({ id, onDone }: { id: string; onDone: (task: TaskText) => void }) {
+  const [asking, setAsking] = useState(false)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const cancel = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      onDone(await api.cancelTask(id, reason.trim()))
+    } catch (err) {
+      setError(describe(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!asking) {
+    return (
+      <div className="task-cancel">
+        <button type="button" className="button" onClick={() => setAsking(true)} data-testid="task-cancel">
+          <Ban size={13} /> {L('Tapşırığı ləğv et', 'Cancel the task')}
+        </button>
+      </div>
+    )
+  }
+  return (
+    <div className="task-decide is-rejecting" data-testid="task-cancel-form">
+      <label className="task-decide-label">
+        {L('Niyə ləğv edilir? (tapşırığın Review bölməsinə yazılır)', 'Why is it cancelled? (written to the task’s Review section)')}
+        <textarea
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          rows={2}
+          placeholder={L('Məs.: T-161 bu işi gördü', 'E.g.: T-161 did this work')}
+          data-testid="task-cancel-reason"
+        />
+      </label>
+      {error && <p className="task-error">{error}</p>}
+      <div className="task-decide-actions">
+        <button type="button" className="button" onClick={() => setAsking(false)} disabled={busy}>
+          {L('Saxla', 'Keep it')}
+        </button>
+        <button
+          type="button"
+          className="button button-danger"
+          onClick={() => void cancel()}
+          disabled={busy || !reason.trim()}
+          title={reason.trim() ? L('Heç kim onu götürə bilməyəcək', 'Nobody will be able to take it') : L('Əvvəl səbəbi yaz', 'Write the reason first')}
+          data-testid="task-cancel-confirm"
+        >
+          <Ban size={13} /> {L('Ləğv et', 'Cancel it')}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+const EMPTY_COLUMN: Record<Exclude<TaskMeta['status'], 'cancelled'>, string> = {
   todo: L('Növbədə iş yoxdur', 'Nothing queued'),
   in_progress: L('Hazırda heç kim işləmir', 'Nobody is working now'),
   review: L('Yoxlanacaq iş yoxdur', 'Nothing to review'),
@@ -397,10 +471,15 @@ export function TasksPanel({
   onClose,
   onGive,
   onDecided,
+  canCancel,
+  onCancelled,
   tab,
   tabs,
 }: {
   state: TasksState
+  /** Whether the person may cancel tasks: in server mode root and admins only. */
+  canCancel: boolean
+  onCancelled: (id: string) => void
   /** The workspace on screen, and every workspace's name. */
   tab: string
   tabs: readonly { id: string; name: string }[]
@@ -451,6 +530,7 @@ export function TasksPanel({
   const scoped = tasks.some((t) => t.workspace)
   const wsName = (t: TaskMeta) => (t.workspace && t.workspace !== tab ? (tabs.find((x) => x.id === t.workspace)?.name ?? L('silinmiş workspace', 'deleted workspace')) : null)
   const active = shown.filter((t) => t.status === 'in_progress').length
+  const cancelled = shown.filter((t) => t.status === 'cancelled')
 
   // The panel's width, dragged from its left edge and remembered (S-109); until then as wide as the screen allows, up to 780.
   const { panelRef, style: widthStyle, handle } = usePanelWidth<HTMLElement>('orch.tasksWidth', 520, () => Math.min(780, Math.max(520, window.innerWidth - 360)), 'tasks-resize')
@@ -463,7 +543,7 @@ export function TasksPanel({
         <h2>{L('Tapşırıqlar', 'Tasks')}</h2>
         {state.kind === 'ready' && (
           <span className="tasks-sub">
-            {L(`${shown.length} tapşırıq · ${active} işdə`, `${shown.length} ${shown.length === 1 ? 'task' : 'tasks'} · ${active} in progress`)}
+            {L(`${shown.length - cancelled.length} tapşırıq · ${active} işdə`, `${shown.length - cancelled.length} ${shown.length - cancelled.length === 1 ? 'task' : 'tasks'} · ${active} in progress`)}
           </span>
         )}
         <span className="tasks-live" title={L('Hər 1,5 saniyədə yenilənir', 'Refreshes every 1.5 seconds')}>
@@ -514,7 +594,7 @@ export function TasksPanel({
             <CopyButton text={L('Bu layihə üçün tapşırıqlar yarat', 'Make tasks for this project')} label={L('Əmri kopyala', 'Copy the command')} />
           </div>
         ) : open ? (
-          <Detail id={open} all={tasks} terminals={terminals} isLive={isLive} onBack={() => setOpen(null)} onGive={onGive} onDecided={onDecided} />
+          <Detail id={open} all={tasks} terminals={terminals} isLive={isLive} onBack={() => setOpen(null)} onGive={onGive} onDecided={onDecided} canCancel={canCancel} onCancelled={onCancelled} />
         ) : (
           <>
             {scoped && (
@@ -552,6 +632,18 @@ export function TasksPanel({
                 )
               })}
             </div>
+            {cancelled.length > 0 && (
+              <details className="tasks-cancelled" data-testid="tasks-cancelled">
+                <summary>
+                  {L('Ləğv edilmiş', 'Cancelled')} <span className="col-count">{cancelled.length}</span>
+                </summary>
+                <div className="kanban-list">
+                  {cancelled.map((task) => (
+                    <TaskCard key={task.id} task={task} all={tasks} changed={changed.has(task.id)} onOpen={() => setOpen(task.id)} elsewhere={wsName(task)} />
+                  ))}
+                </div>
+              </details>
+            )}
           </>
         ))}
     </aside>

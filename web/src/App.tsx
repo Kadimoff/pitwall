@@ -4025,6 +4025,11 @@ function BoardScreen() {
                 pollTasks.current()
                 toast(approved ? L(`${id} qəbul edildi`, `${id} approved`) : L(`${id} geri qaytarıldı`, `${id} sent back`), 'info')
               }}
+              canCancel={me.mode !== 'server' || me.role === 'root' || me.role === 'admin'}
+              onCancelled={(id) => {
+                pollTasks.current()
+                toast(L(`${id} ləğv edildi`, `${id} cancelled`), 'info')
+              }}
             />
           )}
           <ZoomControls onFit={fitAll} />

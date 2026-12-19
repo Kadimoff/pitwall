@@ -208,7 +208,7 @@ impl Vault {
             .meta
             .depends_on
             .iter()
-            .filter(|dep| !matches!(self.read_meta(dep), Ok(meta) if meta.status == Status::Done))
+            .filter(|dep| !matches!(self.read_meta(dep), Ok(meta) if meta.status.is_settled()))
             .cloned()
             .collect();
         if !pending.is_empty() {
@@ -297,6 +297,42 @@ impl Vault {
                     .append_to_section(REVIEW_SECTION, &format!("- {today} · {who}: rədd edildi — {reason}"));
             }
         }
+        self.commit(&guard, actor, task)
+    }
+
+    /// `todo`, `in_progress` or `review` → `cancelled`, with a reason (D-021).
+    /// A person may cancel any of them; a planner only a task nobody has
+    /// taken yet. The reason goes to the «Review» section.
+    pub fn cancel(&self, actor: &Actor, id: &str, reason: &str) -> Result<Task> {
+        let planner = actor.has_role(Role::Planner);
+        if !(*actor == Actor::Human || planner) {
+            return Err(Error::Forbidden("only a planner or a person can cancel a task".into()));
+        }
+        let reason = one_line(reason);
+        if reason.is_empty() {
+            return Err(Error::InvalidInput("cancelling needs a reason".into()));
+        }
+
+        let guard = self.lock();
+        let mut task = self.read_task(id)?;
+        match task.meta.status {
+            Status::Todo => {}
+            Status::InProgress | Status::Review if *actor == Actor::Human => {}
+            Status::InProgress | Status::Review => {
+                return Err(Error::Forbidden(format!(
+                    "{id} is {}: an agent cancels only a task in todo; ask the person",
+                    task.meta.status
+                )));
+            }
+            status @ (Status::Done | Status::Cancelled) => {
+                return Err(Error::WrongStatus { id: id.into(), status, action: "cancel", needed: Status::Todo });
+            }
+        }
+        task.doc.set_key("status", Status::Cancelled.as_str());
+        let today = self.today();
+        let who = actor.label();
+        task.doc
+            .append_to_section(REVIEW_SECTION, &format!("- {today} · {who}: ləğv edildi — {reason}"));
         self.commit(&guard, actor, task)
     }
 
@@ -626,6 +662,47 @@ mod tests {
             workspace: None,
         };
         vault.create(&planner, new).unwrap().meta.id
+    }
+
+    #[test]
+    fn a_cancelled_task_is_taken_by_nobody_and_frees_what_depends_on_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let planner = Actor::agent("claude", [Role::Planner]);
+        let worker = Actor::agent("codex", [Role::Backend]);
+
+        let old = task(&vault, "old", None);
+        let after = NewTask {
+            title: "after".into(),
+            role: Role::Backend,
+            owner: None,
+            files: vec!["after/**".into()],
+            depends_on: vec![old.clone()],
+            phase: None,
+            task: "Do it.".into(),
+            criteria: vec!["works".into()],
+            context: String::new(),
+            workspace: None,
+        };
+        let after = vault.create(&planner, after).unwrap().meta.id;
+        assert!(matches!(vault.claim(&worker, &after), Err(Error::Blocked { .. })), "its dependency is still todo");
+
+        assert!(matches!(vault.cancel(&planner, &old, "  "), Err(Error::InvalidInput(_))), "a reason is needed");
+        assert!(matches!(vault.cancel(&worker, &old, "why"), Err(Error::Forbidden(_))), "a worker cannot cancel");
+        let cancelled = vault.cancel(&planner, &old, "done by\nanother task").unwrap();
+        assert_eq!(cancelled.meta.status, Status::Cancelled);
+        assert!(cancelled.section("Review").unwrap().contains("claude: ləğv edildi — done by another task"));
+        assert!(cancelled.text().contains("status: cancelled"));
+        // It reads back from the file, and nobody takes it.
+        assert_eq!(vault.get(&old).unwrap().meta.status, Status::Cancelled);
+        assert!(matches!(vault.claim(&worker, &old), Err(Error::WrongStatus { .. })));
+        assert!(matches!(vault.cancel(&Actor::Human, &old, "again"), Err(Error::WrongStatus { .. })));
+        // What depended on it may go ahead.
+        assert_eq!(vault.claim(&worker, &after).unwrap().meta.status, Status::InProgress);
+
+        // A planner cancels only what nobody has taken; a person anything open.
+        assert!(matches!(vault.cancel(&planner, &after, "stop"), Err(Error::Forbidden(_))));
+        assert_eq!(vault.cancel(&Actor::Human, &after, "stop").unwrap().meta.status, Status::Cancelled);
     }
 
     #[test]

@@ -235,6 +235,7 @@ async fn agents_see_only_the_tools_of_their_roles() {
     let lead = [
         "ask_human",
         "board_status",
+        "cancel_task",
         "card_changes",
         "create_task",
         "get_task",
@@ -560,4 +561,20 @@ async fn notes_are_added_to_and_stay_in_their_workspace() {
     assert!(refused.contains("no card"), "{refused}");
     let empty = worker_a.refused("write_note", json!({"title": "x", "text": "  "})).await;
     assert!(empty.contains("an entry is"), "{empty}");
+}
+
+#[tokio::test]
+async fn a_planner_cancels_a_task_nobody_took() {
+    let board = Board::start().await;
+    let plan = board.connect(PLAN).await;
+    let agy = board.connect(AGY).await;
+    plan.ok("create_task", task("Old idea", "frontend", Some("agy"), &["web/**"])).await;
+
+    let cancelled = plan.ok("cancel_task", json!({"id": "T-001", "reason": "T-002 does it"})).await;
+    assert_eq!(cancelled, "T-001 cancelled frontend agy — Old idea");
+    assert!(board.file("T-001").contains("plan: ləğv edildi — T-002 does it"));
+    assert_eq!(plan.ok("list_tasks", json!({"status": "cancelled"})).await, "T-001 cancelled frontend agy — Old idea");
+    // Nobody takes it now.
+    let none = agy.refused("claim_task", json!({})).await;
+    assert!(none.starts_with("No todo task for agy"), "{none}");
 }
