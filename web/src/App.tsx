@@ -69,12 +69,14 @@ import {
   noteName,
   type Rect,
   type OrchestratorNode,
+  type TabProject,
   type TerminalNode,
   type Wire,
 } from './board'
 import { rebase } from './rebase'
 import { colorOf } from './people'
 import { helpsMe } from './components/MembersPanel'
+import { ProjectPanel, repoName } from './components/ProjectPanel'
 import type { Computer, Launch } from './components/SpawnPanel'
 import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
 import { assign, glide, liveOf, pulse, useLives } from './motion'
@@ -1073,6 +1075,22 @@ function BoardScreen() {
     [toast],
   )
 
+  /**
+   * Where a new card on workspace `tabId` opens (T-167): the person's folder
+   * for its shared project, unless it opens on someone else's computer.
+   */
+  const folderFor = useCallback(
+    (tabId: string, runner?: string) => {
+      if (me.mode !== 'server') return undefined
+      const folder = boardRef.current.meta.tabs.find((t) => t.id === tabId)?.folders?.[me.name]
+      if (!folder) return undefined
+      const on = runner || computerRef.current
+      if (on && !computersRef.current.find((c) => c.id === on)?.mine) return undefined
+      return folder
+    },
+    [me.mode, me.name],
+  )
+
   const spawn = useCallback(
     async (
       agent: AgentId,
@@ -1089,7 +1107,7 @@ function BoardScreen() {
           : nextName(currentAtStart.nodes, opts.name ?? agent)
       let info: SessionInfo
       try {
-        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current, cardName, opts.runner, { cwd: opts.cwd, worktree: opts.worktree })
+        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current, cardName, opts.runner, { cwd: opts.cwd || folderFor(tab, opts.runner), worktree: opts.worktree })
       } catch (error) {
         // The board tools want the reason, not a toast.
         if (opts.quiet) throw error
@@ -1121,7 +1139,7 @@ function BoardScreen() {
       poll.current()
       return node
     },
-    [remember, startAgent, toast, update],
+    [remember, startAgent, toast, update, folderFor],
   )
 
   const addOrchestrator = useCallback(
@@ -1323,7 +1341,7 @@ function BoardScreen() {
       unpause(old)
       const grid = estimateGrid(node.width, node.height)
       try {
-        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', opts.yolo ?? yoloRef.current, node.data.name, was)
+        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', opts.yolo ?? yoloRef.current, node.data.name, was, { cwd: folderFor(node.data.tab, was) })
         markFresh(info.id)
         remember(info)
         patchData(nodeId, { session: info.id })
@@ -1333,7 +1351,7 @@ function BoardScreen() {
       }
       poll.current()
     },
-    [patchData, remember, startAgent, toast, unpause],
+    [patchData, remember, startAgent, toast, unpause, folderFor],
   )
 
   const close = useCallback(
@@ -2572,6 +2590,31 @@ function BoardScreen() {
   )
 
   // Root or an admin shares a workspace with a person, or stops (T-163).
+  // A workspace's shared project (D-020, T-167): its repo, and each person's folder for it.
+  const [projectTab, setProjectTab] = useState<string | null>(null)
+  const setTabProject = useCallback(
+    (id: string, project: TabProject | null) =>
+      update((b) => ({ ...b, meta: { ...b.meta, tabs: b.meta.tabs.map((t) => (t.id === id ? { ...t, project } : t)) } })),
+    [update],
+  )
+  const setTabFolder = useCallback(
+    (id: string, path: string | null) =>
+      update((b) => ({
+        ...b,
+        meta: {
+          ...b.meta,
+          tabs: b.meta.tabs.map((t) => {
+            if (t.id !== id) return t
+            const folders = { ...(t.folders ?? {}) }
+            if (path) folders[me.name] = path
+            else delete folders[me.name]
+            return { ...t, folders }
+          }),
+        },
+      })),
+    [update, me.name],
+  )
+
   const setTabMember = useCallback(
     (id: string, name: string, on: boolean) =>
       update((b) => ({
@@ -3634,6 +3677,13 @@ function BoardScreen() {
         : undefined,
     count: board.nodes.filter((n) => isTerminal(n) && n.data.tab === t.id).length,
     waiting: waitingCards.filter((card) => card.data.tab === t.id).length,
+    project:
+      team && t.project
+        ? (() => {
+            const people = t.members ?? membersList.map((m) => m.name)
+            return { name: repoName(t.project.repo), repo: t.project.repo, ready: people.filter((name) => t.folders?.[name]).length, total: people.length }
+          })()
+        : undefined,
   }))
   const live = [...sessions.values()].filter((s) => s.status !== 'exited').length
   const stopped = board.nodes.filter(isStopped).length
@@ -3683,6 +3733,16 @@ function BoardScreen() {
       <ThreadWatcher cards={shape.terminals} sessions={sessions} sessionsKnown={sessionsKnown} paused={paused} />
       <div className={`app${placing ? ' is-placing' : ''}${linking ? ' is-linking' : ''}`}>
         {home && <HomeScreen listing={repos} serverMode={me.mode === 'server'} onOpen={openRepo} onClose={closeRepo} onBack={() => setHome(false)} />}
+        {projectTab && team && board.meta.tabs.some((t) => t.id === projectTab) && (
+          <ProjectPanel
+            tab={board.meta.tabs.find((t) => t.id === projectTab)!}
+            me={me}
+            members={membersList}
+            onProject={(project) => setTabProject(projectTab, project)}
+            onFolder={(path) => setTabFolder(projectTab, path)}
+            onClose={() => setProjectTab(null)}
+          />
+        )}
         {membersOpen && me.mode === 'server' && (
           <MembersPanel me={me} onClose={() => setMembersOpen(false)} onChanged={() => void api.members().then(setMembersList, () => {})} />
         )}
@@ -3756,6 +3816,7 @@ function BoardScreen() {
           onClose={(id) => void closeTab(id)}
           onMerge={mergeTab}
           invite={invite}
+          onTabProject={team ? setProjectTab : undefined}
           questions={questions}
           onAnswer={(id, answer) => void answerQuestion(id, answer)}
           onDismiss={dismissQuestion}

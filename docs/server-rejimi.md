@@ -190,6 +190,22 @@ Windows-da:
 - Worktree yalnız mümkün olanda açılır (T-156). Kompüterdə git yoxdursa, `cwd` git repo deyilsə və ya repo-da hələ commit yoxdursa, runner sessiyanı birbaşa `cwd`-də açır və bunu öz loguna bir sətirlə yazır: `<sid> (<agent>) opens in <cwd> without its own worktree: <səbəb>`. Səhv branch adı (`pitwall/` ilə başlamayan və s.) əvvəlki kimi `Failed` olur.
 - Tapşırıqların `files` kilidi üzvlər arasında da işləyir, çünki hamı eyni serverin tapşırıqlarını götürür.
 
+### 9a. Workspace-in ortaq layihəsi (D-020, T-167)
+
+Komanda bir repo üzərində işləyir, amma hər kəs öz kompüterində, öz terminalları ilə. Workspace (tab) bunu belə bilir:
+
+- **Layihə.** `orch.tabs[].project = {repo, branch?}`. Tabın menyusunda (sağ klik) «Layihə təyin et…» bəndi var, onu tabın hər üzvü təyin edə bilər. Server ünvanı yoxlayır (`pitwall_proto::valid_repo`): `https://`, `ssh://`, `git://`, `file://`, `user@host:path` və ya mütləq yol olmalıdır; `-…` (git-in seçimi) və `transport::…` (git-in `ext::` nəqliyyatı əmr işlədir) qəbul edilmir. Layihəni yalnız `project` göndərən yadda saxlama dəyişir, `null` onu silir. Ona görə layihəni bilməyən köhnə səhifə onu silmir.
+- **Hər kəsin qovluğu.** `orch.tabs[].folders = {ad: qovluq}`. Hər kəs yalnız öz sətrini dəyişə bilir: server başqasının sətrini, root-unku da daxil olmaqla, olduğu kimi saxlayır. Qovluq bir sətirdə yazılmış, ən çoxu 500 simvolluq mütləq yoldur.
+- **«Klonla».** `POST /api/clone {repo, branch?, path, runner?}` üzvün öz runner-inə `Ask::Clone` göndərir. Runner (`crates/pitwall-runner/src/clone.rs`):
+  - `path`-in evin altında olduğunu yoxlayır (`..` qəbul olunmur, ana qovluq `canonicalize` edilir); qovluq olmamalı və ya boş olmalıdır;
+  - `git -c protocol.ext.allow=never clone [--branch b] -- <repo> <path>` işlədir; git heç nə soruşmur (`GIT_TERMINAL_PROMPT=0`, ssh `BatchMode=yes`), 10 dəqiqədən sonra dayandırılır;
+  - eyni repo-nun klonu artıq oradadırsa `cloned: false` qaytarır, başqa repo-nunkudursa xəta verir.
+  
+  Cavab `200 {path, cloned}` olur, xəta git-in öz mesajı ilə `400`. Səhifə qovluğu üzvün `folders` sətrinə yazır.
+- **Köhnə runner.** `Hello.features`-də `clone` olmayan runner (0.1.1 və əvvəlki) üçün server dərhal `409 "… köhnədir və klonlaya bilmir: pitwall-runner-i yenilə"` qaytarır. Belə runner-də kart açmaq əvvəlki kimi işləyir.
+- **Yeni kartlar.** Tabda açılan agent kartı üzvün həmin qovluğunda, öz worktree-sində açılır (`pitwall/<üzv>/<kart>`, §9). Başladıcıda yazılan qovluq bundan üstündür. Köməkçi kompüterdə (§6a) üzvün qovluğu yoxdur, ona görə orada qovluq ötürülmür.
+- **Tabın başlığı.** Layihəsi olan tabda «app 2/3» nişanı görünür: repo-nun adı və neçə nəfərin qovluğunun hazır olduğu. Nişana klik layihə panelini açır.
+
 ## 10. Deploy (T-145)
 
 - `Dockerfile` (multi-stage) əvvəl `npm --prefix web ci && npm run build` edir, sonra `cargo build --release -p pitwall-cli`. Son image: `debian:stable-slim` + `git` + binar.

@@ -92,6 +92,8 @@ pub struct Conn {
     pub home: String,
     /// Catalog ids whose CLI it found.
     pub agents: Vec<String>,
+    /// What it can do beyond protocol 1 (`clone`, T-167).
+    pub features: Vec<String>,
     pub connected_ms: u64,
     serial: u64,
     out: mpsc::Sender<Message>,
@@ -142,6 +144,8 @@ pub struct RunnerInfo {
     pub os: String,
     pub home: String,
     pub agents: Vec<String>,
+    /// What it can do beyond protocol 1: `clone` (T-167).
+    pub features: Vec<String>,
     pub connected_ms: u64,
 }
 
@@ -252,6 +256,7 @@ impl Runners {
                 os: conn.os.clone(),
                 home: conn.home.clone(),
                 agents: conn.agents.clone(),
+                features: conn.features.clone(),
                 connected_ms: conn.connected_ms,
             })
             .collect()
@@ -269,6 +274,11 @@ impl Runners {
 
     /// Asks `conn`'s runner about the member's computer.
     pub async fn ask(&self, conn: &Conn, ask: Ask) -> Result<Answer, AskError> {
+        self.ask_within(conn, ask, ASK_WAIT).await
+    }
+
+    /// [`Self::ask`], waiting up to `wait` (a clone takes minutes).
+    pub async fn ask_within(&self, conn: &Conn, ask: Ask, wait: Duration) -> Result<Answer, AskError> {
         let req = self.next_req.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
         lock(&conn.asks).insert(req, reply);
@@ -276,7 +286,7 @@ impl Runners {
             lock(&conn.asks).remove(&req);
             return Err(AskError::Away);
         }
-        match tokio::time::timeout(ASK_WAIT, answer).await {
+        match tokio::time::timeout(wait, answer).await {
             Ok(Ok(answer)) => Ok(answer),
             Ok(Err(_)) => Err(AskError::Away),
             Err(_) => {
@@ -301,7 +311,7 @@ impl Runners {
         .await
         .ok()
         .flatten();
-        let Some(ToServer::Hello { proto, host, os, home, agents, sessions: held }) = hello else {
+        let Some(ToServer::Hello { proto, host, os, home, agents, sessions: held, features }) = hello else {
             let _ = socket.send(text(&ToRunner::Refused { reason: "the first message must be hello".into() })).await;
             let _ = socket.send(Message::Close(None)).await;
             return;
@@ -328,6 +338,7 @@ impl Runners {
             os,
             home,
             agents,
+            features,
             connected_ms: now_ms(),
             serial: self.serial.fetch_add(1, Ordering::Relaxed),
             out,

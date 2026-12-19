@@ -48,7 +48,14 @@ export type RunnerInfo = {
   agents: string[]
   /** Who else may open terminals on it (D-020): names, or `*` for the whole team. */
   helper_for?: string[]
+  /** The member's home folder there, where clones go (T-167). */
+  home?: string
+  /** What it can do beyond the first protocol: `clone` (T-167). */
+  features?: string[]
 }
+
+/** What `POST /api/clone` answers (T-167). */
+export type CloneResult = { path: string; cloned: boolean }
 
 export type MemberInfo = {
   name: string
@@ -181,6 +188,9 @@ export const api = {
   logout: () => call<void>('POST', '/api/logout'),
   members: () => call<MemberInfo[]>('GET', '/api/members'),
   addMember: (name: string, display: string) => call<CreatedMember>('POST', '/api/members', { name, display }),
+  /** The person's runner clones a workspace's repo into `path`, under their home (T-167). */
+  clone: (repo: string, path: string, branch?: string, runner?: string) =>
+    call<CloneResult>('POST', '/api/clone', { repo, path, ...(branch ? { branch } : {}), ...(runner ? { runner } : {}) }),
   /** Opens runner `owner/host` to others as a helper computer (D-020); an empty list closes it. */
   setHelper: (id: string, who: string[]) => {
     const [owner, host] = id.split('/')

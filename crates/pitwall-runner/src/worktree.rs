@@ -42,22 +42,25 @@ impl Git {
             .ok_or_else(|| "git is not installed or not on this computer's PATH; install git, or open the card without its own worktree".into())
     }
 
-    /// Runs git in `dir`; its trimmed output, or what it said on stderr.
-    fn run<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Result<String, String> {
-        let output = Command::new(&self.program)
-            .args(args)
+    /// git in `dir`, with the runner's own environment kept from pointing it
+    /// elsewhere, no prompts and English messages (which `prepare` reads).
+    pub(crate) fn command(&self, dir: &Path) -> Command {
+        let mut command = Command::new(&self.program);
+        command
             .current_dir(dir)
-            // The runner's own environment must not point git elsewhere.
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
             .env_remove("GIT_COMMON_DIR")
             .env("GIT_TERMINAL_PROMPT", "0")
-            // English messages, which `prepare` reads.
             .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|err| format!("cannot run git: {err}"))?;
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// Runs git in `dir`; its trimmed output, or what it said on stderr.
+    pub(crate) fn run<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> Result<String, String> {
+        let output = self.command(dir).args(args).output().map_err(|err| format!("cannot run git: {err}"))?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
         } else {

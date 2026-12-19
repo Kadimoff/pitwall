@@ -354,6 +354,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/members/{name}/token", post(team::renew_token))
         .route("/api/members/{name}/admin", post(team::set_admin))
         .route("/api/runners/{owner}/{host}/helper", put(runner_helper))
+        .route("/api/clone", post(clone_on_runner))
         .route("/api/agents", get(list_agents))
         .route("/api/fs/list", get(fs_list))
         .route("/api/fs/read", get(fs_read))
@@ -1792,6 +1793,53 @@ async fn members_list(State(state): State<Arc<AppState>>) -> Response {
         member["runners"] = listed;
     }
     Json(members).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct CloneRequest {
+    repo: String,
+    #[serde(default)]
+    branch: Option<String>,
+    /// Where on the member's computer: an absolute folder under their home.
+    path: String,
+    /// Which of their runners (`host` or `member/host`); else the latest.
+    #[serde(default)]
+    runner: Option<String>,
+}
+
+/// How long a clone may take before the page is told it did not finish.
+const CLONE_WAIT: Duration = Duration::from_secs(600);
+
+/// `POST /api/clone {repo, branch?, path, runner?}` (D-020, T-167): the
+/// member's own runner clones a workspace's repo into a folder under their
+/// home. `200 {path, cloned}`; `400` with git's or the runner's reason;
+/// `409` when no runner is connected or it is too old to clone.
+async fn clone_on_runner(State(state): State<Arc<AppState>>, me: Member, Json(body): Json<CloneRequest>) -> Response {
+    let Some(runners) = &state.runners else { return reject(StatusCode::NOT_FOUND, "cloning is for server mode: open the folder yourself") };
+    if let Err(reason) = pitwall_proto::valid_repo(body.repo.trim()) {
+        return reject(StatusCode::BAD_REQUEST, reason);
+    }
+    let branch = body.branch.as_deref().map(str::trim).filter(|b| !b.is_empty());
+    if let Some(Err(reason)) = branch.map(pitwall_proto::valid_branch) {
+        return reject(StatusCode::BAD_REQUEST, reason);
+    }
+    let Some(conn) = runners.pick(&me.name, body.runner.as_deref()) else {
+        return reject(StatusCode::CONFLICT, NO_RUNNER);
+    };
+    if !conn.features.iter().any(|f| f == pitwall_proto::FEATURE_CLONE) {
+        return reject(StatusCode::CONFLICT, format!("{} köhnədir və klonlaya bilmir: pitwall-runner-i yenilə", conn.id));
+    }
+    let ask = pitwall_proto::Ask::Clone { repo: body.repo.trim().to_string(), branch: branch.map(str::to_string), path: body.path };
+    match runners.ask_within(&conn, ask, CLONE_WAIT).await {
+        Ok(Answer::Value { value }) => {
+            tracing::info!(runner = %conn.id, member = %me.name, "cloned a workspace's repo");
+            Json(value).into_response()
+        }
+        Ok(Answer::Error { message }) => reject(StatusCode::BAD_REQUEST, message),
+        Ok(Answer::Dirs { .. }) => reject(StatusCode::BAD_GATEWAY, "the runner answered something else"),
+        Err(runners::AskError::Away) => reject(StatusCode::CONFLICT, NO_RUNNER),
+        Err(runners::AskError::Timeout) => reject(StatusCode::GATEWAY_TIMEOUT, "the clone did not finish in 10 minutes"),
+    }
 }
 
 #[derive(Debug, Deserialize)]

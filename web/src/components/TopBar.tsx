@@ -10,7 +10,7 @@ import { Bell } from './Bell'
 import { UsageLabels } from './Usage'
 import type { Question } from '../App'
 
-export type TabSummary = { id: string; name: string; count: number; /** Consoles there that wait for the person. */ waiting?: number; /** Server mode: the people it is shared with. */ members?: string[]; /** Server mode, shared: each person's colour (T-161). */ people?: { name: string; display: string; color: string }[] }
+export type TabSummary = { id: string; name: string; count: number; /** Consoles there that wait for the person. */ waiting?: number; /** Server mode: the people it is shared with. */ members?: string[]; /** Server mode, shared: each person's colour (T-161). */ people?: { name: string; display: string; color: string }[]; /** Server mode: its shared repo, and how many of its people have a folder for it (T-167). */ project?: { name: string; repo: string; ready: number; total: number } }
 
 /** Server mode, root or an admin: the team, to share a workspace with (T-163). */
 export type Invite = { people: { name: string; display: string; role: string }[]; onToggle: (tab: string, name: string, on: boolean) => void }
@@ -49,6 +49,8 @@ type Props = {
   onLogout?: () => void
   onMembers?: () => void
   invite?: Invite
+  /** Server mode: opens a workspace's project and folders (T-167). */
+  onTabProject?: (id: string) => void
 }
 
 /** Which repo the board is on, and a quick way to another (T-066). */
@@ -209,7 +211,7 @@ function InviteList({ tab, invite }: { tab: TabSummary; invite: Invite }) {
   )
 }
 
-function TabButton({ tab, active, closable, others, invite, onSwitch, onRename, onClose, onMerge }: {
+function TabButton({ tab, active, closable, others, invite, onSwitch, onRename, onClose, onMerge, onProject }: {
   tab: TabSummary
   active: boolean
   closable: boolean
@@ -221,6 +223,7 @@ function TabButton({ tab, active, closable, others, invite, onSwitch, onRename, 
   onClose: () => void
   /** Merge workspace `from` into this one (`into` omitted) or this one into `into`. */
   onMerge: (from: string, into: string) => void
+  onProject?: () => void
 }) {
   const [confirm, setConfirm] = useState(false)
   const [menu, setMenu] = useState(false)
@@ -269,7 +272,7 @@ function TabButton({ tab, active, closable, others, invite, onSwitch, onRename, 
         }
       }}
       onContextMenu={(event) => {
-        if (others.length === 0 && !invite) return
+        if (others.length === 0 && !invite && !onProject) return
         event.preventDefault()
         setMenu(true)
       }}
@@ -277,6 +280,20 @@ function TabButton({ tab, active, closable, others, invite, onSwitch, onRename, 
     >
       {menu && (
         <div className="tab-menu" role="menu" onClick={(event) => event.stopPropagation()} data-testid="tab-menu">
+          {onProject && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(false)
+                onProject()
+              }}
+              data-testid="tab-project-open"
+            >
+              <FolderGit2 size={12} /> {tab.project ? L('Layihə və qovluqlar', 'Project and folders') : L('Layihə təyin et…', 'Set a project…')}
+            </button>
+          )}
+          {onProject && (invite || others.length > 0) && <span className="tab-menu-sep" />}
           {invite && <InviteList tab={tab} invite={invite} />}
           {invite && others.length > 0 && <span className="tab-menu-sep" />}
           {others.length > 0 && <span className="tab-menu-head">{L(`«${tab.name}»-i birləşdir:`, `Merge «${tab.name}»:`)}</span>}
@@ -297,6 +314,23 @@ function TabButton({ tab, active, closable, others, invite, onSwitch, onRename, 
         </div>
       )}
       <InlineName value={tab.name} onCommit={onRename} className="tab-name" label={L('Workspace adı', 'Workspace name')} />
+      {tab.project && (
+        <button
+          type="button"
+          className={`tab-project${tab.project.ready < tab.project.total ? ' is-partial' : ''}`}
+          title={L(`${tab.project.repo} · ${tab.project.ready}/${tab.project.total} nəfərin qovluğu hazırdır`, `${tab.project.repo} · ${tab.project.ready}/${tab.project.total} have a folder`)}
+          onClick={(event) => {
+            event.stopPropagation()
+            onProject?.()
+          }}
+          data-testid="tab-project"
+        >
+          <FolderGit2 size={11} /> {tab.project.name}
+          <span className="tab-project-count">
+            {tab.project.ready}/{tab.project.total}
+          </span>
+        </button>
+      )}
       {tab.people && (
         <span className="tab-people" title={tab.people.map((p) => p.display).join(', ')} data-testid="tab-people">
           {tab.people.map((p) => (
@@ -395,6 +429,7 @@ export function TopBar(props: Props) {
               onRename={(name) => props.onRename(tab.id, name)}
               onClose={() => props.onClose(tab.id)}
               onMerge={props.onMerge}
+              onProject={props.onTabProject ? () => props.onTabProject?.(tab.id) : undefined}
             />
           ))}
           <button type="button" className="icon-button tab-add" title={L('Yeni workspace', 'New workspace')} aria-label={L('Yeni workspace', 'New workspace')} onClick={props.onAdd}>

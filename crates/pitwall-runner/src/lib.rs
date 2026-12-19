@@ -13,6 +13,7 @@
 
 pub mod agents;
 pub mod bridge;
+pub mod clone;
 pub mod config;
 pub mod connect;
 pub mod fs;

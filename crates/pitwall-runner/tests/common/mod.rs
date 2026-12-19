@@ -73,7 +73,8 @@ pub async fn output_until(socket: &mut Socket, sid: &str, needle: &str, texts: &
 
 pub fn hello(message: ToServer) -> (String, Vec<String>, Vec<Held>) {
     match message {
-        ToServer::Hello { proto, host, os, home, agents, sessions } => {
+        ToServer::Hello { proto, host, os, home, agents, sessions, features } => {
+            assert!(features.iter().any(|f| f == pitwall_proto::FEATURE_CLONE), "a runner says it clones");
             assert_eq!(proto, VERSION);
             assert_eq!(os, std::env::consts::OS);
             assert!(!home.is_empty());

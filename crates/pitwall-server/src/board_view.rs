@@ -234,7 +234,8 @@ fn add_members(into: &mut Vec<String>, more: &[String]) {
 /// `stored` after `me` saved `incoming`, their whole view (§5).
 pub fn apply(stored: &Value, incoming: Value, me: &Member) -> Value {
     let out = if me.sees_all() { apply_all(stored, incoming, me) } else { apply_member(stored, incoming, me) };
-    let mut out = keep_owners(stored, out, me);
+    let out = keep_owners(stored, out, me);
+    let mut out = keep_projects(stored, out, me);
     // Each person's open tab is their own.
     let stored_orch = stored.get("orch");
     let mut active_of = stored_orch.and_then(|o| o.get(ACTIVE_OF)).and_then(Value::as_object).cloned().unwrap_or_default();
@@ -262,6 +263,67 @@ pub fn apply(stored: &Value, incoming: Value, me: &Member) -> Value {
 
 /// Owners (D-019) on what a save made of the board: a new node is its
 /// maker's, whatever it was sent with; a node keeps the owner it had. A
+/// A workspace's shared project (D-020, T-167): `orch.tabs[].project`
+/// (`{repo, branch?}`) changes only when a save says so (`null` clears it),
+/// so a page that does not know it leaves it as it is; in
+/// `orch.tabs[].folders` (`{name: folder}`) each person sets only their own.
+fn keep_projects(stored: &Value, mut out: Value, me: &Member) -> Value {
+    let before: HashMap<&str, &Value> = tabs_of(stored).iter().filter_map(|t| Some((id_of(t)?, t))).collect();
+    let Some(tabs) = out.get_mut("orch").and_then(|o| o.get_mut("tabs")).and_then(Value::as_array_mut) else {
+        return out;
+    };
+    for tab in tabs.iter_mut() {
+        let old = id_of(tab).and_then(|id| before.get(id).copied());
+        let Some(object) = tab.as_object_mut() else { continue };
+        let old_project = old.and_then(|t| t.get("project")).filter(|p| p.is_object()).cloned();
+        let project = match object.get("project") {
+            None => old_project,
+            Some(Value::Null) => None,
+            Some(sent) => clean_project(sent).or(old_project),
+        };
+        match project {
+            Some(project) => object.insert("project".into(), project),
+            None => object.remove("project"),
+        };
+        let mut folders: serde_json::Map<String, Value> = old.and_then(|t| t.get("folders")).and_then(Value::as_object).cloned().unwrap_or_default();
+        folders.retain(|name, folder| name != &me.name && clean_folder(folder).is_some());
+        let mine = match object.get("folders") {
+            None => old.and_then(|t| t.get("folders")).and_then(|f| f.get(&me.name)).and_then(clean_folder),
+            Some(sent) => sent.get(&me.name).and_then(clean_folder),
+        };
+        if let Some(mine) = mine {
+            folders.insert(me.name.clone(), json!(mine));
+        }
+        if folders.is_empty() {
+            object.remove("folders");
+        } else {
+            object.insert("folders".into(), Value::Object(folders));
+        }
+    }
+    out
+}
+
+/// `{repo, branch?}` with a repo address and a branch name git takes, or nothing.
+fn clean_project(sent: &Value) -> Option<Value> {
+    let repo = sent.get("repo")?.as_str()?.trim();
+    pitwall_proto::valid_repo(repo).ok()?;
+    let branch = sent.get("branch").and_then(Value::as_str).map(str::trim).filter(|b| !b.is_empty());
+    if let Some(branch) = branch {
+        pitwall_proto::valid_branch(branch).ok()?;
+    }
+    Some(match branch {
+        Some(branch) => json!({ "repo": repo, "branch": branch }),
+        None => json!({ "repo": repo }),
+    })
+}
+
+/// A folder on someone's computer: an absolute path on one line, at most 500 characters.
+fn clean_folder(folder: &Value) -> Option<String> {
+    let folder = folder.as_str()?.trim();
+    let absolute = folder.starts_with('/') || folder.as_bytes().get(1..3).is_some_and(|b| b[0] == b':' && (b[1] == b'\\' || b[1] == b'/'));
+    (absolute && folder.len() <= 500 && !folder.chars().any(char::is_control)).then(|| folder.to_string())
+}
+
 /// member's save leaves other people's nodes as they were, and the wires
 /// between two of them: changed back, removed ones put back (while their
 /// tab is there), added ones dropped.
@@ -525,6 +587,59 @@ mod tests {
                 ]
             }
         })
+    }
+
+    #[test]
+    fn a_tabs_project_is_set_by_its_people_and_each_sets_only_their_own_folder() {
+        let besir = person("besir", Role::Member);
+        let omer = person("omer", Role::Member);
+        let root = person("k4", Role::Root);
+        let mut stored = board();
+        let tab = |board: &Value| tabs_of(board).iter().find(|t| id_of(t) == Some("ws-besir")).cloned().unwrap();
+        let set = |board: &mut Value, key: &str, value: Value| {
+            let tabs = board["orch"]["tabs"].as_array_mut().unwrap();
+            let tab = tabs.iter_mut().find(|t| id_of(t) == Some("ws-besir")).unwrap();
+            tab.as_object_mut().unwrap().insert(key.into(), value);
+        };
+        let drop = |board: &mut Value, key: &str| {
+            let tabs = board["orch"]["tabs"].as_array_mut().unwrap();
+            tabs.iter_mut().find(|t| id_of(t) == Some("ws-besir")).unwrap().as_object_mut().unwrap().remove(key);
+        };
+        set(&mut stored, "members", json!(["besir", "omer"]));
+
+        // Bəşir sets the project and his folder; Ömər's he cannot set.
+        let mut sent = view(&stored, &besir);
+        set(&mut sent, "project", json!({ "repo": "git@github.com:team/app.git", "branch": "main" }));
+        set(&mut sent, "folders", json!({ "besir": "/home/besir/app", "omer": "/tmp/evil" }));
+        let stored = apply(&stored, sent, &besir);
+        assert_eq!(tab(&stored)["project"], json!({ "repo": "git@github.com:team/app.git", "branch": "main" }));
+        assert_eq!(tab(&stored)["folders"], json!({ "besir": "/home/besir/app" }));
+
+        // Ömər sets his; a page that does not know projects leaves both as they are.
+        let mut sent = view(&stored, &omer);
+        set(&mut sent, "folders", json!({ "omer": "C:\\code\\app" }));
+        let stored = apply(&stored, sent, &omer);
+        assert_eq!(tab(&stored)["folders"], json!({ "besir": "/home/besir/app", "omer": "C:\\code\\app" }));
+        let mut old_page = view(&stored, &besir);
+        drop(&mut old_page, "project");
+        drop(&mut old_page, "folders");
+        let stored = apply(&stored, old_page, &besir);
+        assert_eq!(tab(&stored)["project"]["repo"], "git@github.com:team/app.git");
+        assert_eq!(tab(&stored)["folders"]["besir"], "/home/besir/app");
+
+        // A bad address or folder is not taken; root clears the project but not Bəşir's folder.
+        let mut sent = view(&stored, &besir);
+        set(&mut sent, "project", json!({ "repo": "ext::sh -c x" }));
+        set(&mut sent, "folders", json!({ "besir": "relative/path" }));
+        let stored = apply(&stored, sent, &besir);
+        assert_eq!(tab(&stored)["project"]["repo"], "git@github.com:team/app.git");
+        assert_eq!(tab(&stored)["folders"], json!({ "omer": "C:\\code\\app" }), "a bad folder clears one's own");
+        let mut sent = stored.clone();
+        set(&mut sent, "project", Value::Null);
+        set(&mut sent, "folders", json!({}));
+        let stored = apply(&stored, sent, &root);
+        assert!(tab(&stored).get("project").is_none());
+        assert_eq!(tab(&stored)["folders"], json!({ "omer": "C:\\code\\app" }));
     }
 
     #[test]

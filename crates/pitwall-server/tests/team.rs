@@ -458,6 +458,20 @@ async fn on_a_shared_workspace_each_person_changes_only_their_own_nodes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_clone_needs_a_plain_address_and_the_members_runner() {
+    let server = start().await;
+    let besir = server.add("besir", "Bəşir").await;
+    let origin = [("origin", ORIGIN)];
+    let clone = |body: Value| server.send("POST", "/api/clone", Some(&besir), Some(body), &origin);
+    assert_eq!(clone(json!({ "repo": "ext::sh -c touch% /tmp/x", "path": "/home/besir/x" })).await.status, 400, "no transport::");
+    assert_eq!(clone(json!({ "repo": "-uhttps://x", "path": "/home/besir/x" })).await.status, 400, "no options");
+    assert_eq!(clone(json!({ "repo": "https://github.com/a/b.git", "branch": "-x", "path": "/home/besir/b" })).await.status, 400);
+    let away = clone(json!({ "repo": "https://github.com/a/b.git", "path": "/home/besir/b" })).await;
+    assert_eq!(away.status, 409, "no runner: {}", away.text);
+    assert_eq!(server.send("POST", "/api/clone", None, Some(json!({ "repo": "https://x/y", "path": "/p" })), &origin).await.status, 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_a_runners_owner_or_root_opens_it_as_a_helper() {
     let server = start().await;
     let besir = server.add("besir", "Bəşir").await;

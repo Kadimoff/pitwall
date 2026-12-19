@@ -29,6 +29,8 @@ pub fn answer(ask: &Ask, home: Option<&Path>) -> Answer {
         Ask::Dirs { path } => dirs(path, home),
         Ask::List { root, path } => list(root, path),
         Ask::Read { root, path } => read(root, path),
+        // `link.rs` hands a clone to `clone.rs`, which needs git.
+        Ask::Clone { .. } => Err("a clone is not a folder question".into()),
     };
     result.unwrap_or_else(|message| Answer::Error { message })
 }

@@ -83,6 +83,77 @@ pub enum Ask {
     /// A file `path` (relative) inside `root`. Answered with [`Answer::Value`]
     /// in the shape of `GET /api/fs/read`: `{path, size, text, truncated, binary}`.
     Read { root: String, path: String },
+    /// `git clone` `repo` (its `branch`, else its default) into `path`, a
+    /// folder under the member's home that is not there yet or is empty
+    /// (D-020, T-167). A runner that has it says [`FEATURE_CLONE`] in its
+    /// hello. Answered with [`Answer::Value`] `{path, cloned}`: `cloned` is
+    /// false when `path` already holds a clone of `repo`.
+    Clone {
+        repo: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        path: String,
+    },
+}
+
+/// In [`ToServer::Hello`]`.features`: the runner answers [`Ask::Clone`].
+pub const FEATURE_CLONE: &str = "clone";
+
+/// Whether `repo` is a repository address the runner clones: `https://`,
+/// `http://`, `ssh://`, `git://` or `file://` URLs, `user@host:path`, or an
+/// absolute local path. Never an option (`-…`) or a `transport::address`
+/// (git's `ext::` runs commands).
+pub fn valid_repo(repo: &str) -> Result<(), String> {
+    let bad = |why: &str| Err(format!("{repo:?} is not a repository address: {why}"));
+    if repo.is_empty() || repo.len() > 500 {
+        return bad("1 to 500 characters");
+    }
+    if repo.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return bad("no spaces or control characters");
+    }
+    if repo.starts_with('-') {
+        return bad("it may not start with -");
+    }
+    if repo.contains("::") {
+        return bad("transport::address is not taken");
+    }
+    let lower = repo.to_ascii_lowercase();
+    if ["https://", "http://", "ssh://", "git://", "file://"].iter().any(|scheme| lower.starts_with(scheme)) {
+        let rest = &repo[repo.find("://").map_or(0, |i| i + 3)..];
+        return if rest.is_empty() { bad("nothing after the scheme") } else { Ok(()) };
+    }
+    if repo.starts_with('/') || is_windows_absolute(repo) {
+        return Ok(());
+    }
+    // scp-like: user@host:path
+    if let Some((user_host, path)) = repo.split_once(':')
+        && let Some((user, host)) = user_host.split_once('@')
+        && !user.is_empty()
+        && !host.is_empty()
+        && !path.is_empty()
+        && user_host.chars().all(|c| c.is_ascii_alphanumeric() || "._-@".contains(c))
+    {
+        return Ok(());
+    }
+    bad("use https://…, ssh://…, git@host:path or an absolute path")
+}
+
+fn is_windows_absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+/// Whether `branch` is a branch name the runner clones: letters, digits and
+/// `/ . _ -`, not starting with `-` or `.`, at most 100.
+pub fn valid_branch(branch: &str) -> Result<(), String> {
+    let ok = !branch.is_empty()
+        && branch.len() <= 100
+        && !branch.starts_with(['-', '.', '/'])
+        && !branch.ends_with(['/', '.'])
+        && !branch.contains("..")
+        && !branch.contains("//")
+        && branch.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b));
+    if ok { Ok(()) } else { Err(format!("{branch:?} is not a branch name")) }
 }
 
 /// A folder in [`Answer::Dirs`].
@@ -130,6 +201,9 @@ pub enum ToServer {
         agents: Vec<String>,
         /// Sessions it still holds from before the socket dropped.
         sessions: Vec<Held>,
+        /// What it can do beyond protocol 1 ([`FEATURE_CLONE`]); an older runner sends none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// [`ToRunner::Start`] worked.
     Started { sid: String, pid: Option<u32> },
@@ -233,6 +307,37 @@ pub fn decode_frame(frame: &[u8]) -> Result<(&str, &[u8]), FrameError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_plain_repository_addresses_and_branch_names_are_cloned() {
+        for ok in [
+            "https://github.com/Kadimoff/pitwall.git",
+            "ssh://git@github.com/Kadimoff/pitwall",
+            "git@github.com:Kadimoff/pitwall.git",
+            "file:///srv/git/app.git",
+            "/home/k4/repos/app.git",
+            "C:\\code\\app",
+        ] {
+            assert!(valid_repo(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "-uhttps://x", "ext::sh -c touch% /tmp/pwned", "fd::17", "https://", "app", "../app", "git@:x", "https://x y", "a\nb"] {
+            assert!(valid_repo(bad).is_err(), "{bad}");
+        }
+        for ok in ["main", "release/1.2", "feature_x-y"] {
+            assert!(valid_branch(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "-b", ".x", "a..b", "a b", "x/", "a//b", "a;b"] {
+            assert!(valid_branch(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_older_runner_says_hello_without_features() {
+        let hello: ToServer = serde_json::from_value(json!({ "t": "hello", "proto": 1, "host": "h", "os": "linux", "home": "/home/me", "agents": [], "sessions": [] })).unwrap();
+        assert!(matches!(hello, ToServer::Hello { ref features, .. } if features.is_empty()));
+        let ask: ToRunner = serde_json::from_value(json!({ "t": "ask", "req": 3, "ask": { "kind": "clone", "repo": "/r.git", "path": "/home/me/r" } })).unwrap();
+        assert_eq!(ask, ToRunner::Ask { req: 3, ask: Ask::Clone { repo: "/r.git".into(), branch: None, path: "/home/me/r".into() } });
+    }
 
     #[test]
     fn a_frame_carries_its_session_and_bytes() {

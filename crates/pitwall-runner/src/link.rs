@@ -164,6 +164,7 @@ async fn connect(settings: &Settings, local: &Local, terms: &Arc<Terms>, timing:
         home: local.home.as_deref().map(fs::shown).unwrap_or_default(),
         agents: local.lookup.agents(),
         sessions: terms.held(),
+        features: vec![pitwall_proto::FEATURE_CLONE.into()],
     };
     if out.send(text(&hello)).await.is_err() {
         return lost(false, "the connection closed");
@@ -295,8 +296,15 @@ async fn handle(message: ToRunner, local: &Local, terms: &Arc<Terms>, out: &mpsc
         ToRunner::Ask { req, ask } => {
             let out = out.clone();
             let home = local.home.clone();
+            let git = match ask {
+                pitwall_proto::Ask::Clone { .. } => Some(crate::worktree::Git::find(&local.lookup)),
+                _ => None,
+            };
             tokio::spawn(async move {
-                let answer = tokio::task::spawn_blocking(move || fs::answer(&ask, home.as_deref()))
+                let answer = tokio::task::spawn_blocking(move || match (&ask, git) {
+                    (pitwall_proto::Ask::Clone { repo, branch, path }, Some(git)) => crate::clone::answer(git, repo, branch.as_deref(), path, home.as_deref()),
+                    _ => fs::answer(&ask, home.as_deref()),
+                })
                     .await
                     .unwrap_or_else(|err| pitwall_proto::Answer::Error { message: format!("the runner failed: {err}") });
                 let _ = out.send(text(&ToServer::Answer { req, answer })).await;

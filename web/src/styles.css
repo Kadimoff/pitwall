@@ -9317,3 +9317,120 @@ input[data-bump] {
 .react-flow__node:has(.agent-pop) {
   z-index: 1000 !important;
 }
+
+/* A workspace's shared project (T-167). */
+.project-panel {
+  width: min(640px, calc(100vw - 32px));
+  max-height: 86vh;
+  overflow-y: auto;
+}
+
+.project-repo {
+  display: grid;
+  grid-template-columns: 1fr 150px auto auto;
+  align-items: end;
+  gap: 8px;
+  margin: 4px 0 14px;
+}
+
+.project-repo label,
+.project-mine label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.project-repo label span,
+.project-mine label span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.project-repo input,
+.project-mine input,
+.project-mine select {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.project-sub {
+  margin: 12px 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.project-people {
+  margin-bottom: 4px;
+}
+
+.project-mine {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.project-note {
+  margin: 0;
+  color: var(--ok, #4cc38a);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.project-hint {
+  margin: 0;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.tab-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 150px;
+  margin-left: 4px;
+  padding: 0 6px;
+  height: 18px;
+  border: 1px solid color-mix(in srgb, #4cc38a 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, #4cc38a 12%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.tab-project.is-partial {
+  border-color: color-mix(in srgb, var(--warn, #efb45c) 50%, transparent);
+  background: color-mix(in srgb, var(--warn, #efb45c) 12%, transparent);
+}
+
+.tab-project-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  .project-repo {
+    grid-template-columns: 1fr 1fr;
+  }
+}

@@ -23,7 +23,19 @@ export const SNAP = 8
 export const GROUP_PAD = 16
 export const GROUP_HEAD = 34
 
-export type Tab = { id: string; name: string; viewport?: Viewport; members?: string[] }
+/** A workspace's shared repo (D-020, T-167). */
+export type TabProject = { repo: string; branch?: string }
+
+export type Tab = {
+  id: string
+  name: string
+  viewport?: Viewport
+  members?: string[]
+  /** Server mode: the repo the workspace works on; `null` clears it on the next save. */
+  project?: TabProject | null
+  /** Server mode: where each person has that repo on their own computer (name → folder). */
+  folders?: Record<string, string>
+}
 
 export type Meta = {
   project: string
@@ -316,11 +328,15 @@ export function fromCanvas(raw: unknown): Board {
   const tabs: Tab[] = Array.isArray(orch.tabs)
     ? orch.tabs.filter(isObject).map((tab, i) => {
         const members = Array.isArray(tab.members) ? tab.members.filter((m): m is string => typeof m === 'string') : undefined
+        const project = isObject(tab.project) && typeof tab.project.repo === 'string' && tab.project.repo ? { repo: tab.project.repo, ...(typeof tab.project.branch === 'string' && tab.project.branch ? { branch: tab.project.branch } : {}) } : undefined
+        const folders = isObject(tab.folders) ? Object.fromEntries(Object.entries(tab.folders).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : undefined
         return {
           id: str(tab.id, `w${i + 1}`),
           name: str(tab.name, `Workspace ${i + 1}`),
           viewport: parseViewport(tab.viewport),
           ...(members ? { members } : {}),
+          ...(project ? { project } : {}),
+          ...(folders && Object.keys(folders).length ? { folders } : {}),
         }
       })
     : []
@@ -648,6 +664,8 @@ export function toCanvas(board: Board): Json {
         id: tab.id,
         name: tab.name,
         ...(tab.members ? { members: tab.members } : {}),
+        ...(tab.project !== undefined ? { project: tab.project } : {}),
+        ...(tab.folders ? { folders: tab.folders } : {}),
         ...(tab.viewport && {
           viewport: {
             x: round(tab.viewport.x),
