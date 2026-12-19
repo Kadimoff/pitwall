@@ -101,6 +101,9 @@ pub struct Info {
     pub yolo: bool,
     /// Started to continue the agent's last conversation.
     pub resumed: bool,
+    /// Root's GitHub terminal (D-022); left out when not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub github: bool,
     /// Start time, milliseconds since the Unix epoch.
     pub started_ms: u64,
     /// Milliseconds since the last output.
@@ -135,6 +138,8 @@ struct State {
 pub struct Flags {
     pub yolo: bool,
     pub resumed: bool,
+    /// Root's GitHub terminal (D-022): on root's own computer, with its GitHub sign-in.
+    pub github: bool,
 }
 
 /// How remote sessions reach their runner: through whichever socket it has
@@ -258,6 +263,7 @@ impl Live {
             exit_code: state.exit.flatten(),
             yolo: self.flags.yolo,
             resumed: self.flags.resumed,
+            github: self.flags.github,
             started_ms: self.started_ms,
             quiet_ms: quiet.as_millis() as u64,
             tools: Tools::Off,

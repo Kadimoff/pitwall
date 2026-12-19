@@ -1,8 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { FolderGit2, Laptop, MousePointerClick, Play, X } from 'lucide-react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { FolderGit2, GitBranch, Laptop, MousePointerClick, Play, X } from 'lucide-react'
 import type { Agent, AgentId } from '../agents'
+import { BoardApiContext } from '../boardApi'
 import { L } from '../i18n'
 import type { Computer, Launch, LaunchRepo } from './SpawnPanel'
+
+/** What the launcher starts: a launch, and whether it is root's GitHub terminal (D-022). */
+export type LaunchChoice = Launch & { github?: boolean }
 
 /** The most cards one launch opens. */
 export const LAUNCH_MAX = 8
@@ -22,7 +26,7 @@ type Props = {
   repos: readonly LaunchRepo[]
   serverMode: boolean
   yolo: boolean
-  onLaunch: (launch: Launch, how: 'now' | 'place') => void
+  onLaunch: (launch: LaunchChoice, how: 'now' | 'place') => void
   onClose: () => void
   /** The pointer came in (true) or went out (false): the rail closes it a moment after it leaves. */
   onHover: (inside: boolean) => void
@@ -57,6 +61,10 @@ export function Launcher({ agent, top, left, catalog, computers, computer, folde
   const [name, setName] = useState('')
   const [wantYolo, setWantYolo] = useState(yolo)
   const [worktree, setWorktree] = useState(true)
+  const [github, setGithub] = useState(false)
+  // GitHub is root's (D-022): on one's own computer the person is root.
+  const me = useContext(BoardApiContext)?.me
+  const canGithub = !!me && (me.mode !== 'server' || me.role === 'root')
   const ref = useRef<HTMLDivElement>(null)
   const [y, setY] = useState(top)
 
@@ -89,11 +97,22 @@ export function Launcher({ agent, top, left, catalog, computers, computer, folde
   const noFolder = !cwd.trim() && chosenRepo && !chosenRepo.ready ? L(`«${chosenRepo.label}» üçün qovluğun yoxdur: layihə panelində klonla`, `you have no folder for «${chosenRepo.label}»: clone it in the project panel`) : null
   const reason = (current ? missingReason(current, serverMode, computers, runner) : null) ?? noFolder
   const canYolo = !!current?.yolo
-  const canWorktree = serverMode && picked !== 'shell'
+  const isGithub = canGithub && github
+  // A GitHub terminal works in the checkout itself, on one's own computer, where the GitHub sign-in is.
+  const canWorktree = serverMode && picked !== 'shell' && !isGithub
+  const offered = isGithub ? computers.filter((c) => c.mine) : computers
   const go = (how: 'now' | 'place') => {
     if (!current || reason) return
-    onLaunch({ agent: picked, count, runner, cwd: cwd.trim(), name: name.trim(), yolo: canYolo && wantYolo, worktree: canWorktree ? worktree : picked !== 'shell', ...(repo ? { repo } : {}) }, how)
+    onLaunch(
+      { agent: picked, count, runner, cwd: cwd.trim(), name: name.trim(), yolo: canYolo && wantYolo, worktree: canWorktree ? worktree : picked !== 'shell' && !isGithub, ...(repo ? { repo } : {}), ...(isGithub ? { github: true } : {}) },
+      how,
+    )
     onClose()
+  }
+  const pickGithub = (on: boolean) => {
+    setGithub(on)
+    // A helper computer has no GitHub sign-in of one's own.
+    if (on && runner && !computers.find((c) => c.id === runner)?.mine) setRunner('')
   }
 
   return (
@@ -168,7 +187,7 @@ export function Launcher({ agent, top, left, catalog, computers, computer, folde
           </span>
           <select value={runner} onChange={(event) => setRunner(event.target.value)} data-testid="launcher-computer">
             <option value="">{L('Öz kompüterim (sonuncu qoşulan)', 'My computer (latest connected)')}</option>
-            {computers.map((c) => (
+            {offered.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.mine ? c.host : `${c.host} · ${c.ownerDisplay} ${L('(köməkçi)', '(helper)')}`}
               </option>
@@ -229,6 +248,15 @@ export function Launcher({ agent, top, left, catalog, computers, computer, folde
           <label className={canWorktree ? '' : 'is-off'} title={L('Hər kart öz git worktree-sində: bir-birinin fayllarına toxunmur', 'Each card in its own git worktree: they do not touch each other’s files')}>
             <input type="checkbox" checked={canWorktree && worktree} disabled={!canWorktree} onChange={(event) => setWorktree(event.target.checked)} data-testid="launcher-worktree" />
             worktree
+          </label>
+        )}
+        {canGithub && (
+          <label
+            className={`launcher-github${isGithub ? ' is-on' : ''}`}
+            title={L('Sənin kompüterində, sənin GitHub girişinlə (SSH açarı, gh). Push və deploy buradan. İcazə menyusundan başqasına verə bilərsən.', 'On your computer, with your GitHub sign-in (SSH key, gh). Push and deploy from here. You can let someone else use it from the allow menu.')}
+          >
+            <input type="checkbox" checked={isGithub} onChange={(event) => pickGithub(event.target.checked)} data-testid="launcher-github" />
+            <GitBranch size={12} /> GitHub
           </label>
         )}
       </div>

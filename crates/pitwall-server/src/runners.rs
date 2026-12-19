@@ -290,10 +290,11 @@ impl Runners {
     }
 
     /// Notes that terminal `sid` is `owner`'s and runs on `runner`, so after
-    /// a restart only that runner takes it back (T-155).
-    pub fn place(&self, sid: &str, owner: &str, runner: &str) {
+    /// a restart only that runner takes it back (T-155), and whether it is
+    /// root's GitHub terminal (D-022), so it is marked again.
+    pub fn place(&self, sid: &str, owner: &str, runner: &str, github: bool) {
         let Some(team) = self.team.as_ref() else { return };
-        let placed = crate::team::Placed { owner: owner.to_string(), runner: runner.to_string() };
+        let placed = crate::team::Placed { owner: owner.to_string(), runner: runner.to_string(), github };
         if let Err(err) = team.place(sid, placed) {
             tracing::warn!(%err, %sid, "whose a terminal is and where it runs is not kept");
         }
@@ -502,7 +503,8 @@ impl Runners {
             let start = RemoteStart {
                 id: held.sid.clone(),
                 agent: held.agent.clone(),
-                flags: Flags::default(),
+                // Only what was noted: a runner cannot make a terminal a GitHub one (D-022).
+                flags: Flags { github: placed.as_ref().is_some_and(|placed| placed.github), ..Flags::default() },
                 pid: held.pid,
                 size: Size { cols: held.cols, rows: held.rows },
                 started_ms: Some(held.started_ms),
@@ -522,7 +524,7 @@ impl Runners {
             }
             if placed.is_none() && !held.exited {
                 // From before terminals were noted: noted now, for the next restart.
-                self.place(&held.sid, &owner, &conn.id);
+                self.place(&held.sid, &owner, &conn.id, false);
             }
             live.await_replay();
             if held.exited {

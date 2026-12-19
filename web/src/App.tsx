@@ -78,7 +78,8 @@ import { rebase } from './rebase'
 import { colorOf } from './people'
 import { helpsMe } from './components/MembersPanel'
 import { ProjectPanel, repoName } from './components/ProjectPanel'
-import type { Computer, Launch, LaunchRepo } from './components/SpawnPanel'
+import type { Computer, LaunchRepo } from './components/SpawnPanel'
+import type { LaunchChoice as Launch } from './components/Launcher'
 import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
 import { assign, glide, liveOf, pulse, useLives } from './motion'
 import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, isHeld, START_MS, take, useHeld } from './held'
@@ -1063,15 +1064,19 @@ function BoardScreen() {
       yolo = yoloRef.current,
       name?: string,
       on?: string,
-      extra: { cwd?: string; worktree?: boolean } = {},
+      extra: { cwd?: string; worktree?: boolean; github?: boolean } = {},
     ) => {
       const known = agentOf(agent)
       const wantYolo = yolo && known.yolo
       if (yolo && !known.yolo && agent !== 'shell') toast(L(`${known.label} üçün yolo bayrağı yoxdur: adi rejimdə başlayır.`, `${known.label} has no yolo flag: it starts in normal mode.`), 'info')
       // A card restarted stays on its computer while that is there; a new one opens on the chosen computer (D-020).
-      const runner = (on && computersRef.current.some((c) => c.id === on) ? on : computerRef.current) || undefined
-      const worktree = agent !== 'shell' && (extra.worktree ?? true)
-      const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume, worktree, name, runner, cwd: extra.cwd?.trim() || undefined })
+      const chosen = (on && computersRef.current.some((c) => c.id === on) ? on : computerRef.current) || undefined
+      // A GitHub terminal opens only on one's own computer, where the GitHub sign-in is (D-022).
+      const runner = extra.github && chosen && !computersRef.current.find((c) => c.id === chosen)?.mine ? undefined : chosen
+      // It works in the checkout itself: a push goes from there.
+      const worktree = agent !== 'shell' && !extra.github && (extra.worktree ?? true)
+      const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume, worktree, name, runner, cwd: extra.cwd?.trim() || undefined, github: extra.github })
+      if (extra.github && !info.github) toast(L('Server GitHub terminalını tanımır: adi terminal açıldı.', 'The server does not know GitHub terminals: a plain one opened.'))
       if (wantYolo && !info.yolo) toast(L('Server yolo-nu tanımır: agent adi rejimdə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know yolo: the agent started in normal mode. Restart `pitwall serve`.'))
       if (resume && !info.resumed) toast(L('Server «davam et»-i tanımır: agent yeni söhbətlə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know «continue»: the agent started a new conversation. Restart `pitwall serve`.'))
       return info
@@ -1101,7 +1106,7 @@ function BoardScreen() {
     async (
       agent: AgentId,
       at?: { x: number; y: number },
-      opts: { tab?: string; name?: string; lead?: string; yolo?: boolean; quiet?: boolean; runner?: string; cwd?: string; worktree?: boolean; repo?: string } = {},
+      opts: { tab?: string; name?: string; lead?: string; yolo?: boolean; quiet?: boolean; runner?: string; cwd?: string; worktree?: boolean; repo?: string; github?: boolean } = {},
     ): Promise<TerminalNode | null> => {
       if (!opts.lead) setLastAgent(agent)
       const tab = opts.tab ?? boardRef.current.meta.active
@@ -1113,7 +1118,7 @@ function BoardScreen() {
           : nextName(currentAtStart.nodes, opts.name ?? agent)
       let info: SessionInfo
       try {
-        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current, cardName, opts.runner, { cwd: opts.cwd || folderFor(tab, opts.runner, opts.repo), worktree: opts.worktree })
+        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current, cardName, opts.runner, { cwd: opts.cwd || folderFor(tab, opts.runner, opts.repo), worktree: opts.worktree, github: opts.github })
       } catch (error) {
         // The board tools want the reason, not a toast.
         if (opts.quiet) throw error
@@ -1140,6 +1145,7 @@ function BoardScreen() {
           session: info.id,
           ...(opts.lead ? { lead: opts.lead } : {}),
           ...(opts.repo ? { repo: opts.repo } : {}),
+          ...(info.github ? { github: true } : {}),
         },
       }
       update((b) => ({ ...b, nodes: [...b.nodes, node] }))
@@ -1284,7 +1290,7 @@ function BoardScreen() {
       for (let i = 0; i < count; i += 1) {
         const name = base ? (count > 1 ? `${base} ${i + 1}` : base) : undefined
         const spot = at ? { x: at.x + i * (CARD_W + 24), y: at.y } : undefined
-        const made = await spawn(l.agent, spot, { name, yolo: l.yolo, runner: l.runner || undefined, cwd: l.cwd, worktree: l.worktree, repo: l.repo || undefined })
+        const made = await spawn(l.agent, spot, { name, yolo: l.yolo, runner: l.runner || undefined, cwd: l.cwd, worktree: l.worktree, repo: l.repo || undefined, github: l.github })
         if (!made) break
         last = made
       }
@@ -1348,7 +1354,7 @@ function BoardScreen() {
       unpause(old)
       const grid = estimateGrid(node.width, node.height)
       try {
-        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', opts.yolo ?? yoloRef.current, node.data.name, was, { cwd: folderFor(node.data.tab, was, node.data.repo) })
+        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', opts.yolo ?? yoloRef.current, node.data.name, was, { cwd: folderFor(node.data.tab, was, node.data.repo), github: node.data.github })
         markFresh(info.id)
         remember(info)
         patchData(nodeId, { session: info.id })
@@ -1959,6 +1965,8 @@ function BoardScreen() {
           const lead = n.data.lead && fresh.has(n.data.lead) ? fresh.get(n.data.lead) : undefined
           data = { ...data, session: started.get(n.id)?.id ?? null, name: named(n.data.name), lead } as typeof data
           if (!lead) delete (data as { lead?: string }).lead
+          // A pasted card starts a plain terminal: a GitHub one is opened from the launcher (D-022).
+          delete (data as { github?: boolean }).github
         } else if (n.type === 'orchestrator') {
           data = { ...data, name: named(n.data.name) }
         }

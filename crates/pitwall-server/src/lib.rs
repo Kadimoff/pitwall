@@ -1272,7 +1272,15 @@ struct NewSession {
     /// The card's name: the worktree branch is named after it.
     #[serde(default)]
     name: Option<String>,
+    /// Root's GitHub terminal (D-022): only root, only on root's own computer.
+    #[serde(default)]
+    github: bool,
 }
+
+/// Who may open a GitHub terminal (D-022), and where: root, on a computer of
+/// root's own, where root's GitHub sign-in is.
+const GITHUB_ROOT_ONLY: &str = "GitHub terminalını yalnız root açır";
+const GITHUB_OWN_COMPUTER: &str = "GitHub terminalı yalnız root-un öz kompüterində açılır: GitHub girişi oradadır";
 
 async fn start_session(State(state): State<Arc<AppState>>, me: Member, Json(new): Json<NewSession>) -> Response {
     if state.team.is_some() {
@@ -1287,6 +1295,10 @@ async fn start_session(State(state): State<Arc<AppState>>, me: Member, Json(new)
         Ok(cwd) => cwd,
         Err(refused) => return refused,
     };
+    // One's own computer: the person here is root, so it is only marked (D-022).
+    if new.github && !me.is_root() {
+        return reject(StatusCode::FORBIDDEN, GITHUB_ROOT_ONLY);
+    }
     let env = terminal_env(&state, &program).await;
     let spec = Spec {
         program,
@@ -1296,7 +1308,7 @@ async fn start_session(State(state): State<Arc<AppState>>, me: Member, Json(new)
         // From agent.env; `start` adds PITWALL_SESSION (and ORCH_SESSION), which it cannot set.
         env,
     };
-    match state.sessions.start(&new.agent, Flags { yolo: new.yolo, resumed: new.resume }, &spec) {
+    match state.sessions.start(&new.agent, Flags { yolo: new.yolo, resumed: new.resume, github: new.github }, &spec) {
         Ok(live) => (StatusCode::CREATED, Json(live.info())).into_response(),
         Err(err) => reject(StatusCode::SERVICE_UNAVAILABLE, err),
     }
@@ -1319,6 +1331,12 @@ async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Resp
         },
     };
     let borrowed = conn.member != me.name;
+    if new.github && !me.is_root() {
+        return reject(StatusCode::FORBIDDEN, GITHUB_ROOT_ONLY);
+    }
+    if new.github && borrowed {
+        return reject(StatusCode::FORBIDDEN, GITHUB_OWN_COMPUTER);
+    }
     let catalog = agents::team_catalog(state.config.board.as_deref()).await;
     let program = match session_program(&catalog, &new.agent, new.yolo, new.resume) {
         Ok(program) => program,
@@ -1370,7 +1388,8 @@ async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Resp
         env,
         worktree,
     };
-    let starting = runners::Starting { owner: me.name.clone(), agent: new.agent.clone(), flags: Flags { yolo: new.yolo, resumed: new.resume }, cwd, size };
+    let flags = Flags { yolo: new.yolo, resumed: new.resume, github: new.github };
+    let starting = runners::Starting { owner: me.name.clone(), agent: new.agent.clone(), flags, cwd, size };
     let mut answer = match conn.start(message, starting) {
         Ok(answer) => answer,
         Err(err) => {
@@ -1391,7 +1410,7 @@ async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Resp
     match result {
         Ok(Ok(live)) => {
             // Whose it is and where it runs, for a restart (T-155; a helper's, D-020).
-            runners.place(&live.id, &me.name, &conn.id);
+            runners.place(&live.id, &me.name, &conn.id, new.github);
             tracing::info!(sid = %live.id, agent = %live.agent, runner = %conn.id, owner = %me.name, "started on a runner");
             (StatusCode::CREATED, Json(with_tools(state, live.info()))).into_response()
         }
@@ -2543,6 +2562,7 @@ mod tests {
             exit_code: None,
             yolo: false,
             resumed: false,
+            github: false,
             started_ms,
             quiet_ms: 0,
             tools: sessions::Tools::Off,

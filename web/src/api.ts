@@ -18,6 +18,8 @@ export type SessionInfo = {
   yolo?: boolean
   /** Started to continue the agent's last conversation. Older servers omit it. */
   resumed?: boolean
+  /** Root's GitHub terminal (D-022): on root's own computer, with its GitHub sign-in. Omitted when not. */
+  github?: boolean
   /**
    * Whether its CLI has the board tools: it has talked to `/mcp` since it
    * started (`waiting`: just started; `off`: the server has no `/mcp`). S-46.
@@ -270,7 +272,7 @@ export const api = {
     agent: string,
     cols: number,
     rows: number,
-    { yolo = false, resume = false, runner, worktree, name, cwd }: { yolo?: boolean; resume?: boolean; runner?: string; worktree?: boolean; name?: string; cwd?: string } = {},
+    { yolo = false, resume = false, runner, worktree, name, cwd, github }: { yolo?: boolean; resume?: boolean; runner?: string; worktree?: boolean; name?: string; cwd?: string; github?: boolean } = {},
   ) =>
     call<SessionInfo>('POST', '/api/sessions', {
       agent,
@@ -282,6 +284,7 @@ export const api = {
       ...(cwd ? { cwd } : {}),
       ...(worktree !== undefined ? { worktree } : {}),
       ...(name ? { name } : {}),
+      ...(github ? { github } : {}),
     }),
   close: (id: string) => call<void>('DELETE', `/api/sessions/${encodeURIComponent(id)}`),
   /**

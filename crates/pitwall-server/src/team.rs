@@ -271,6 +271,9 @@ struct TeamFile {
 pub struct Placed {
     pub owner: String,
     pub runner: String,
+    /// Root's GitHub terminal (D-022): kept so a restarted server marks it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub github: bool,
 }
 
 /// Everyone, in `helpers`.
@@ -838,11 +841,11 @@ mod tests {
         team.set_helper("besir/pc", &["kamil".into()]).unwrap();
 
         // Whose a terminal is and where it runs is kept across a restart; ones gone are dropped on the next.
-        let s1 = Placed { owner: "besir".into(), runner: "kamil/gpu".into() };
+        let s1 = Placed { owner: "besir".into(), runner: "kamil/gpu".into(), github: false };
         team.place("s1", s1.clone()).unwrap();
         let again = Team::open(&config(dir.path())).unwrap();
         assert_eq!(again.placed("s1"), Some(s1));
-        again.place("s2", Placed { owner: "omer".into(), runner: "kamil/gpu".into() }).unwrap();
+        again.place("s2", Placed { owner: "omer".into(), runner: "kamil/gpu".into(), github: false }).unwrap();
         again.forget(|sid, _| sid == "s1").unwrap();
         assert_eq!(again.placed("s1"), None);
         assert!(again.placed("s2").is_some());

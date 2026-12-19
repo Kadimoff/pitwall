@@ -1507,3 +1507,56 @@ async fn what_is_done_to_someone_elses_terminal_is_written_down_but_never_what_w
     assert!(written.contains("\"kind\":\"close\""), "{written}");
     assert!(!written.contains("gizli-parol") && !written.contains("echo mine"), "{written}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_root_opens_a_github_terminal_and_only_on_roots_own_computer() {
+    let first = start_with_vault().await;
+    first.board(ROOT_TOKEN).await;
+    let besir = first.add("besir", "Bəşir").await;
+    let omer = first.add("omer", "Ömər").await;
+    assert_eq!(first.post("/api/members/omer/admin", Some(ROOT_TOKEN), json!({ "minutes": 10 })).await.status, 200);
+    let github = |cwd: &str| json!({ "agent": "shell", "cwd": cwd, "github": true });
+
+    // A member and an admin are refused, before anything reaches their runner.
+    let mut laptop = FakeRunner::connect(first.port(), &besir, "laptop", json!([])).await;
+    let mut pc = FakeRunner::connect(first.port(), &omer, "pc", json!([])).await;
+    let refused = first.post("/api/sessions", Some(&besir), github("/home/besir")).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert!(refused.text.contains("yalnız root"), "{}", refused.text);
+    assert_eq!(first.post("/api/sessions", Some(&omer), github("/home/omer")).await.status, 403, "an admin is not root");
+    assert!(laptop.quiet().await && pc.quiet().await, "no Start was sent");
+
+    // Root on Bəşir's helper computer: refused, root's GitHub sign-in is not there.
+    let origin = [("origin", ORIGIN)];
+    assert_eq!(first.send("PUT", "/api/runners/besir/laptop/helper", Some(&besir), Some(json!({ "for": ["*"] })), &origin).await.status, 204);
+    let body = json!({ "agent": "shell", "cwd": "/home/besir", "github": true, "runner": "besir/laptop" });
+    let refused = first.post("/api/sessions", Some(ROOT_TOKEN), body).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert!(refused.text.contains("öz kompüterində"), "{}", refused.text);
+    assert!(laptop.quiet().await, "no Start on the helper");
+
+    // On root's own computer it opens, marked, and the mark is kept.
+    let mut desk = FakeRunner::connect(first.port(), ROOT_TOKEN, "desk", json!([])).await;
+    let (start, reply) = tokio::join!(desk.take_start(), first.post("/api/sessions", Some(ROOT_TOKEN), github("/home/k4/app")));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    assert_eq!(reply.body["github"], true, "{}", reply.text);
+    let sid = start["sid"].as_str().unwrap().to_string();
+    assert_eq!(first.session(ROOT_TOKEN, &sid).await["github"], true);
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(first.file("team.json")).unwrap()).unwrap();
+    assert_eq!(kept["sessions"][&sid], json!({ "owner": "k4", "runner": "k4/desk", "github": true }), "{kept}");
+
+    // Other terminals say nothing of GitHub.
+    let (other, _) = first.start_on(&mut desk, ROOT_TOKEN, "/home/k4/app").await;
+    let plain = first.session(ROOT_TOKEN, &other).await;
+    assert!(plain.get("github").is_none(), "{plain}");
+
+    // The server restarts: root's runner lists the terminal again and it is still the GitHub one.
+    drop((laptop, pc, desk));
+    let server = first.again().await;
+    let held_shell = json!({ "sid": sid, "agent": "shell", "pid": 77, "cols": 80, "rows": 24, "started_ms": 1_000, "exited": false, "code": null, "token": "" });
+    let mut desk = FakeRunner::connect(server.port(), ROOT_TOKEN, "desk", json!([held_shell, held(&other, "")])).await;
+    assert_eq!(desk.text().await["t"], "replay");
+    assert_eq!(desk.text().await["t"], "replay");
+    assert_eq!(server.wait_for(ROOT_TOKEN, &sid, |s| s["id"] == sid.as_str()).await["github"], true);
+    assert!(server.session(ROOT_TOKEN, &other).await.get("github").is_none());
+}

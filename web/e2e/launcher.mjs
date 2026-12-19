@@ -2,8 +2,9 @@
 // (or a right click) opens every agent with all the choices; «Dərhal aç»
 // opens N cards with them and «Lövhəyə qoy» lines them up where the board
 // is clicked; the card's agent badge opens every thing a card does with its
-// agent. A server-mode page against a stub, so the bodies the page sends can
-// be checked.
+// agent. Only root is offered a GitHub terminal (D-022, T-192). A
+// server-mode page against a stub, so the bodies the page sends can be
+// checked.
 //
 //   npm --prefix web run build && node web/e2e/launcher.mjs
 
@@ -24,10 +25,10 @@ const MIME = {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const me = { name: 'besir', display: 'Bəşir', role: 'member', admin_until: null }
+let me = { name: 'besir', display: 'Bəşir', role: 'member', admin_until: null }
 const members = [
   { name: 'k4', display: 'k4', role: 'root', admin_until: null, online: true, runners: [{ id: 'k4/gpu', host: 'gpu', os: 'linux', agents: ['claude', 'codex', 'agy'], helper_for: ['besir'] }] },
-  { name: 'besir', display: 'Bəşir', role: 'member', admin_until: null, online: true, runners: [{ id: 'besir/laptop', host: 'laptop', os: 'linux', agents: ['claude', 'codex'] }] },
+  { name: 'besir', display: 'Bəşir', role: 'member', admin_until: null, online: true, runners: [{ id: 'besir/laptop', host: 'laptop', os: 'linux', agents: ['claude', 'codex'], helper_for: ['k4'] }] },
   { name: 'omer', display: 'Ömər', role: 'member', admin_until: null, online: true, runners: [{ id: 'omer/pc', host: 'pc', os: 'linux', agents: ['claude'] }] },
 ]
 const catalog = [
@@ -99,12 +100,13 @@ const server = createServer(async (req, res) => {
         exit_code: null,
         started_ms: Date.now(),
         quiet_ms: 0,
-        owner: 'besir',
+        owner: me.name,
         runner,
         host: runner.split('/')[1],
         online: true,
         yolo: !!asked.yolo,
         resumed: !!asked.resume,
+        ...(asked.github ? { github: true } : {}),
       }
       sessions.push(info)
       return json(201, info)
@@ -154,6 +156,7 @@ try {
   if ((await launcher.getByTestId('launcher-agent-gemini').getAttribute('data-missing')) !== 'true') fail('gemini is on no computer: grey')
   if ((await launcher.getByTestId('launcher-agent-agy').getAttribute('data-missing')) !== 'true') fail('agy is not on the laptop: grey')
   if (!(await launcher.getByTestId('launcher-agent-agy').innerText()).includes('laptop')) fail('a grey agent says why')
+  if ((await launcher.getByTestId('launcher-github').count()) !== 0) fail('a member is not offered a GitHub terminal')
   await page.mouse.move(900, 700)
   await until('closed on leaving', async () => (await launcher.count()) === 0, 3000)
   step('resting on the claude logo opens the launcher with every agent; ones not on the computer are grey with the reason; leaving closes it')
@@ -259,6 +262,40 @@ try {
   await theirs.getByTestId('agent-pop-readonly').waitFor()
   if ((await theirs.getByTestId('agent-act-restart').count()) !== 0) fail('another member’s card offers no actions')
   step('on Ömər’s card the badge says it is his and offers nothing')
+
+  // 7. Root (D-022): a GitHub terminal opens on root's own computer, without a worktree, marked, and restarts as one.
+  me = { name: 'k4', display: 'k4', role: 'root', admin_until: null }
+  await page.reload()
+  await until('cards again', async () => (await cards.count()) >= 2)
+  await page.getByTestId('spawn-claude').click({ button: 'right' })
+  await launcher.waitFor({ timeout: 2000 })
+  await launcher.getByTestId('launcher-computer').selectOption('besir/laptop')
+  await launcher.getByTestId('launcher-github').check()
+  if ((await launcher.getByTestId('launcher-computer').inputValue()) !== '') fail('GitHub leaves the helper computer: root’s GitHub sign-in is not there')
+  const offered = await launcher.getByTestId('launcher-computer').locator('option').allInnerTexts()
+  if (offered.some((o) => o.includes('laptop'))) fail(`a GitHub terminal offers only root’s own computers: ${offered}`)
+  if (!(await launcher.getByTestId('launcher-worktree').isDisabled())) fail('a GitHub terminal works in the checkout, not a worktree')
+  await launcher.getByTestId('launcher-name').fill('deploy')
+  const before = started.length
+  await launcher.getByTestId('launcher-now').click()
+  await until('GitHub card started', async () => started.length === before + 1)
+  const asked = started[before]
+  if (asked.github !== true || asked.worktree !== false || asked.runner || asked.agent !== 'claude') fail(`GitHub start: ${JSON.stringify(asked)}`)
+  await showAll()
+  await sleep(500)
+  const deploy = cards.filter({ has: page.locator('.card-name', { hasText: /^deploy$/ }) })
+  await deploy.getByTestId('card-github').waitFor({ timeout: 3000 })
+  await until('saved as a GitHub card', async () => board.nodes.some((n) => n.orch?.name === 'deploy' && n.orch.github === true))
+  await deploy.getByTestId('card-grants').click()
+  await deploy.getByTestId('grants-warn-github').waitFor({ timeout: 2000 })
+  await deploy.getByTestId('card-grants').click()
+  if ((await cards.filter({ has: page.locator('.card-name', { hasText: /^gpu 1$/ }) }).getByTestId('card-github').count()) !== 0) fail('other cards are not marked GitHub')
+  await deploy.getByTestId('agent-switch').click()
+  await deploy.getByTestId('agent-act-restart').click()
+  await until('GitHub card restarted', async () => started.length === before + 2)
+  if (started[before + 1].github !== true || started[before + 1].worktree !== false) fail(`a GitHub card restarts as one: ${JSON.stringify(started[before + 1])}`)
+  await page.screenshot({ path: '/tmp/orch-e2e-shots/launcher/github-card.png' }).catch(() => undefined)
+  step('root: GitHub drops the helper computer and the worktree; the card opens with github: true, shows GitHub, warns in the allow menu, and restarts as a GitHub card')
   console.log('ok')
 } finally {
   await browser.close()

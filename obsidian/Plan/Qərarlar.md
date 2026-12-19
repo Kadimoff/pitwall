@@ -129,3 +129,11 @@ Burada qəbul edilmiş qərarlar saxlanılır. Qərar dəyişəndə köhnəsi si
 - **Bir tabda bir neçə repo:** tabın əsas layihəsindən başqa əlavə repo-ları da ola bilər, hər birinin öz klonu və hər üzvün öz qovluğu var. Kart açılanda repo seçilir. Beləcə Nervis və nervis-api agentləri bir tabda olur və tellə danışır. Tablar arası tel edilmir.
 - Ardıcıllıq: ləğv → review → köhnə runner banneri → mesaj növbəsi → limit → eyni fayl → audit → bir neçə repo → `pitwall-runner update`. Hər tapşırıq D-020 kimi yoxlanır və `main`-ə push edilir (D-018). Runner-i dəyişən tapşırıqlar 0.1.3 release-ini tələb edir, tag insanın icazəsi ilə qoyulur.
 - Tapşırıqlar backend roluyla və owner claude ilə yaradılır.
+
+### D-022 — GitHub root-undur: GitHub terminalı, sonra GitHub paneli
+- 2026-12-19 · qəbul (insan, 16:25: «github məndə olduğu üçün … bağlantı sadəcə root-a aid, istəsəm başqasına da icazə verə bilərəm … terminal ayırıb ona icazə verə bilərəm … github qovluğu görünsün … istədiyim reponu əlavə edə biləcəm github api ilə. hələlik terminalı et»)
+- GitHub-a çıxış root-undur. Push və deploy (Coolify `main`-dən qurur) root-un GitHub girişi ilə olur.
+- **GitHub terminalı (indi):** root başladıcıda «GitHub» seçib kart açır. Kart həmişə root-un öz kompüterində açılır və orada olan GitHub girişi ilə işləyir (SSH açarları və ya `gh` girişi). Server `github` ilə kartı yalnız root-dan və yalnız root-un öz runner-ində açır. Kartda GitHub nişanı olur, yenidən başlayanda da GitHub kartı qalır.
+- **Başqasına vermək:** root kartın icazə menyusundan (D-020, `grants`) üzvə həmin terminala yazmağa icazə verir. Üzv root-un terminalına yazır, açar və token onun kompüterinə getmir. İcazəni root istədiyi vaxt geri alır. Hər yazı audit jurnalına düşür (D-021).
+- **GitHub paneli (sonra):** «GitHub qovluğu» qeyd kimi lövhədə görünür: root-un repo-ları, istənilən repo GitHub API ilə əlavə olunur. Bunun üçün root-un GitHub tokeni lazımdır. Harada saxlanacağı panel tapşırığında qərarlaşdırılır, vault-a və koda yazılmır.
+- Tapşırıqlar: T-192 GitHub terminalı (backend, owner claude), T-193 GitHub paneli (todo, insan başlamağı deyəndə).

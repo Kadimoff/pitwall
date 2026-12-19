@@ -78,6 +78,8 @@ export type TerminalData = Common & {
   quiet?: boolean
   /** Server mode: the workspace's other repo it works in (`orch.repo`, T-190); none: its project. */
   repo?: string
+  /** Root's GitHub terminal (`orch.github`, D-022): a restart opens it as one again. */
+  github?: boolean
 }
 export type OrchestratorData = Common & { kind: 'orchestrator' }
 export type GroupData = Common & {
@@ -413,6 +415,7 @@ export function fromCanvas(raw: unknown): Board {
           ...(Array.isArray(data.grants) && data.grants.length ? { grants: data.grants.filter((g): g is string => typeof g === 'string') } : {}),
           ...(data.quiet === true ? { quiet: true } : {}),
           ...(typeof data.repo === 'string' && data.repo ? { repo: data.repo } : {}),
+          ...(data.github === true ? { github: true } : {}),
           ...layerOf(data),
         },
       })
@@ -668,6 +671,7 @@ export function toCanvas(board: Board): Json {
         ...(node.data.grants?.length ? { grants: node.data.grants } : {}),
         ...(node.data.quiet ? { quiet: true } : {}),
         ...(node.data.repo ? { repo: node.data.repo } : {}),
+        ...(node.data.github ? { github: true } : {}),
         group: node.parentId ?? null,
         ...layerOf(node.data),
       },

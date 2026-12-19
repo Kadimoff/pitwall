@@ -140,6 +140,19 @@ Məsələn, Kamilin GPU-lu kompüteri var və Bəşir modelini orada öyrətmək
 
 Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi işləyir. GPU kompüterində runner-i xidmət kimi işlətmək olar (`systemd --user` və ya Windows Task Scheduler): kompüter açılanda özü qoşulur.
 
+### 6b. GitHub terminalı (D-022, T-192)
+
+GitHub-a çıxış root-undur. Push edən və Coolify-ı (o `main`-dən qurur) işə salan root-un GitHub girişidir. Bu giriş root-un öz kompüterindədir: SSH açarları və ya `gh auth login`. Server bu girişi heç vaxt görmür.
+
+- Root başladıcıda (agent loqosunun üstündə dayan və ya sağ klik) **GitHub** qutusunu seçir və kartı açır. Agent istənilən ola bilər: shell, claude, codex …
+- `POST /api/sessions {github: true}`: server bunu yalnız root-dan qəbul edir. Üzv və admin `403` alır («GitHub terminalını yalnız root açır»). Root başqasının köməkçi kompüterini seçibsə, yenə `403` olur, çünki onun GitHub girişi orada yoxdur. Başladıcı GitHub seçiləndə köməkçi kompüterləri siyahıdan çıxarır.
+- GitHub kartı worktree-də açılmır: push checkout-un özündən gedir.
+- Sessiya `github: true` kimi işarələnir (`/api/sessions`, kartda «GitHub» nişanı). İşarə `team.json`-un `sessions` qeydində saxlanılır (`"github": true`). Server restart olanda runner terminalı geri qaytarır və işarə qalır. Runner terminalı özü GitHub kartına çevirə bilmir: işarə yalnız serverin qeydindən gəlir.
+- Kartda `orch.github` saxlanılır: «yenidən başlat» kartı yenə GitHub terminalı kimi açır. Kopyalanıb yapışdırılan kart isə adi terminal olur.
+- **Başqasına vermək.** Root kartın açar menyusundan (§6, `grants`) üzvü işarələyir. Üzv root-un terminalına yazır, açar və token onun kompüterinə getmir. Menyu xəbərdarlıq edir: «icazə verdiyin adam sənin GitHub girişinlə push edə bilər». Hər yazı audit jurnalına düşür (D-021), icazəni root istədiyi vaxt geri alır.
+- Lokal rejimdə (`pitwall serve --local`) adam elə root-dur: qutu görünür və kart sadəcə işarələnir.
+- Root-un repo-larını göstərən GitHub paneli sonrakı addımdır (T-193).
+
 ### Sessiya tokenləri və agent kimliyi (MCP)
 
 - Hər uzaq sessiyaya ayrıca token verilir: `pitwall_s_<32 bayt hex>`. Server bu xəritəni yaddaşda saxlayır: token → `{member, agent, sid, roles}`. Sessiya bitəndə (`Stop`) token silinir.

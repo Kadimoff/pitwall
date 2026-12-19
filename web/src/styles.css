@@ -9164,6 +9164,22 @@ input[data-bump] {
 }
 
 /* «Mesaj qəbul etmirəm» (D-021): the badge everyone sees, the owner's switch in the menu. */
+/* Root's GitHub terminal (D-022). */
+.card-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--text) 35%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex: none;
+}
+
 .card-quiet {
   display: inline-flex;
   align-items: center;
@@ -9416,6 +9432,11 @@ input[data-bump] {
   align-items: center;
   gap: 6px;
   cursor: pointer;
+}
+
+.launcher-flags .launcher-github.is-on {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .launcher-flags label.is-off {

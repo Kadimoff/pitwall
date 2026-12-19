@@ -666,6 +666,15 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
               {ownerDisplay}
             </span>
           )}
+          {info?.github && (
+            <span
+              className="card-github"
+              title={L(`${ownerDisplay || 'Root'}-un GitHub terminalı: onun kompüterində, onun GitHub girişi ilə işləyir`, `${ownerDisplay || 'Root'}'s GitHub terminal: runs on their computer, with their GitHub sign-in`)}
+              data-testid="card-github"
+            >
+              <GitBranch size={11} /> GitHub
+            </span>
+          )}
           {showHost && (
             <span className="card-host" data-testid="card-host" title={L(`${info?.runner} kompüterində işləyir`, `Runs on ${info?.runner}`)}>
               <Laptop size={11} /> {hostLabel}
@@ -753,6 +762,11 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
                           <span>{m.display || m.name}</span>
                         </label>
                       ))}
+                    {info?.github && (
+                      <span className="grants-warn" data-testid="grants-warn-github">
+                        {L('Bu GitHub terminalıdır: icazə verdiyin adam sənin GitHub girişinlə push edə bilər. Hər yazısı audit jurnalına düşür.', 'This is a GitHub terminal: whoever you allow can push with your GitHub sign-in. Everything they type is in the audit log.')}
+                      </span>
+                    )}
                     {data.agent === 'shell' && (
                       <span className="grants-warn" data-testid="grants-warn">
                         {L('Diqqət: bu shell-dir. İcazəli adam kompüterində istənilən əmri işlədə bilər.', 'Careful: this is a shell. Whoever you allow can run any command on your computer.')}
