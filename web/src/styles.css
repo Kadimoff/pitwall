@@ -9993,6 +9993,57 @@ input[data-bump] {
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
 }
 
+/* A member's runner is behind the server (D-021): a quiet bar at the top, closable. */
+.runner-behind {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(760px, calc(100vw - 32px));
+  padding: 7px 8px 7px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn, #f59e0b) 55%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn, #f59e0b) 12%, var(--surface, #17171b));
+  color: var(--text, #f4f4f5);
+  font-size: 12.5px;
+  line-height: 1.4;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.3);
+}
+
+.runner-behind > svg {
+  flex: none;
+  color: var(--warn, #f59e0b);
+}
+
+.runner-behind a {
+  flex: none;
+  color: var(--warn, #f59e0b);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.runner-behind-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.runner-behind-close:hover {
+  background: color-mix(in srgb, var(--text, #fff) 8%, transparent);
+  color: var(--text);
+}
+
 .new-version:hover {
   background: var(--accent, #f97316);
   color: #fff;

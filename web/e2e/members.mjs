@@ -5,10 +5,14 @@
 //   npm --prefix web run build && node web/e2e/members.mjs
 
 import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { fail, root, until } from './harness.mjs'
+
+const shots = join(process.env.ORCH_E2E_SHOTS ?? join(tmpdir(), 'orch-e2e-shots'), 'members')
+mkdirSync(shots, { recursive: true })
 
 const dist = join(root, 'web/dist')
 const MIME = {
@@ -21,12 +25,13 @@ const MIME = {
 }
 
 let currentUser = null // null => 401 on /api/me
+const SERVER_VERSION = '0.1.2'
 const inputLog = []
 const startedLog = []
 let openedProject = null
 const members = [
-  { name: 'k4', display: 'k4', role: 'root', admin_until: null, online: true, runners: [{ id: 'k4/desk', host: 'desk', os: 'linux', agents: ['claude', 'codex'] }] },
-  { name: 'besir', display: 'Bəşir', role: 'member', admin_until: null, online: true, runners: [{ id: 'besir/laptop', host: 'laptop', os: 'linux', agents: ['claude'] }] },
+  { name: 'k4', display: 'k4', role: 'root', admin_until: null, online: true, runners: [{ id: 'k4/desk', host: 'desk', os: 'linux', agents: ['claude', 'codex'], version: '0.1.2', features: ['clone', 'changes'] }] },
+  { name: 'besir', display: 'Bəşir', role: 'member', admin_until: null, online: true, runners: [{ id: 'besir/laptop', host: 'laptop', os: 'linux', agents: ['claude'], version: '0.1.2', features: ['clone', 'changes'] }] },
   { name: 'omer', display: 'Ömər', role: 'member', admin_until: null, online: false, runners: [] },
 ]
 
@@ -67,7 +72,7 @@ const server = createServer(async (req, res) => {
 
   if (path === '/api/me') {
     if (!currentUser) return json(401, { error: 'unauthorized' })
-    return json(200, { mode: 'server', name: currentUser.name, display: currentUser.display, role: currentUser.role, admin_until: currentUser.admin_until })
+    return json(200, { mode: 'server', name: currentUser.name, display: currentUser.display, role: currentUser.role, admin_until: currentUser.admin_until, version: SERVER_VERSION })
   }
   if (path === '/api/login' && req.method === 'POST') {
     const body = await readBody()
@@ -211,6 +216,38 @@ try {
   await page.getByTestId('login-submit').click()
   await until('me chip visible', async () => (await page.getByTestId('me-chip').innerText()).includes('Bəşir'))
   console.log('✓ Member login opens board and shows display name in topbar')
+
+  // 2b. D-021 (T-185): a member whose own runner is behind the server is told so at the top, and can close it.
+  const banner = page.getByTestId('runner-behind')
+  if ((await banner.count()) !== 0) fail('a runner as new as the server shows the banner')
+  members[1].runners[0].version = '0.1.1'
+  await banner.waitFor({ timeout: 8000 })
+  const said = await banner.innerText()
+  if (!said.includes('laptop (v0.1.1)') || !said.includes('server v0.1.2')) fail(`the banner names the computer and both versions: ${said}`)
+  const how = await page.getByTestId('runner-behind-how').getAttribute('href')
+  if (!how.endsWith('docs/coolify.md#yenil%C9%99')) fail(`«Necə yeniləmək» links to the update steps: ${how}`)
+  await page.screenshot({ path: join(shots, 'runner-behind.png') })
+  await page.getByTestId('runner-behind-close').click()
+  await until('banner closed', async () => (await banner.count()) === 0)
+  await page.reload()
+  await until('me chip after reload', async () => (await page.getByTestId('me-chip').innerText()).includes('Bəşir'))
+  await sleep(1500)
+  if ((await banner.count()) !== 0) fail('a closed banner came back for the same versions')
+  // Another version (here: one that says none) asks again.
+  members[1].runners[0].version = null
+  await banner.waitFor({ timeout: 8000 })
+  if (!/versiya demir|says no version/.test(await banner.innerText())) fail('a runner that says no version is behind')
+  members[1].runners[0].version = '0.1.2'
+  members[1].runners[0].features = ['clone']
+  await until('lacking a feature is behind', async () => /yeni imkanlar yoxdur|lacks new features/.test(await banner.innerText()), 8000)
+  members[1].runners[0].features = ['clone', 'changes']
+  await until('banner gone once updated', async () => (await banner.count()) === 0, 8000)
+  // Someone else's old runner is not this member's business.
+  members[0].runners[0].version = '0.0.9'
+  await sleep(6000)
+  if ((await banner.count()) !== 0) fail('another member’s old runner shows the banner')
+  members[0].runners[0].version = '0.1.2'
+  console.log('✓ An old runner of one’s own shows a closable banner with both versions; closed, it stays closed for those versions')
 
   // 3. Other member's card has owner, view-only, and offline badges; own card does not.
   const cards = page.locator('[data-testid="terminal-card"]')

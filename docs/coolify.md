@@ -348,6 +348,8 @@ Agentlər bu dəyişənləri belə işlədir:
 
 Yeni release çıxanda runner-in binarını dəyiş. Bəzi imkanlar yalnız yeni runner-də işləyir: klonlama, kartın dəyişiklikləri, token yenilənəndə gözləmə. Köhnə runner-də server bunu deyir: «… köhnədir: pitwall-runner-i yenilə».
 
+Runner-in serverdən köhnədirsə, lövhənin yuxarısında banner çıxır (D-021): «Runner-in köhnədir: laptop (v0.1.1) · server v0.1.2». Versiya deməyən runner və klonlamanı və ya kartın dəyişikliklərini bilməyən runner də köhnə sayılır. Banner yalnız sənin öz kompüterlərin üçün çıxır, «Necə yeniləmək» bu bölməyə aparır. Bağlasan, eyni versiyalar üçün bir daha çıxmır.
+
 > Runner bağlananda onun açdığı terminallar da bağlanır. Əvvəlcə agentlərin işini bitir və ya onları dayandır.
 
 `runner.toml` və token dəyişmir: yeni binar eyni faylı oxuyur.
@@ -386,6 +388,8 @@ git push origin v0.2.0
 ```
 
 Tag `Cargo.toml`-dakı workspace versiyası ilə eyni olsun: `version = "0.2.0"` → `v0.2.0`. Runner versiyasını bu rəqəmlə deyir və Üzvlər paneli onu göstərir. Əvvəlcə versiyanı qaldır, commit et, sonra tag qoy.
+
+Server də özünü bu rəqəmlə tanıdır (`/api/me` → `version`). Səhifə runner-i serverdən köhnə olan üzvə banner göstərir. Ona görə versiyanı tag-dan dərhal əvvəl qaldır: commit `main`-ə düşən kimi Coolify yeni server qurur, release isə tag-dan sonra çıxır.
 
 Bu, iki fayl qurur və onları tag-ın GitHub Release-inə `SHA256SUMS` ilə birlikdə qoyur:
 

@@ -109,12 +109,16 @@ pub(crate) async fn logout() -> Response {
 }
 
 /// `GET /api/me`: who this page is logged in as.
+/// The server's version, the workspace one a runner release is tagged with.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub(crate) async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some(team) = &state.team else {
-        return Json(json!({ "mode": "local", "name": "local", "display": "", "role": Role::Root })).into_response();
+        return Json(json!({ "mode": "local", "name": "local", "display": "", "role": Role::Root, "version": VERSION })).into_response();
     };
     match presented_token(&headers).and_then(|token| team.authenticate(token)) {
-        Some(m) => Json(json!({ "mode": "server", "name": m.name, "display": m.display, "role": m.role, "admin_until": m.admin_until }))
+        // `version`: the page tells a member whose runner is older (D-021).
+        Some(m) => Json(json!({ "mode": "server", "name": m.name, "display": m.display, "role": m.role, "admin_until": m.admin_until, "version": VERSION }))
             .into_response(),
         None => not_logged_in(),
     }

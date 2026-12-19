@@ -124,6 +124,7 @@ import { signature as taskSignature } from './tasks'
 import { setBoardZoom } from './zoomFix'
 import { L, lang } from './i18n'
 import { useNewVersion } from './fresh'
+import { RunnerBehind } from './components/RunnerBehind'
 
 /** Default names of new nodes, in the interface's language. */
 const GROUP_NAME = L('Qrup', 'Group')
@@ -4097,6 +4098,7 @@ function BoardScreen() {
             </div>
           )}
           <Toasts toasts={toasts} onDismiss={(id) => setToasts((list) => list.filter((t) => t.id !== id))} />
+          <RunnerBehind me={me} members={membersList} />
           {newVersion && (
             <button type="button" className="new-version" onClick={() => window.location.reload()} data-testid="new-version">
               {L('Pitwall yeniləndi · Yenilə', 'Pitwall was updated · Reload')}

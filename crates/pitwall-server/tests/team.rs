@@ -418,7 +418,8 @@ async fn without_a_login_only_the_page_and_the_login_answer() {
     );
 
     let me = server.get("/api/me", Some(ROOT_TOKEN)).await;
-    assert_eq!(me.body, json!({ "mode": "server", "name": "k4", "display": "", "role": "root", "admin_until": null }));
+    // `version` is the server's own: the page compares a member's runners with it (D-021).
+    assert_eq!(me.body, json!({ "mode": "server", "name": "k4", "display": "", "role": "root", "admin_until": null, "version": env!("CARGO_PKG_VERSION") }));
     // A program may send the token as a bearer instead.
     let bearer = server.send("GET", "/api/me", None, None, &[("authorization", &format!("Bearer {ROOT_TOKEN}"))]).await;
     assert_eq!(bearer.body["name"], "k4");
@@ -820,7 +821,7 @@ async fn local_mode_has_no_login() {
     tokio::spawn(pitwall_server::serve(listener, config, std::future::pending()));
     let http = reqwest::Client::new();
     let me: Value = serde_json::from_str(&http.get(format!("{base}/api/me")).send().await.unwrap().text().await.unwrap()).unwrap();
-    assert_eq!(me, json!({ "mode": "local", "name": "local", "display": "", "role": "root" }));
+    assert_eq!(me, json!({ "mode": "local", "name": "local", "display": "", "role": "root", "version": env!("CARGO_PKG_VERSION") }));
     assert_eq!(http.get(format!("{base}/api/board")).send().await.unwrap().status().as_u16(), 200);
     assert_eq!(http.get(format!("{base}/api/members")).send().await.unwrap().status().as_u16(), 404);
     let login = http.post(format!("{base}/api/login")).header("content-type", "application/json").body(r#"{"token":"x"}"#).send().await.unwrap();

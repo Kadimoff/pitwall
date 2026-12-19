@@ -39,6 +39,8 @@ export type MeInfo = {
   display: string
   role: Role
   admin_until?: number | null
+  /** The server's version (`0.1.2`): a member's runner older than it is told to update (D-021). */
+  version?: string
 }
 
 export type RunnerInfo = {
