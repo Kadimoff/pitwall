@@ -1137,7 +1137,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pitwall-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "clap",
  "pitwall-core",
@@ -1153,7 +1153,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "globset",
  "jiff",
@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-mcp"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "axum",
  "getrandom 0.4.4",
@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-proto"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -1193,7 +1193,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-pty"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "nix",
  "portable-pty",
@@ -1203,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-runner"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "clap",
  "futures-util",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-server"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "axum",
  "futures-util",
