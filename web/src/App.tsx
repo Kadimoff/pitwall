@@ -44,6 +44,7 @@ import {
   REPO_DEFAULT,
   type RepoNode,
   WEB_DEFAULT,
+  WEB_TABS_MAX,
   type WebNode,
   isNote,
   isOrchestrator,
@@ -78,6 +79,7 @@ import {
   type TerminalNode,
   type Wire,
 } from './board'
+import { isLoopback, normalUrl, samePage, shortUrl } from './preview'
 import { rebase } from './rebase'
 import { colorOf } from './people'
 import { helpsMe } from './components/MembersPanel'
@@ -1257,7 +1259,7 @@ function BoardScreen() {
   )
 
   const addWeb = useCallback(
-    (at?: { x: number; y: number }, opts: { tab?: string; url?: string; name?: string } = {}): WebNode => {
+    (at?: { x: number; y: number }, opts: { tab?: string; url?: string; name?: string; from?: string } = {}): WebNode => {
       const b = boardRef.current
       const tab = opts.tab ?? b.meta.active
       const node: WebNode = {
@@ -1268,7 +1270,7 @@ function BoardScreen() {
         height: WEB_DEFAULT.h,
         dragHandle: '.card-drag',
         hidden: tab !== b.meta.active,
-        data: { kind: 'web', tab, name: opts.name ?? 'Veb', urls: [opts.url ?? WEB_DEFAULT.url], active: 0 },
+        data: { kind: 'web', tab, name: opts.name ?? 'Veb', urls: [opts.url ?? WEB_DEFAULT.url], active: 0, ...(opts.from ? { from: opts.from } : {}) },
       }
       if (!opts.url) focusAddressOnMount(node.id)
       update((x) => ({ ...x, nodes: [...x.nodes, node] }))
@@ -1284,6 +1286,43 @@ function BoardScreen() {
         nodes: b.nodes.map((n) => (n.id === nodeId && isWeb(n) ? { ...n, data: { ...n.data, ...patch } } : n)),
       })),
     [update],
+  )
+
+  /**
+   * A terminal's dev server page on the board (T-200): a tab of the
+   * terminal's own web card (`from`). The page there already: that tab is
+   * shown; a new one: a new tab, or the shown tab when all are taken. No
+   * card yet: one beside the terminal. What it shows: the card, and which tab.
+   */
+  const openPreview = useCallback(
+    (cardId: string, raw: string, name?: string): { web: WebNode; tab: number } | null => {
+      const b = boardRef.current
+      const card = b.nodes.find((n) => n.id === cardId)
+      const url = normalUrl(raw)
+      const problem = url ? webUrlProblem(url, window.location.origin) : L('Ünvan düzgün deyil', 'Not a valid address')
+      if (!card || !url || problem) {
+        if (problem) toast(problem)
+        return null
+      }
+      const tab = card.data.tab
+      const own = b.nodes.find((n): n is WebNode => isWeb(n) && n.data.from === cardId && n.data.tab === tab)
+      let shown: { web: WebNode; tab: number }
+      if (own) {
+        const at = own.data.urls.findIndex((u) => samePage(u, url))
+        const index = at >= 0 ? at : own.data.urls.length < WEB_TABS_MAX ? own.data.urls.length : own.data.active
+        const urls = at >= 0 ? own.data.urls : own.data.urls.length < WEB_TABS_MAX ? [...own.data.urls, url] : own.data.urls.map((u, i) => (i === index ? url : u))
+        setWeb(own.id, { urls, active: index })
+        shown = { web: own, tab: index }
+      } else {
+        const at = rectOf(card, b.nodes)
+        const spot = freeSlot(blocks(b.nodes, tab).filter((r) => r.y + r.h > at.y - 1), WEB_DEFAULT.w, WEB_DEFAULT.h)
+        const web = addWeb(spot, { tab, url, name: name || L(`${card.data.name} · önizləmə`, `${card.data.name} · preview`), from: cardId })
+        shown = { web, tab: 0 }
+      }
+      if (tab === boardRef.current.meta.active) window.setTimeout(() => reveal(shown.web.id, [cardId]), 80)
+      return shown
+    },
+    [addWeb, reveal, setWeb, toast],
   )
 
   /**
@@ -2667,6 +2706,7 @@ function BoardScreen() {
       setNote,
       setCaption,
       setWeb,
+      openPreview: (cardId: string, url: string) => void openPreview(cardId, url),
       openFile,
       restart: (id) => void restart(id),
       resume: (id) => void restart(id, true),
@@ -2693,7 +2733,7 @@ function BoardScreen() {
       computers,
       canWrite,
     }),
-    [sessions, sessionsKnown, paused, shape, rename, setLayer, setGrants, setQuiet, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run, me, membersList, computers, canWrite],
+    [sessions, sessionsKnown, paused, shape, rename, setLayer, setGrants, setQuiet, setNote, setCaption, setWeb, openPreview, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run, me, membersList, computers, canWrite],
   )
 
   // ── workspaces ───────────────────────────────────────────────
@@ -3777,6 +3817,13 @@ function BoardScreen() {
           const url = text('url', 2000)
           const problem = webUrlProblem(url, window.location.origin)
           if (problem) throw new Refused(problem)
+          // A page on its own computer (its dev server): a tab of its preview card (T-200).
+          if (isLoopback(url)) {
+            const shown = openPreview(caller.id, url, text('name', 40))
+            if (!shown) throw new Refused(`${url} did not open`)
+            addToThread({ kind: 'command', who: caller.data.name, text: `veb: ${url}` })
+            return `Showing ${shortUrl(normalUrl(url) ?? url)} in «${shown.web.data.name}» on the board, tab ${shown.tab + 1}; your other local pages open there as tabs too.`
+          }
           const at = rectOf(caller, b.nodes)
           const spot = freeSlot(blocks(b.nodes, tab).filter((r) => r.y + r.h > at.y - 1), WEB_DEFAULT.w, WEB_DEFAULT.h)
           const web = addWeb(spot, { tab, url, name: text('name', 40) || new URL(url).host })
@@ -3799,7 +3846,7 @@ function BoardScreen() {
           throw new Refused(`unknown board tool ${ask.tool}`)
       }
     },
-    [addOrchestrator, addWeb, addWire, applyLayout, close, reveal, spawn, toast, typeInto, typeWhenReady],
+    [addOrchestrator, addWeb, addWire, applyLayout, close, openPreview, reveal, spawn, toast, typeInto, typeWhenReady],
   )
   useDesk(handleAsk, phase === 'ready')
   // After a deploy, a tab left open offers to reload (T-182).

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal, type IMarker } from '@xterm/xterm'
-import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, GitBranch, History, KeyRound, Laptop, Lock, Maximize2, MessageSquareOff, Minimize2, RotateCcw, Unplug, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, GitBranch, History, KeyRound, Laptop, Lock, Maximize2, MessageSquareOff, Minimize2, MonitorPlay, RotateCcw, Unplug, X, Zap } from 'lucide-react'
 import { agentOf, useCatalog } from '../agents'
 import { api, sessionSocketUrl } from '../api'
 import { MIN_H, MIN_W, type TerminalNode } from '../board'
@@ -20,6 +20,12 @@ import { theme, useTheme } from '../theme'
 import { L } from '../i18n'
 import { capped } from '../limit'
 import { CONNECTABLE } from '../mainAgent'
+import { addressesIn, devUrls, isLoopback, portUrl, shortUrl } from '../preview'
+
+/** How far back a card looks for its dev server's address, in lines. */
+const PREVIEW_LINES = 300
+/** How often, at most, it looks while output streams. */
+const PREVIEW_SCAN_MS = 500
 import type { SessionInfo } from '../api'
 
 const TERMINAL_FONT = '"JetBrainsMono Nerd Font Mono", "JetBrains Mono Variable", ui-monospace, monospace'
@@ -325,6 +331,11 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
     setLongAnswer(false)
   }
 
+  // The loopback addresses its output named, the latest first (T-200).
+  const [previews, setPreviews] = useState<string[]>([])
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const canPreviewRef = useRef(false)
+  const openPreviewRef = useRef<(url: string) => void>(() => {})
   const info = data.session ? board.sessions.get(data.session) : undefined
   const canWrite = board.canWrite(data.session, data.agent)
   const canWriteRef = useRef(canWrite)
@@ -334,6 +345,10 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
     : undefined
   // Server mode: the owner lets others type into it (D-020); one they let sees it says so.
   const mine = board.me.mode === 'server' && !!info?.owner && info.owner === board.me.name
+  // Its dev server's page shows on the board (T-200): `localhost` is the owner's computer, so only for one's own.
+  const canPreview = board.me.mode !== 'server' || mine
+  canPreviewRef.current = canPreview
+  openPreviewRef.current = (url) => board.openPreview(id, url)
   const grants = data.grants ?? []
   // The computer it runs on, when that says something: someone else's helper, or one of several of the owner's (D-020).
   const [runnerOwner, runnerHost] = (info?.runner ?? '').split('/')
@@ -418,6 +433,47 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
       return true
     })
 
+    // A dev server's address in the output (T-200): looked for at most every PREVIEW_SCAN_MS while it streams.
+    let scanTimer = 0
+    const scan = () => {
+      scanTimer = 0
+      const buffer = term.buffer.active
+      const lines: string[] = []
+      for (let i = Math.max(0, buffer.length - PREVIEW_LINES); i < buffer.length; i += 1) {
+        const line = buffer.getLine(i)
+        if (!line) continue
+        const text = line.translateToString(true)
+        // A long address wraps: its rest goes on the line before.
+        if (line.isWrapped && lines.length) lines[lines.length - 1] += text
+        else lines.push(text)
+      }
+      const found = devUrls(lines.join('\n'), window.location.origin)
+      setPreviews((now) => (now.join(' ') === found.join(' ') ? now : found))
+    }
+    const parsed = term.onWriteParsed(() => {
+      if (!scanTimer) scanTimer = window.setTimeout(scan, PREVIEW_SCAN_MS)
+    })
+    // Addresses in it are links: one on this computer opens on the board, any other in a browser tab.
+    const links = term.registerLinkProvider({
+      provideLinks(y, callback) {
+        const line = term.buffer.active.getLine(y - 1)
+        const found = line ? addressesIn(line.translateToString(true)) : []
+        callback(
+          found.length
+            ? found.map(({ url, start, end }) => ({
+                range: { start: { x: start, y }, end: { x: end, y } },
+                text: url,
+                decorations: { underline: true, pointerCursor: true },
+                activate: (_event: MouseEvent, text: string) => {
+                  if (!isLoopback(text)) window.open(text, '_blank', 'noopener,noreferrer')
+                  else if (canPreviewRef.current) openPreviewRef.current(text)
+                },
+              }))
+            : undefined,
+        )
+      },
+    })
+
     let frame = 0
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame)
@@ -438,6 +494,9 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
 
     return () => {
       cancelAnimationFrame(frame)
+      window.clearTimeout(scanTimer)
+      parsed.dispose()
+      links.dispose()
       observer.disconnect()
       typed.dispose()
       binary.dispose()
@@ -733,6 +792,56 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
             </span>
           </span>
           <span className="card-actions nodrag">
+            {canPreview && previews.length > 0 && (
+              <span className="preview-anchor">
+                <button
+                  type="button"
+                  className={`card-preview${previewOpen ? ' is-on' : ''}`}
+                  title={L(
+                    `${shortUrl(previews[0])}: lövhədə, bu terminalın veb kartında tab kimi aç`,
+                    `${shortUrl(previews[0])}: open on the board, as a tab of this terminal's web card`,
+                  )}
+                  aria-expanded={previews.length > 1 ? previewOpen : undefined}
+                  onClick={() => (previews.length === 1 ? board.openPreview(id, previews[0]) : setPreviewOpen(!previewOpen))}
+                  data-testid="card-preview"
+                >
+                  <MonitorPlay size={13} />
+                  <span className="card-preview-label">{portUrl(previews[0])}</span>
+                  {previews.length > 1 && <ChevronDown size={11} />}
+                </button>
+                {previewOpen && previews.length > 1 && (
+                  <span className="preview-menu" role="menu" data-testid="preview-menu">
+                    {previews.map((url) => (
+                      <button
+                        key={url}
+                        type="button"
+                        role="menuitem"
+                        className="preview-row"
+                        onClick={() => {
+                          board.openPreview(id, url)
+                          setPreviewOpen(false)
+                        }}
+                        data-testid="preview-row"
+                      >
+                        <MonitorPlay size={12} /> {shortUrl(url)}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="preview-row preview-all"
+                      onClick={() => {
+                        for (const url of [...previews].reverse()) board.openPreview(id, url)
+                        setPreviewOpen(false)
+                      }}
+                      data-testid="preview-all"
+                    >
+                      {L('Hamısını tab kimi aç', 'Open them all as tabs')}
+                    </button>
+                  </span>
+                )}
+              </span>
+            )}
             {mine && (
               <span className="grants-anchor">
                 <button

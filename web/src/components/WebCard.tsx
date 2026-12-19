@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { ExternalLink, Globe, Lock, Plus, RotateCw, X } from 'lucide-react'
-import { WEB_DEFAULT, webUrlProblem, type WebNode } from '../board'
+import { WEB_DEFAULT, WEB_TABS_MAX, webUrlProblem, type WebNode } from '../board'
 import { useBoardApi } from '../boardApi'
 import { L } from '../i18n'
 
@@ -48,7 +48,7 @@ export function WebCard({ id, data, selected }: NodeProps<WebNode>) {
     board.setWeb(id, { urls: data.urls.map((u, i) => (i === data.active ? next : u)) })
   }
   const addTab = () => {
-    if (data.urls.length >= 8) return
+    if (data.urls.length >= WEB_TABS_MAX) return
     board.setWeb(id, { urls: [...data.urls, WEB_DEFAULT.url], active: data.urls.length })
     setDraft(WEB_DEFAULT.url)
     window.setTimeout(() => address.current?.select(), 0)
@@ -64,7 +64,7 @@ export function WebCard({ id, data, selected }: NodeProps<WebNode>) {
       <NodeResizer minWidth={320} minHeight={220} handleClassName="card-handle" lineClassName="card-line" isVisible={!data.locked} />
       <Handle type="source" position={Position.Left} id="l" className="port note-port" isConnectable={false} />
       <Handle type="source" position={Position.Right} id="r" className="port note-port" isConnectable={false} />
-      <div className={`card web${selected ? ' is-selected' : ''}`} data-testid="web">
+      <div className={`card web${selected ? ' is-selected' : ''}`} data-testid="web" data-from={data.from}>
         <header className="card-head card-drag web-head">
           <span className="web-icon">
             <Globe size={13} />
@@ -82,7 +82,7 @@ export function WebCard({ id, data, selected }: NodeProps<WebNode>) {
                 )}
               </span>
             ))}
-            {data.urls.length < 8 && (
+            {data.urls.length < WEB_TABS_MAX && (
               <button type="button" className="icon-button web-tab-add" onClick={addTab} title={L('Yeni tab', 'New tab')} aria-label={L('Yeni tab', 'New tab')} data-testid="web-tab-add">
                 <Plus size={13} />
               </button>

@@ -250,7 +250,17 @@ Qovluğun yoxdursa, kart «Layihə panelində klonla» deyir. Runner köhnədirs
 - Bağlı olmayan repo adı rədd edilir və bağlı olanlar sadalanır.
 - Sahibin o repo üçün qovluğu yoxdursa, `spawn_agent` əvvəlcə onu klonlamağı deyir.
 
-### Sessiya tokenləri və agent kimliyi (MCP)
+### 6e. Önizləmə: dev server-in səhifəsi kanvada (T-200)
+
+Terminal çıxışında dev server ünvanı görünəndə (`npm run dev`: `Local: http://localhost:5173/`), kartın başlığında `:5173` düyməsi çıxır.
+- `localhost`, `127.0.0.1`, `[::1]` tanınır. `0.0.0.0` localhost-a çevrilir. Başqa host-lar (`Network: http://192.168…`) və Pitwall-un öz ünvanı atılır.
+- Düyməyə klik səhifəni terminalın **öz veb kartında** göstərir (`orch.from` = terminalın id-si). Kart yoxdursa, terminalın yanında yaradılır.
+- Bir neçə ünvan varsa, düymə siyahı açır. Hər ünvan həmin kartda yeni mini tab olur. Açıq olan ünvan təkrar tab yaratmır, sadəcə onun tabı seçilir. Kartda ən çoxu 8 tab olur; doludursa, seçilmiş tab əvəz olunur.
+- Terminaldakı ünvanlar link kimi işləyir. localhost ünvanı eyni karta tab kimi açılır, başqa ünvan brauzerin yeni tabında.
+- Agentin `open_web` alətində localhost ünvanı da çağıranın önizləmə kartına tab kimi düşür.
+- Server rejimində düymə yalnız **öz** terminalında görünür, çünki `localhost` terminalın işlədiyi kompüterdir. Səhifə yalnız brauzer də həmin kompüterdə açıqdırsa görünür.
+
+
 
 - Hər uzaq sessiyaya ayrıca token verilir: `pitwall_s_<32 bayt hex>`. Server bu xəritəni yaddaşda saxlayır: token → `{member, agent, sid, roles}`. Sessiya bitəndə (`Stop`) token silinir.
 - Server restart olanda xəritə itir. Runner isə tokeni `Held.token`-da saxlayır və `Hello` ilə geri göndərir. Server tokeni yalnız bu runner-in üzvü adına və yalnız `pitwall_s_` formatında qəbul edir. Belə olanda agentin MCP-si restart-dan sonra da işləyir.

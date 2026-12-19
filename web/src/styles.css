@@ -10862,3 +10862,105 @@ a.gh-sha {
 .repo-empty p {
   margin: 0;
 }
+
+/* A terminal's dev server page, one click from its head (T-200). */
+.preview-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.card-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  max-width: 120px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.card-preview:hover,
+.card-preview.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.card-preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.card-preview svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.card-preview-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono, ui-monospace, monospace);
+}
+
+.card[data-head='tight'] .card-preview-label {
+  display: none;
+}
+
+.preview-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 210px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop, 0 12px 32px rgba(0, 0, 0, 0.35));
+  cursor: default;
+}
+
+.preview-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-family: var(--mono, ui-monospace, monospace);
+  text-align: left;
+  cursor: pointer;
+}
+
+.preview-row:hover,
+.preview-row:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.preview-row svg {
+  color: var(--accent);
+}
+
+.preview-all {
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+  color: var(--faint);
+  font-family: inherit;
+}

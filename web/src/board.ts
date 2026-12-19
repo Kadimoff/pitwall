@@ -200,9 +200,14 @@ export type WebData = Common & {
   urls: string[]
   /** The tab shown. */
   active: number
+  /** The terminal card whose dev server it previews (T-200): its addresses open here, as tabs. */
+  from?: string
 }
 
 export const WEB_DEFAULT = { w: 640, h: 440, url: 'http://localhost:3000' }
+
+/** The most tabs a web card holds. */
+export const WEB_TABS_MAX = 8
 
 /** An address the board will show: http(s) only, never the board's own origin. */
 export function webUrlProblem(raw: string, own: string): string | null {
@@ -494,7 +499,7 @@ export function fromCanvas(raw: unknown): Board {
         data: { kind: 'repo', tab, repo: data.repo, name: str(data.name, data.repo || 'project'), ...layerOf(data) },
       })
     } else if (data.kind === 'web' && node.type === 'link' && typeof node.url === 'string') {
-      const urls = [node.url, ...(Array.isArray(data.tabs) ? data.tabs.filter((t): t is string => typeof t === 'string') : [])].slice(0, 8)
+      const urls = [node.url, ...(Array.isArray(data.tabs) ? data.tabs.filter((t): t is string => typeof t === 'string') : [])].slice(0, WEB_TABS_MAX)
       others.push({
         ...base,
         type: 'web',
@@ -507,6 +512,7 @@ export function fromCanvas(raw: unknown): Board {
           name: str(data.name, 'Veb'),
           urls,
           active: Math.min(urls.length - 1, Math.max(0, Math.round(num(data.active, 0)))),
+          ...(typeof data.from === 'string' && data.from ? { from: data.from } : {}),
           ...layerOf(data),
         },
       })
@@ -664,6 +670,7 @@ export function toCanvas(board: Board): Json {
           name: node.data.name,
           ...(rest.length ? { tabs: rest } : {}),
           ...(node.data.active ? { active: node.data.active } : {}),
+          ...(node.data.from ? { from: node.data.from } : {}),
           ...layerOf(node.data),
         },
       }
