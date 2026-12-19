@@ -36,6 +36,12 @@ const PAGE_GONE: Duration = Duration::from_secs(8);
 /// How long an agent waits for the page to carry out an ask.
 const ASK_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// Questions left for one person's closed page, at most (T-175).
+const MAX_LEFT: usize = 20;
+
+/// What an agent hears when its question is left for a closed page.
+pub const LEFT: &str = "The person's board page is closed: your question waits for them and shows under the bell when they open it; their answer is typed into your terminal as `[insan]: …`. Carry on with what does not depend on it.";
+
 /// What an agent hears when no page of its person is open and the server cannot answer for it.
 const NOT_OPEN: &str = "the board is not open in a browser: ask the person to open Pitwall's page, then try again";
 
@@ -143,6 +149,27 @@ impl Desk {
                 Err("the board did not answer in time: is its page still open?".into())
             }
         }
+    }
+
+    /// Leaves `tool` for a page of `member` that opens later, without
+    /// waiting for its answer (T-175): a question asked at night is seen in
+    /// the morning. At most [`MAX_LEFT`] wait for one person.
+    pub fn leave_for(&self, member: Option<&str>, caller: &BoardCaller, tool: &str, args: Value) -> Result<(), String> {
+        {
+            let mut inner = lock(&self.inner);
+            let waiting = inner.open.iter().filter(|open| !open.taken && open.member.as_deref() == member).count();
+            if waiting >= MAX_LEFT {
+                return Err(format!("{waiting} questions already wait for the person: carry on, and ask again once they have answered"));
+            }
+            inner.next += 1;
+            let id = inner.next;
+            // Nobody waits for the page's answer: the person answers in the terminal.
+            let (reply, _) = oneshot::channel();
+            let ask = Ask { id, tool: tool.into(), agent: caller.agent.clone(), session: caller.session.clone(), args };
+            inner.open.push_back(Open { ask, member: member.map(str::to_string), taken: false, reply });
+        }
+        self.changed.notify_waiters();
+        Ok(())
     }
 
     /// The asks for `member` (server mode; `None`: all) no page has taken
@@ -381,6 +408,16 @@ impl Board for DeskBoard {
             if matches!(tool, "board_status" | "read_terminal" | "send_message") && self.board.is_some() && !self.desk.page_open(member) {
                 return self.pageless(&caller, tool, &args).await;
             }
+            // A question waits for the page instead (T-175).
+            if tool == "ask_human" && !self.desk.page_open(member) {
+                let asked = args.get("question").and_then(Value::as_str).is_some_and(|q| !q.trim().is_empty());
+                if !asked {
+                    return Err("the question is empty".into());
+                }
+                self.desk.leave_for(member, &caller, tool, args)?;
+                tracing::info!(agent = %caller.agent, "a question waits for a closed page");
+                return Ok(LEFT.into());
+            }
             if tool != "read_terminal" {
                 return self.desk.ask_for(member, &caller, tool, args, ASK_TIMEOUT).await;
             }
@@ -444,6 +481,30 @@ mod tests {
         // A terminal with no card asks the page, and there is none.
         let stray = BoardCaller { agent: "claude".into(), session: Some("9-9".into()) };
         assert!(desk.workspace(stray).await.unwrap_err().contains("not open"));
+    }
+
+    #[tokio::test]
+    async fn a_question_asked_with_the_page_closed_waits_for_it() {
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), root: Some("k4".into()), board: None, runners: None };
+        let asked = desk.call(caller(), "ask_human", json!({ "question": "Hansı branch?", "options": ["main", "dev"] })).await;
+        assert_eq!(asked.as_deref(), Ok(LEFT), "the agent hears at once that it waits");
+        assert!(desk.call(caller(), "ask_human", json!({ "question": "  " })).await.unwrap_err().contains("empty"));
+
+        // At most 20 wait for one person.
+        for n in 1..20 {
+            assert_eq!(desk.call(caller(), "ask_human", json!({ "question": format!("sual {n}") })).await.as_deref(), Ok(LEFT));
+        }
+        let full = desk.call(caller(), "ask_human", json!({ "question": "bir də" })).await.unwrap_err();
+        assert!(full.contains("20 questions already wait"), "{full}");
+
+        // The page that opens later takes them, as any ask; its answer goes nowhere and is fine.
+        let member = desk.member_of(&caller());
+        let asks = desk.desk.poll_for(member.as_deref(), Duration::from_millis(50)).await;
+        assert_eq!(asks.len(), 20);
+        assert_eq!((asks[0].tool.as_str(), asks[0].args["question"].as_str()), ("ask_human", Some("Hansı branch?")));
+        assert_eq!(asks[0].session.as_deref(), Some("1-1"));
+        desk.desk.answer_for(member.as_deref(), asks[0].id, Ok("shown".into()));
+        assert!(desk.desk.poll_for(member.as_deref(), Duration::from_millis(20)).await.is_empty(), "each is taken once");
     }
 
     #[test]

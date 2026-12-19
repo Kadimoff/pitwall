@@ -1125,3 +1125,27 @@ async fn with_the_page_closed_an_agent_still_sees_its_team_reads_and_messages_it
     let spawn = server.mcp_tool(&lead_token, "spawn_agent", json!({ "agent": "claude", "name": "x" })).await.unwrap_err();
     assert!(spawn.contains("not open in a browser"), "{spawn}");
 }
+
+#[tokio::test]
+async fn a_question_asked_at_night_waits_for_the_persons_page() {
+    let server = start_with_vault().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let mut laptop = FakeRunner::connect(server.port(), &besir, "laptop", json!([])).await;
+    let (sid, token) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+
+    // Bəşir's page is closed: the agent hears at once that its question waits.
+    let said = server.mcp_tool(&token, "ask_human", json!({ "question": "main-ə merge edim?", "options": ["hə", "yox"] })).await;
+    assert!(said.as_deref().is_ok_and(|s| s.contains("waits for them") && s.contains("[insan]")), "{said:?}");
+
+    // Bəşir's page, opened in the morning, gets it (another member's page never does:
+    // an_agents_board_call_goes_to_its_owners_page).
+    let mine = server.get("/api/desk", Some(&besir)).await;
+    let asks = mine.body["asks"].as_array().unwrap();
+    assert_eq!(asks.len(), 1, "{}", mine.text);
+    assert_eq!(asks[0]["tool"], "ask_human");
+    assert_eq!(asks[0]["args"]["question"], "main-ə merge edim?");
+    assert_eq!(asks[0]["session"], json!(sid));
+    let shown = server.post(&format!("/api/desk/{}", asks[0]["id"]), Some(&besir), json!({ "ok": true, "text": "shown" })).await;
+    assert!(shown.status < 500, "{}", shown.text);
+}

@@ -139,7 +139,7 @@ pub fn may_talk(board: &Value, from: &Card, to: &Card) -> bool {
 }
 
 /// What the page says when it is closed, at the end of `board_status`.
-pub const CLOSED: &str = "The person's board page is closed, so the server answers: board_status, read_terminal, send_message, card_changes and the task tools work; spawn_agent, stop_agent, open_web and ask_human wait until the page is open again.";
+pub const CLOSED: &str = "The person's board page is closed, so the server answers: board_status, read_terminal, send_message, card_changes and the task tools work, and ask_human leaves the question for the person; spawn_agent, stop_agent and open_web wait until the page is open again.";
 
 /// `board_status` without the page: `state` says how a card is (working, ready, ended).
 pub fn describe(board: &Value, me: &Card, state: impl Fn(&Card) -> &'static str) -> String {
