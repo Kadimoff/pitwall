@@ -52,6 +52,8 @@ export type RunnerInfo = {
   home?: string
   /** What it can do beyond the first protocol: `clone` (T-167). */
   features?: string[]
+  /** Its version (`0.1.2`), if it said one (T-180). */
+  version?: string | null
 }
 
 /** What `POST /api/clone` answers (T-167). */

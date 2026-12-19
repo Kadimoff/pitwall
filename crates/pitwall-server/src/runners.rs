@@ -94,6 +94,8 @@ pub struct Conn {
     pub agents: Vec<String>,
     /// What it can do beyond protocol 1 (`clone`, T-167).
     pub features: Vec<String>,
+    /// Its version, from its User-Agent (T-180).
+    pub version: Option<String>,
     pub connected_ms: u64,
     serial: u64,
     out: mpsc::Sender<Message>,
@@ -146,7 +148,17 @@ pub struct RunnerInfo {
     pub agents: Vec<String>,
     /// What it can do beyond protocol 1: `clone` (T-167).
     pub features: Vec<String>,
+    /// `0.1.2`, from its User-Agent; `None` for one that did not say (T-180).
+    pub version: Option<String>,
     pub connected_ms: u64,
+}
+
+/// A runner's version from its User-Agent (`pitwall-runner/0.1.2`), if it
+/// says one: short, and only letters, digits, `.`, `-` and `+` (T-180).
+pub fn runner_version(user_agent: Option<&str>) -> Option<String> {
+    let version = user_agent?.trim().strip_prefix("pitwall-runner/")?;
+    let fine = !version.is_empty() && version.len() <= 32 && version.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'));
+    fine.then(|| version.to_string())
 }
 
 #[derive(Debug)]
@@ -252,6 +264,7 @@ impl Runners {
                 home: conn.home.clone(),
                 agents: conn.agents.clone(),
                 features: conn.features.clone(),
+                version: conn.version.clone(),
                 connected_ms: conn.connected_ms,
             })
             .collect()
@@ -327,7 +340,7 @@ impl Runners {
 
     /// Serves one runner's socket until it closes, a newer connection of the
     /// same runner replaces it, its member leaves, or `shutdown` (the server stops).
-    pub async fn serve(self: Arc<Self>, mut socket: WebSocket, member: Member, shutdown: CancellationToken) {
+    pub async fn serve(self: Arc<Self>, mut socket: WebSocket, member: Member, shutdown: CancellationToken, version: Option<String>) {
         let hello = tokio::time::timeout(HELLO_WAIT, async {
             loop {
                 match socket.recv().await {
@@ -368,6 +381,7 @@ impl Runners {
             home,
             agents,
             features,
+            version,
             connected_ms: now_ms(),
             serial: self.serial.fetch_add(1, Ordering::Relaxed),
             out,
@@ -660,6 +674,17 @@ pub fn branch_slug(name: &str, fallback: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_runner_says_its_version_in_its_user_agent() {
+        use super::runner_version;
+        assert_eq!(runner_version(Some("pitwall-runner/0.1.2")).as_deref(), Some("0.1.2"));
+        assert_eq!(runner_version(Some(" pitwall-runner/1.0.0-rc.1+abc ")).as_deref(), Some("1.0.0-rc.1+abc"));
+        for bad in [None, Some("curl/8.0"), Some("pitwall-runner/"), Some("pitwall-runner/0.1 <b>"), Some("pitwall-runner/0.1.2\u{7}")] {
+            assert_eq!(runner_version(bad), None, "{bad:?}");
+        }
+        assert_eq!(runner_version(Some(&format!("pitwall-runner/{}", "9".repeat(33)))), None, "too long");
+    }
+
     use super::*;
 
     #[test]

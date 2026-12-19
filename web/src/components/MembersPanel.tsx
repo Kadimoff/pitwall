@@ -310,6 +310,11 @@ export function MembersPanel({ me, onClose, onChanged }: { me: MeInfo; onClose: 
                     ? m.runners.map((r) => (
                         <span key={r.id} className="members-runner-tag">
                           <Laptop size={11} /> {r.host} ({r.os})
+                          {r.version && (
+                            <span className="members-runner-version" data-testid="runner-version" title={L('pitwall-runner versiyası', 'pitwall-runner version')}>
+                              v{r.version}
+                            </span>
+                          )}
                           {(m.name === me.name || isRoot) && (
                             <HelperSwitch runner={r} owner={m.name} people={list} onChanged={() => void refresh()} />
                           )}

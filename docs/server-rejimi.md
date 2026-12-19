@@ -226,6 +226,7 @@ Komanda bir repo üzərində işləyir, amma hər kəs öz kompüterində, öz t
   
   Cavab `200 {path, cloned}` olur, xəta git-in öz mesajı ilə `400`. Səhifə qovluğu üzvün `folders` sətrinə yazır.
 - **Köhnə runner.** `Hello.features`-də `clone` olmayan runner (0.1.1 və əvvəlki) üçün server dərhal `409 "… köhnədir və klonlaya bilmir: pitwall-runner-i yenilə"` qaytarır. Belə runner-də kart açmaq əvvəlki kimi işləyir.
+- **Runner versiyası** (T-180). Server runner-in versiyasını User-Agent-dən (`pitwall-runner/0.1.2`) götürür. Yalnız qısa dəyər saxlanılır: hərf, rəqəm, `.`, `-`, `+`, ən çox 32 simvol. `/api/members` runner siyahısında bu `version` kimi qaytarılır, Üzvlər paneli onu kompüterin yanında göstərir (`v0.1.2`). Beləcə release-dən sonra kimin yenilədiyi görünür. Versiya deməyən köhnə runner üçün `version: null` olur.
 - **Yeni kartlar.** Tabda açılan agent kartı üzvün həmin qovluğunda, öz worktree-sində açılır (`pitwall/<üzv>/<kart>`, §9). Başladıcıda yazılan qovluq bundan üstündür. Köməkçi kompüterdə (§6a) üzvün qovluğu yoxdur, ona görə orada qovluq ötürülmür.
 - **Tabın başlığı.** Layihəsi olan tabda «app 2/3» nişanı görünür: repo-nun adı və neçə nəfərin qovluğunun hazır olduğu. Nişana klik layihə panelini açır.
 

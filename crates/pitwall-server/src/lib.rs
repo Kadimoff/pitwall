@@ -2072,7 +2072,8 @@ async fn runner_ws(State(state): State<Arc<AppState>>, me: Member, headers: Head
         return reject(StatusCode::FORBIDDEN, "a runner connects without Origin; a browser page cannot be one");
     }
     let streams = state.streams.clone();
-    ws.on_upgrade(move |socket| runners.serve(socket, me, streams))
+    let version = runners::runner_version(headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()));
+    ws.on_upgrade(move |socket| runners.serve(socket, me, streams, version))
 }
 
 /// Keeps an image for the board in `files/` next to it: 201 with

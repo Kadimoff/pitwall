@@ -8685,6 +8685,14 @@ input[data-bump] {
   margin-right: 8px;
 }
 
+/* The runner's version (T-180): quiet, so a glance shows who has updated. */
+.members-runner-version {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  color: var(--text-muted, inherit);
+  opacity: 0.8;
+}
+
 .members-actions {
   display: flex;
   align-items: center;

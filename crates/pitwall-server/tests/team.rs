@@ -279,6 +279,7 @@ impl FakeRunner {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let mut request = format!("ws://127.0.0.1:{port}/ws/runner").into_client_request().unwrap();
         request.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
+        request.headers_mut().insert("user-agent", "pitwall-runner/9.8.7-test".parse().unwrap());
         match tokio_tungstenite::connect_async(request).await {
             Ok((ws, _)) => Ok(ws),
             Err(tokio_tungstenite::tungstenite::Error::Http(response)) => Err(response.status().as_u16()),
@@ -1190,4 +1191,14 @@ async fn a_finished_task_notes_what_its_card_changed() {
     assert!(note.contains("- Branch `pitwall/besir/kart` (`abc1234`), `main`-dən 1 irəli, 0 geri"), "{note}");
     assert!(note.contains("`M src/lib.rs` +3 −1") && note.contains("  - `abc1234` Kart hazırdır"), "{note}");
     assert!(note.contains("## Review"), "the sections after Nəticə stay: {note}");
+}
+
+#[tokio::test]
+async fn the_members_list_says_each_runners_version() {
+    let server = start().await;
+    let besir = server.add("besir", "Bəşir").await;
+    let _laptop = FakeRunner::connect(server.port(), &besir, "laptop", json!([])).await;
+    let list = server.get("/api/members", Some(ROOT_TOKEN)).await;
+    let besir_row = list.body.as_array().unwrap().iter().find(|m| m["name"] == "besir").unwrap();
+    assert_eq!(besir_row["runners"][0]["version"], "9.8.7-test", "from its User-Agent: {}", list.text);
 }
