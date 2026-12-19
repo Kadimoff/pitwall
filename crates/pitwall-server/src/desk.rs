@@ -36,6 +36,9 @@ const PAGE_GONE: Duration = Duration::from_secs(8);
 /// How long an agent waits for the page to carry out an ask.
 const ASK_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// What an agent hears when no page of its person is open and the server cannot answer for it.
+const NOT_OPEN: &str = "the board is not open in a browser: ask the person to open Pitwall's page, then try again";
+
 /// Lines `read_terminal` gives without being told, and at most.
 const SCREEN_LINES: usize = 60;
 const SCREEN_LINES_MAX: usize = 200;
@@ -98,6 +101,11 @@ impl Drop for Polling<'_> {
 }
 
 impl Desk {
+    /// Whether a page of `member` (server mode; `None`: any page) is open.
+    pub fn page_open(&self, member: Option<&str>) -> bool {
+        Self::page_there(&lock(&self.inner), member)
+    }
+
     fn page_there(inner: &Inner, member: Option<&str>) -> bool {
         inner
             .pages
@@ -112,7 +120,7 @@ impl Desk {
         let id = {
             let mut inner = lock(&self.inner);
             if !Self::page_there(&inner, member) {
-                return Err("the board is not open in a browser: ask the person to open Pitwall's page, then try again".into());
+                return Err(NOT_OPEN.into());
             }
             inner.next += 1;
             let id = inner.next;
@@ -240,6 +248,68 @@ impl DeskBoard {
     }
 }
 
+impl DeskBoard {
+    /// `board_status`, `read_terminal` and `send_message` from the board file
+    /// and the sessions, while the caller's person has no page open (T-173).
+    async fn pageless(&self, caller: &BoardCaller, tool: &str, args: &Value) -> Result<String, String> {
+        use crate::pageless::{self, Card};
+        // Without its card in the board file (not saved yet, or no terminal), only the page can tell.
+        let path = self.board.as_deref().ok_or(NOT_OPEN)?;
+        let mine = caller.session.as_deref().ok_or(NOT_OPEN)?;
+        let bytes = tokio::fs::read(path).await.map_err(|_| NOT_OPEN)?;
+        let board: Value = serde_json::from_slice(&bytes).map_err(|_| NOT_OPEN)?;
+        let me = pageless::card_of(&board, mine).ok_or(NOT_OPEN)?;
+        let named = |key: &str| -> Result<Card, String> {
+            let name = args.get(key).and_then(Value::as_str).unwrap_or_default();
+            pageless::card_named(&board, &me.tab, name)
+                .ok_or_else(|| format!("no card named «{name}» in workspace «{}»; board_status lists them", pageless::tab_name(&board, &me.tab)))
+        };
+        let running = |card: &Card| card.session.as_deref().and_then(|sid| self.sessions.get(sid)).filter(|live| !live.exited());
+        match tool {
+            "board_status" => Ok(pageless::describe(&board, &me, |card| match running(card).map(|live| live.info().status) {
+                Some(crate::sessions::Status::Running) => "working",
+                Some(crate::sessions::Status::Idle) => "ready",
+                _ => "ended",
+            })),
+            "read_terminal" => {
+                let card = named("name")?;
+                let live = running(&card).ok_or_else(|| format!("«{}» has no running process", card.name))?;
+                let lines = args.get("lines").and_then(Value::as_u64).map_or(SCREEN_LINES, |n| (n as usize).clamp(1, SCREEN_LINES_MAX));
+                let screen = live.screen(lines);
+                Ok(if screen.is_empty() { "(the screen is empty)".into() } else { screen })
+            }
+            "send_message" => {
+                let card = named("to")?;
+                if !pageless::may_talk(&board, &me, &card) {
+                    return Err(format!("«{}» is not wired to you: messages go along the flow (board_status says whom you may message)", card.name));
+                }
+                let live = running(&card).ok_or_else(|| format!("«{}» has no running process", card.name))?;
+                // Another person's agent (D-019): both are agents and both people are in the workspace.
+                let sender = self.sessions.get(mine).and_then(|s| s.owner().map(str::to_string));
+                if let (Some(sender), Some(owner)) = (sender.as_deref(), live.owner())
+                    && sender != owner
+                {
+                    let sid = card.session.as_deref().unwrap_or_default();
+                    if me.agent == "shell" || card.agent == "shell" || !crate::wired_mates(&board, mine, sid, sender, owner) {
+                        return Err(format!("«{}» is another person's terminal you may not type into", card.name));
+                    }
+                }
+                let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
+                let line = pageless::message(&me.name, text).ok_or("the message is empty")?;
+                live.write(line.into_bytes())?;
+                tokio::time::sleep(ENTER_DELAY).await;
+                live.write(b"\r".to_vec())?;
+                tracing::info!(from = %me.name, to = %card.name, "message typed without a page");
+                Ok(format!("Sent to «{}».", card.name))
+            }
+            _ => Err(format!("{tool} waits for the person's board page")),
+        }
+    }
+}
+
+/// Between a message and its Enter, as the page waits (`ENTER_DELAY_MS`).
+const ENTER_DELAY: Duration = Duration::from_millis(120);
+
 /// What a card changed, as `Ask::Changes` answers it, in a few lines for an agent.
 pub fn describe_changes(name: &str, changes: &Value) -> String {
     let text = |key: &str| changes.get(key).and_then(Value::as_str);
@@ -307,6 +377,10 @@ impl Board for DeskBoard {
             }
             let member = self.member_of(&caller);
             let member = member.as_deref();
+            // Its person's page is closed: the server answers what it can (T-173).
+            if matches!(tool, "board_status" | "read_terminal" | "send_message") && self.board.is_some() && !self.desk.page_open(member) {
+                return self.pageless(&caller, tool, &args).await;
+            }
             if tool != "read_terminal" {
                 return self.desk.ask_for(member, &caller, tool, args, ASK_TIMEOUT).await;
             }

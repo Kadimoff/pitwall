@@ -151,7 +151,13 @@ Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi i�
   - `PITWALL_URL=<public-url>/mcp`.
   
   Agentin MCP ayarı `pitwall-runner connect <agent> --apply` ilə bir dəfə qurulur: URL `$PITWALL_URL`-dən, token `Bearer $PITWALL_TOKEN`-dən götürülür.
-- **Lövhə alətləri** (`desk`) sorğunu edən sessiyanın sahibinin açıq səhifəsinə gedir. O səhifə bağlıdırsa, xəta budur: «lövhə brauzerdə açıq deyil».
+- **Lövhə alətləri** (`desk`) sorğunu edən sessiyanın sahibinin açıq səhifəsinə gedir.
+- **Səhifə bağlı olanda** (T-173) insan gecə brauzeri bağlayanda da agentlər işləməyə davam edir. Üç aləti server özü lövhə faylı və sessiyalar əsasında yerinə yetirir:
+  - `board_status`: workspace, agentin kartı, orkestratorlar və komandaları, kartların vəziyyəti (`working` / `ready` / `ended`), kimə yaza bildiyi. Sonunda səhifənin bağlı olduğu yazılır;
+  - `read_terminal`: kart agentin tabında ada görə tapılır, ekranı qaytarılır;
+  - `send_message`: mesaj yalnız tellə bağlı karta gedir (ortaq orkestrator və ya lead/işçi), `[ad]: mətn` kimi yazılır və 120 ms sonra Enter basılır. Başqa üzvün kartına yalnız D-019 şərtləri ilə yazılır (hər ikisi agentdir, hər iki üzv workspace-dədir).
+
+  Qaydalar səhifədəkilərlə eynidir (`web/src/team.ts`). `spawn_agent`, `stop_agent`, `open_web` və `ask_human` lövhəni dəyişir, ona görə səhifəni gözləyir: «lövhə brauzerdə açıq deyil». Agentin kartı lövhə faylında hələ yoxdursa, eyni xəta qaytarılır. Səhifə açıq olanda hər şey əvvəlki kimi səhifədən keçir: tellərdə işıq yanır, mesaj lentə yazılır.
 
 ## 7. Runner protokolu (`/ws/runner`)
 

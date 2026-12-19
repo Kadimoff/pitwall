@@ -78,6 +78,7 @@ mod desk;
 mod files;
 mod loops;
 mod projects;
+mod pageless;
 mod runners;
 mod sessions;
 mod speech;
@@ -1404,7 +1405,7 @@ async fn message_allowed(state: &AppState, me: &Member, from: &str, to: &str) ->
 }
 
 /// The board part of [`message_allowed`].
-fn wired_mates(board: &Value, from: &str, to: &str, me: &str, owner: &str) -> bool {
+pub(crate) fn wired_mates(board: &Value, from: &str, to: &str, me: &str, owner: &str) -> bool {
     let nodes = board.get("nodes").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let edges = board.get("edges").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let field = |node: &Value, key: &str| node.get("orch").and_then(|o| o.get(key)).and_then(Value::as_str).map(str::to_string);

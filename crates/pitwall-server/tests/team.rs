@@ -224,6 +224,19 @@ impl Server {
         if reply["result"]["isError"] == true { Err(text) } else { Ok(text) }
     }
 
+    /// Waits until `read_terminal {name}` as `token`'s agent shows `text`.
+    async fn wait_for_screen(&self, token: &str, name: &str, text: &str) -> String {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let screen = self.mcp_tool(token, "read_terminal", json!({ "name": name })).await.expect("read_terminal");
+            if screen.contains(text) {
+                return screen;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "the screen never showed {text:?}: {screen}");
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }
+
     /// Waits until `/mcp` answers `token` with `status`.
     async fn mcp_until(&self, token: &str, status: u16) {
         let deadline = tokio::time::Instant::now() + WAIT;
@@ -323,6 +336,34 @@ impl FakeRunner {
                     eprintln!("heard: {other:?}");
                     return false;
                 }
+            }
+        }
+    }
+
+    /// Prints `bytes` on terminal `sid`'s screen.
+    async fn print(&mut self, sid: &str, bytes: &[u8]) {
+        use futures_util::SinkExt;
+        self.ws.send(tokio_tungstenite::tungstenite::Message::binary(pitwall_proto::encode_frame(sid, bytes))).await.unwrap();
+    }
+
+    /// What is typed into the runner's terminals until `until` shows up in
+    /// one: (sid, text) of that terminal.
+    async fn typed(&mut self, until: &str) -> (String, String) {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+        let mut seen: std::collections::BTreeMap<String, String> = Default::default();
+        loop {
+            match tokio::time::timeout(WAIT, self.ws.next()).await.expect("nothing was typed") {
+                Some(Ok(Message::Binary(frame))) => {
+                    let (sid, bytes) = pitwall_proto::decode_frame(&frame).unwrap();
+                    let text = seen.entry(sid.to_string()).or_default();
+                    text.push_str(&String::from_utf8_lossy(bytes));
+                    if text.contains(until) {
+                        return (sid.to_string(), text.clone());
+                    }
+                }
+                Some(Ok(_)) => {}
+                other => panic!("the socket ended: {other:?}"),
             }
         }
     }
@@ -1020,4 +1061,67 @@ async fn an_agent_reads_what_a_card_in_its_workspace_changed() {
     assert_eq!(server.save(&omer, &board, &etag).await.0, 204);
     let old = server.mcp_tool(&mine_token, "card_changes", json!({ "name": "Gizli" })).await.unwrap_err();
     assert!(old.contains("too old") && old.contains("omer/pc"), "{old}");
+}
+
+#[tokio::test]
+async fn with_the_page_closed_an_agent_still_sees_its_team_reads_and_messages_it() {
+    let server = start_with_vault().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+    server.board(&omer).await;
+    let mut laptop = FakeRunner::connect(server.port(), &besir, "laptop", json!([])).await;
+    let (lead, lead_token) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    let (worker, worker_token) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    let (loose, _) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    let mut pc = FakeRunner::connect(server.port(), &omer, "pc", json!([])).await;
+    let (hidden, _) = server.start_on(&mut pc, &omer, "/home/omer/x").await;
+
+    // Planner leads İşçi 1 through an orchestrator; «Tək» is on its own; Ömər's card is in his tab.
+    let (mut board, etag) = server.board(&besir).await;
+    let nodes = board["nodes"].as_array_mut().unwrap();
+    nodes.push(json!({ "id": "hub", "type": "text", "text": "Komanda", "x": 0, "y": 0, "width": 200, "height": 80, "orch": { "kind": "orchestrator", "tab": "ws-besir", "name": "Komanda" } }));
+    nodes.push(card("c-lead", "ws-besir", "Planner", &lead));
+    let mut worker_card = card("c-worker", "ws-besir", "İşçi 1", &worker);
+    worker_card["orch"]["lead"] = json!("c-lead");
+    nodes.push(worker_card);
+    nodes.push(card("c-loose", "ws-besir", "Tək", &loose));
+    let edges = board["edges"].as_array_mut().unwrap();
+    for (id, to) in [("w1", "c-lead"), ("w2", "c-worker")] {
+        edges.push(json!({ "id": id, "fromNode": "hub", "fromSide": "right", "toNode": to, "toSide": "left", "orch": { "kind": "wire" } }));
+    }
+    assert_eq!(server.save(&besir, &board, &etag).await.0, 204);
+    let (mut board, etag) = server.board(&omer).await;
+    board["nodes"].as_array_mut().unwrap().push(card("c-hidden", "ws-omer", "Gizli", &hidden));
+    assert_eq!(server.save(&omer, &board, &etag).await.0, 204);
+
+    // No page is open: the server answers board_status itself.
+    let status = server.mcp_tool(&lead_token, "board_status", json!({})).await.expect("board_status without a page");
+    // A fresh terminal is working until it has been quiet a while: the state is not what is checked here.
+    let status = status.replace(", working", ", <state>").replace(", ready", ", <state>");
+    assert!(status.starts_with("Workspace «Bəşir». You are «Planner» (claude)."), "{status}");
+    assert!(status.contains("Orchestrator «Komanda» (your team):\n- «Planner» (you): claude, <state>\n- «İşçi 1»: claude, <state>, lead «Planner»"), "{status}");
+    assert!(status.contains("Not wired to an orchestrator:\n- «Tək»: claude, <state>"), "{status}");
+    assert!(status.contains("You may message: «İşçi 1».") && status.contains("page is closed"), "{status}");
+
+    // It reads its worker's screen, found by name in its own tab only.
+    laptop.print(&worker, b"testl\xc9\x99r ke\xc3\xa7ir\r\n").await;
+    let screen = server.wait_for_screen(&lead_token, "işçi 1", "testlər keçir").await;
+    assert!(screen.contains("testlər keçir"), "{screen}");
+    let hidden_screen = server.mcp_tool(&lead_token, "read_terminal", json!({ "name": "Gizli" })).await.unwrap_err();
+    assert!(hidden_screen.contains("no card named «Gizli»"), "{hidden_screen}");
+
+    // The worker reports to its lead along the wire: «[İşçi 1]: …» and Enter go into the lead's terminal.
+    let sent = server.mcp_tool(&worker_token, "send_message", json!({ "to": "Planner", "text": "hazırdır\nhamısı keçdi" })).await;
+    assert_eq!(sent.as_deref(), Ok("Sent to «Planner»."));
+    let (sid, typed) = laptop.typed("\r").await;
+    assert_eq!((sid.as_str(), typed.as_str()), (lead.as_str(), "[İşçi 1]: hazırdır ⏎ hamısı keçdi\r"));
+
+    // Not along a wire: refused, and nothing is typed.
+    let refused = server.mcp_tool(&lead_token, "send_message", json!({ "to": "Tək", "text": "salam" })).await.unwrap_err();
+    assert!(refused.contains("not wired to you"), "{refused}");
+    assert!(laptop.quiet().await);
+    // The tools that change the board wait for the page.
+    let spawn = server.mcp_tool(&lead_token, "spawn_agent", json!({ "agent": "claude", "name": "x" })).await.unwrap_err();
+    assert!(spawn.contains("not open in a browser"), "{spawn}");
 }
