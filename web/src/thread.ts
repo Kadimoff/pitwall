@@ -53,10 +53,11 @@ export function openThread(project: string): void {
   emit()
 }
 
-export function addToThread(entry: Omit<ThreadEntry, 'id' | 'at'>): void {
+/** Adds a line; `at` for one said earlier (a message from while the page was closed). */
+export function addToThread(entry: Omit<ThreadEntry, 'id' | 'at'> & { at?: number }): void {
   if (!key) return
   const last = entries.at(-1)
-  entries = [...entries, { ...entry, id: (last?.id ?? 0) + 1, at: Date.now() }].slice(-MAX)
+  entries = [...entries, { ...entry, id: (last?.id ?? 0) + 1, at: entry.at ?? Date.now() }].slice(-MAX)
   save()
   emit()
 }

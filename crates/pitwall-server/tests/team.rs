@@ -1124,6 +1124,14 @@ async fn with_the_page_closed_an_agent_still_sees_its_team_reads_and_messages_it
     // The tools that change the board wait for the page.
     let spawn = server.mcp_tool(&lead_token, "spawn_agent", json!({ "agent": "claude", "name": "x" })).await.unwrap_err();
     assert!(spawn.contains("not open in a browser"), "{spawn}");
+
+    // In the morning Bəşir's page opens: the night's message is there for its Thread (T-179).
+    let desk = server.get("/api/desk", Some(&besir)).await;
+    let notes: Vec<&Value> = desk.body["asks"].as_array().unwrap().iter().filter(|a| a["tool"] == "thread_note").collect();
+    assert_eq!(notes.len(), 1, "{}", desk.text);
+    assert_eq!((&notes[0]["args"]["from"], &notes[0]["args"]["to"]), (&json!("İşçi 1"), &json!("Planner")));
+    assert_eq!(notes[0]["args"]["text"], "hazırdır ⏎ hamısı keçdi");
+    assert!(notes[0]["args"]["at"].as_u64().is_some_and(|at| at > 0));
 }
 
 #[tokio::test]

@@ -39,6 +39,12 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(45);
 /// Questions left for one person's closed page, at most (T-175).
 const MAX_LEFT: usize = 20;
 
+/// The desk tool that carries a line for the Thread (T-179).
+pub const THREAD_NOTE: &str = "thread_note";
+
+/// Thread lines kept for one person's closed page, at most; older ones drop.
+const MAX_NOTES: usize = 100;
+
 /// What an agent hears when its question is left for a closed page.
 pub const LEFT: &str = "The person's board page is closed: your question waits for them and shows under the bell when they open it; their answer is typed into your terminal as `[insan]: …`. Carry on with what does not depend on it.";
 
@@ -157,7 +163,7 @@ impl Desk {
     pub fn leave_for(&self, member: Option<&str>, caller: &BoardCaller, tool: &str, args: Value) -> Result<(), String> {
         {
             let mut inner = lock(&self.inner);
-            let waiting = inner.open.iter().filter(|open| !open.taken && open.member.as_deref() == member).count();
+            let waiting = inner.open.iter().filter(|open| !open.taken && open.member.as_deref() == member && open.ask.tool == tool).count();
             if waiting >= MAX_LEFT {
                 return Err(format!("{waiting} questions already wait for the person: carry on, and ask again once they have answered"));
             }
@@ -170,6 +176,26 @@ impl Desk {
         }
         self.changed.notify_waiters();
         Ok(())
+    }
+
+    /// Leaves a line for the Thread of `member`'s next page (T-179): what an
+    /// agent said while the page was closed. Nobody waits for it; past
+    /// [`MAX_NOTES`] the oldest is dropped, as the message itself was delivered.
+    pub fn note_for(&self, member: Option<&str>, caller: &BoardCaller, args: Value) {
+        {
+            let mut inner = lock(&self.inner);
+            inner.next += 1;
+            let id = inner.next;
+            let (reply, _) = oneshot::channel();
+            let ask = Ask { id, tool: THREAD_NOTE.into(), agent: caller.agent.clone(), session: caller.session.clone(), args };
+            inner.open.push_back(Open { ask, member: member.map(str::to_string), taken: false, reply });
+            let mine = |open: &Open| !open.taken && open.member.as_deref() == member && open.ask.tool == THREAD_NOTE;
+            while inner.open.iter().filter(|open| mine(open)).count() > MAX_NOTES {
+                let Some(oldest) = inner.open.iter().position(mine) else { break };
+                inner.open.remove(oldest);
+            }
+        }
+        self.changed.notify_waiters();
     }
 
     /// The asks for `member` (server mode; `None`: all) no page has taken
@@ -323,10 +349,21 @@ impl DeskBoard {
                 }
                 let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
                 let line = pageless::message(&me.name, text).ok_or("the message is empty")?;
-                live.write(line.into_bytes())?;
+                live.write(line.as_bytes().to_vec())?;
                 tokio::time::sleep(ENTER_DELAY).await;
                 live.write(b"\r".to_vec())?;
                 tracing::info!(from = %me.name, to = %card.name, "message typed without a page");
+                // Their Threads show it when their pages open (T-179).
+                let shown = line.trim_start_matches(&format!("[{}]: ", me.name)).to_string();
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                let note = serde_json::json!({ "from": me.name, "to": card.name, "text": shown, "at": at });
+                let from_member = self.member_of(caller);
+                self.desk.note_for(from_member.as_deref(), caller, note.clone());
+                if let Some(owner) = live.owner()
+                    && from_member.as_deref() != Some(owner)
+                {
+                    self.desk.note_for(Some(owner), caller, note);
+                }
                 Ok(format!("Sent to «{}».", card.name))
             }
             _ => Err(format!("{tool} waits for the person's board page")),
@@ -596,6 +633,22 @@ mod tests {
         assert_eq!(asks[0].session.as_deref(), Some("1-1"));
         desk.desk.answer_for(member.as_deref(), asks[0].id, Ok("shown".into()));
         assert!(desk.desk.poll_for(member.as_deref(), Duration::from_millis(20)).await.is_empty(), "each is taken once");
+    }
+
+    #[tokio::test]
+    async fn thread_notes_wait_apart_from_questions_and_the_oldest_drop() {
+        let desk = Desk::default();
+        let caller = caller();
+        for n in 0..(MAX_NOTES + 5) {
+            desk.note_for(Some("besir"), &caller, json!({ "from": "İşçi 1", "to": "Planner", "text": format!("mesaj {n}"), "at": n }));
+        }
+        desk.leave_for(Some("besir"), &caller, "ask_human", json!({ "question": "hə?" })).expect("notes do not count against questions");
+        let asks = desk.poll_for(Some("besir"), Duration::from_millis(50)).await;
+        let notes: Vec<&Ask> = asks.iter().filter(|a| a.tool == THREAD_NOTE).collect();
+        assert_eq!(notes.len(), MAX_NOTES);
+        assert_eq!(notes[0].args["text"], "mesaj 5", "the oldest five dropped");
+        assert_eq!(asks.iter().filter(|a| a.tool == "ask_human").count(), 1);
+        assert!(desk.poll_for(Some("omer"), Duration::from_millis(20)).await.is_empty(), "another person's page gets none");
     }
 
     #[test]

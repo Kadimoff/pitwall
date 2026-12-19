@@ -3386,6 +3386,14 @@ function BoardScreen() {
       const running = (n: TerminalNode) => !!n.data.session && sessionsRef.current.get(n.data.session)?.status !== 'exited'
       // Which workspace a task tool's caller is in: by its session, or when all
       // its agent's cards are in one workspace. Never a guess between two.
+      // A message an agent sent while this page was closed (T-179): only the Thread's line.
+      if (ask.tool === 'thread_note') {
+        const { from, to, text, at } = ask.args as Record<string, unknown>
+        if (typeof from === 'string' && typeof to === 'string' && typeof text === 'string' && text.trim()) {
+          addToThread({ kind: 'command', who: from, text: `→ ${to}: ${text.slice(0, 4000)}`, at: typeof at === 'number' ? at : undefined })
+        }
+        return 'noted'
+      }
       if (ask.tool === 'workspace') {
         const own = ask.session ? terminals.find((n) => n.data.session === ask.session) : undefined
         if (own) return own.data.tab

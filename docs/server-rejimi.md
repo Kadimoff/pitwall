@@ -163,6 +163,9 @@ Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi i�
   - insan səhifəni açanda sual zəngin altında görünür;
   - bir üzv üçün növbədə ən çox 20 sual gözləyə bilər, artığı rədd edilir;
   - boş sual rədd edilir.
+- **Gecənin mesajları Thread-də** (T-179). Səhifəsiz `send_message` mesajı desk növbəsinə `thread_note` kimi də qoyur. Qeyd göndərənin sahibinə, alan başqa üzvdürsə ona da gedir.
+  - Səhifə açılanda qeydlər Thread-ə əsl vaxtı ilə yazılır: «İşçi 1 → Planner: …».
+  - Qeydlər T-175-in 20 sual limitinə sayılmır. Bir üzv üçün ən çox 100 qeyd qalır, köhnələri atılır: mesajın özü onsuz da çatıb.
 - **Təhvil verilən tapşırıqda dəyişikliklər** (T-178). Agent `finish_task` çağıranda server onun kartının runner-indən dəyişiklikləri soruşur (`Ask::Changes`, ən çox 8 s) və nəticənin altına qısa qeyd yazır: «Kartın dəyişiklikləri».
   - Qeyddə branch və onun main-dən irəli/geri məsafəsi, commit olunmamış fayllar (ən çox 20) və öz commit-ləri (ən çox 10) olur.
   - Qeyd başlıqsızdır, tapşırıq qeydinin bölmələrini pozmur.
