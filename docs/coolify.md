@@ -344,6 +344,38 @@ Agentlər bu dəyişənləri belə işlədir:
 | Runner `Refused` ilə çıxır | Runner-in protokol versiyası serverinkindən fərqlidir. Runner-i son release-ə yenilə. |
 | Runner hər dəfə 1, 2, 4 … 30 s fasilə ilə yenidən qoşulur | Server əlçatan deyil (deploy gedir, domen və ya DNS səhvdir). Deploy bitəndə özü qoşulur. |
 
+### Yenilə
+
+Yeni release çıxanda runner-in binarını dəyiş. Bəzi imkanlar yalnız yeni runner-də işləyir: klonlama, kartın dəyişiklikləri, token yenilənəndə gözləmə. Köhnə runner-də server bunu deyir: «… köhnədir: pitwall-runner-i yenilə».
+
+> Runner bağlananda onun açdığı terminallar da bağlanır. Əvvəlcə agentlərin işini bitir və ya onları dayandır.
+
+`runner.toml` və token dəyişmir: yeni binar eyni faylı oxuyur.
+
+Linux:
+
+```sh
+systemctl --user stop pitwall-runner      # systemd-siz işləyirsə: runner-in pəncərəsində Ctrl+C
+curl -fL -o ~/.local/bin/pitwall-runner.new \
+  https://github.com/Kadimoff/pitwall/releases/latest/download/pitwall-runner-linux-x86_64
+chmod +x ~/.local/bin/pitwall-runner.new
+mv ~/.local/bin/pitwall-runner.new ~/.local/bin/pitwall-runner
+pitwall-runner --version
+systemctl --user start pitwall-runner     # systemd-siz: pitwall-runner
+```
+
+Windows (PowerShell). İşləyən `.exe` kilidli olur, ona görə əvvəlcə runner-i bağla: pəncərəsində Ctrl+C və ya `Stop-ScheduledTask 'Pitwall runner'`.
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\Pitwall"
+Invoke-WebRequest -UseBasicParsing -OutFile "$dir\pitwall-runner.exe" `
+  https://github.com/Kadimoff/pitwall/releases/latest/download/pitwall-runner-windows-x86_64.exe
+pitwall-runner --version
+pitwall-runner      # və ya: Start-ScheduledTask 'Pitwall runner'
+```
+
+Yoxla: lövhədə «Üzvlər» panelini aç. Kompüterinin yanında yeni versiya görünməlidir, məs. `v0.1.2`.
+
 ## 10. Runner release-i (saxlayanlar üçün)
 
 `.github/workflows/release.yml` `v*` tag-ı push ediləndə işə düşür:
@@ -352,6 +384,8 @@ Agentlər bu dəyişənləri belə işlədir:
 git tag v0.2.0
 git push origin v0.2.0
 ```
+
+Tag `Cargo.toml`-dakı workspace versiyası ilə eyni olsun: `version = "0.2.0"` → `v0.2.0`. Runner versiyasını bu rəqəmlə deyir və Üzvlər paneli onu göstərir. Əvvəlcə versiyanı qaldır, commit et, sonra tag qoy.
 
 Bu, iki fayl qurur və onları tag-ın GitHub Release-inə `SHA256SUMS` ilə birlikdə qoyur:
 
