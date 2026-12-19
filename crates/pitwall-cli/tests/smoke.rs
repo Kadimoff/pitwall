@@ -215,18 +215,33 @@ async fn three_agents_on_one_board() {
         "create_task",
         "finish_task",
         "get_task",
+        "list_notes",
         "list_tasks",
         "open_web",
+        "read_notes",
         "read_terminal",
         "review_task",
         "send_message",
         "spawn_agent",
         "stop_agent",
+        "write_note",
     ];
     assert_eq!(claude.tools().await, all);
+    // Every role keeps the workspace's shared notes (T-168).
     assert_eq!(
         agy.tools().await,
-        ["board_status", "claim_task", "finish_task", "get_task", "list_tasks", "open_web", "send_message"]
+        [
+            "board_status",
+            "claim_task",
+            "finish_task",
+            "get_task",
+            "list_notes",
+            "list_tasks",
+            "open_web",
+            "read_notes",
+            "send_message",
+            "write_note",
+        ]
     );
 
     // Five contested tasks: agy and agy2 claim each at the same moment.
