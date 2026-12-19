@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Download, FolderGit2, GitBranch, Laptop, Plus, Trash2, X } from 'lucide-react'
+import { Check, Download, FolderGit2, GitBranch, LayoutDashboard, Laptop, Plus, Trash2, X } from 'lucide-react'
 import { api, describe, type MeInfo, type MemberInfo, type RunnerInfo } from '../api'
 import type { Tab, TabProject, TabRepo } from '../board'
 import { L } from '../i18n'
@@ -28,6 +28,8 @@ type Props = {
   onRepos: (repos: TabRepo[]) => void
   /** Sets where the person has other repo `name`; `null` forgets it. */
   onRepoFolder: (name: string, path: string | null) => void
+  /** Puts a repo's card on the board (D-024): empty for the project, else another repo's name. */
+  onCard?: (repo: string) => void
   onClose: () => void
 }
 
@@ -35,7 +37,7 @@ type Props = {
 const REPO_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,39}$/
 
 /** One of the workspace's other repos (T-190): who has it, and one's own folder for it. */
-function OtherRepo({ repo, me, people, on, onFolder, onRemove }: { repo: TabRepo; me: string; people: readonly { name: string }[]; on?: RunnerInfo; onFolder: (path: string | null) => void; onRemove: () => void }) {
+function OtherRepo({ repo, me, people, on, onFolder, onRemove, onCard }: { repo: TabRepo; me: string; people: readonly { name: string }[]; on?: RunnerInfo; onFolder: (path: string | null) => void; onRemove: () => void; onCard?: () => void }) {
   const saved = repo.folders?.[me]
   const suggestion = on?.home ? under(on.home, repo.name) : ''
   const [folder, setFolder] = useState(saved ?? suggestion)
@@ -71,6 +73,11 @@ function OtherRepo({ repo, me, people, on, onFolder, onRemove }: { repo: TabRepo
         <span className={`home-badge${ready === people.length ? ' is-online' : ' is-offline'}`} data-testid="repo-ready">
           {ready}/{people.length} {L('hazır', 'ready')}
         </span>
+        {onCard && (
+          <button type="button" className="icon-button" onClick={onCard} title={L('Kanvaya qoy: repo kartı', 'Put on the board: a repo card')} aria-label={L('Kanvaya qoy', 'Put on the board')} data-testid="repo-card-add">
+            <LayoutDashboard size={13} />
+          </button>
+        )}
         <button type="button" className="icon-button" onClick={onRemove} title={L('Workspace-dən sil', 'Remove from the workspace')} data-testid="repo-remove">
           <Trash2 size={13} />
         </button>
@@ -152,7 +159,7 @@ function AddRepo({ taken, onAdd }: { taken: readonly string[]; onAdd: (repo: Tab
  * person's runner clone it under their home; new agent cards on the
  * workspace then open in that folder, each in its own worktree.
  */
-export function ProjectPanel({ tab, me, members, onProject, onFolder, onRepos, onRepoFolder, onClose }: Props) {
+export function ProjectPanel({ tab, me, members, onProject, onFolder, onRepos, onRepoFolder, onCard, onClose }: Props) {
   const [repo, setRepo] = useState(tab.project?.repo ?? '')
   const [branch, setBranch] = useState(tab.project?.branch ?? '')
   const mine = members.find((m) => m.name === me.name)
@@ -245,6 +252,11 @@ export function ProjectPanel({ tab, me, members, onProject, onFolder, onRepos, o
               {L('Layihəni sil', 'Remove')}
             </button>
           )}
+          {saved && onCard && (
+            <button type="button" className="button" onClick={() => onCard('')} title={L('Repo kartı: hər kəs öz klonunu görür', 'A repo card: each person sees their own clone')} data-testid="project-card-add">
+              <LayoutDashboard size={14} /> {L('Kanvaya qoy', 'Put on the board')}
+            </button>
+          )}
         </form>
 
         <h2 className="project-sub">{L('Kimin qovluğu harada', 'Where each person has it')}</h2>
@@ -328,6 +340,7 @@ export function ProjectPanel({ tab, me, members, onProject, onFolder, onRepos, o
                 on={on}
                 onFolder={(path) => onRepoFolder(r.name, path)}
                 onRemove={() => onRepos((tab.repos ?? []).filter((other) => other.name !== r.name))}
+                onCard={onCard ? () => onCard(r.name) : undefined}
               />
             ))}
           </ul>

@@ -217,9 +217,28 @@ Workspace-in hər repo-su (layihə və əlavə repo-lar, §9a, T-190) kanvada ka
 - git-in öz xətası (məs. qovluq git repo-su deyil) `422` qaytarır.
 - Lokal rejimdə `status` `404` qaytarır, `fs` isə layihə qovluğunu göstərir.
 
+**Kartı qoymaq.** Üç yol var:
+- layihə panelində (tab adının yanındakı layihə nişanı) layihənin «Kanvaya qoy» düyməsi və ya əlavə repo-nun yanındakı kart ikonu;
+- GitHub panelində (root) repo-nun yanındakı «Kanvaya qoy» düyməsi. O, repo-nu workspace-ə bağlayır (D-023) və kartını qoyur.
+
+Hər repo üçün tabda bir kart olur: yenidən qoyanda mövcud kart göstərilir. Kart lövhədə JSON Canvas `text` node kimi saxlanır (`orch.kind: "repo"`, `orch.repo`), Obsidian-da adı görünür.
+
+**Kartda nə var:**
+- başlıq: `owner/name`, branch və GitHub linki;
+- git hissəsi: `origin`-dən ↑ önə və ↓ geri, commit edilməmiş fayllar (klikləyəndə kod kartı açılır), son commit-lər;
+- root üçün son CI işi və açıq PR sayı (`/api/github/repo`, 90 saniyədən bir);
+- fayl ağacı: qovluqlar açılır, sirr kimi görünən fayllar bağlı qalır, fayla klikləyəndə kartın yanında kod kartı açılır. Kod kartı faylı həmin klondan oxuyur (`orch.repo`).
+
+Kart açıq olduqca hər 15 saniyədən bir özünü yeniləyir. Qovluğun yoxdursa, kart «Layihə panelində klonla» deyir. Runner köhnədirsə, git hissəsində serverin «0.1.5 … update» mesajı görünür, fayl ağacı isə işləyir.
+
+**Xətt.** Agent kartından (məs. Main) və ya orkestratordan repo kartına xətt çəkilir. Repo-dan repo-ya və ya başqa kartlardan xətt çəkilmir. Bağlı agent və onun orkestratorunun komandası repo-nu `board_status`-da görür: «Repo wired to you … «nervis»: git@github.com:Kadimoff/nervis.git, branch main, folder /home/k4/nervis».
+
 **Runner.** `Ask::Repo {root}` (`FEATURE_REPO`, runner 0.1.5). Runner kartın «Dəyişikliklər»-indəki kimi git-i oxuyur (T-171) və cavaba son 5 commit-i (`recent`) əlavə edir. Yalnız mütləq yolu olan mövcud qovluğa baxır.
 
-**Main-ə xətt.** `spawn_agent`-in könüllü `repo` arqumenti var: agentə bağlı repo kartının adı. İşçi həmin repo-nun qovluğunda açılır (çağıranın sahibinin klonunda). `repo` verilməsə və agentə bir repo bağlıdırsa, işçi orada açılır.
+**Main-ə xətt.** `spawn_agent`-in könüllü `repo` arqumenti var: agentə bağlı repo kartının adı. İşçi həmin repo-nun qovluğunda açılır (çağıranın sahibinin klonunda, `folderFor` ilə).
+- `repo` verilməsə və agentə bir repo bağlıdırsa, işçi orada açılır.
+- Bağlı olmayan repo adı rədd edilir və bağlı olanlar sadalanır.
+- Sahibin o repo üçün qovluğu yoxdursa, `spawn_agent` əvvəlcə onu klonlamağı deyir.
 
 ### Sessiya tokenləri və agent kimliyi (MCP)
 

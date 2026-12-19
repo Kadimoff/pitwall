@@ -10560,3 +10560,305 @@ a.gh-sha {
   box-sizing: border-box;
   width: 100%;
 }
+
+/* ── Repo card (D-024): a workspace's repo, each person's own clone ── */
+.repo-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.repo-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(139, 214, 160, 0.14);
+  color: var(--ok);
+}
+
+.repo-title {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.repo-name {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-branch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.repo-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  background: var(--card);
+}
+
+.repo-git {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.repo-state,
+.repo-gh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+}
+
+.repo-sync {
+  display: inline-flex;
+  gap: 6px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+}
+
+.repo-sync > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.repo-sync > span.is-on {
+  color: var(--warn);
+}
+
+.repo-dirty {
+  color: var(--warn);
+}
+
+.repo-dim {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.repo-head {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.repo-ci {
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.repo-files,
+.repo-commits {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+}
+
+.repo-files li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.repo-mark {
+  flex: none;
+  width: 12px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--warn);
+}
+
+.repo-mark.is-added,
+.repo-mark.is-untracked {
+  color: var(--ok);
+}
+
+.repo-mark.is-deleted,
+.repo-mark.is-conflict {
+  color: var(--danger);
+}
+
+.repo-link,
+.repo-more {
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.repo-link:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.repo-link:disabled {
+  color: var(--faint);
+  text-decoration: line-through;
+  cursor: default;
+}
+
+.repo-more {
+  color: var(--muted);
+  font-family: inherit;
+}
+
+.repo-commits li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.repo-commits code {
+  color: var(--accent);
+  font-size: 10.5px;
+}
+
+.repo-commit-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-files-tree {
+  flex: 1;
+  padding: 4px 4px 8px;
+}
+
+.repo-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.repo-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 25px;
+  padding-right: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.repo-tree-row:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.repo-tree-row.is-secret {
+  color: var(--faint);
+  cursor: default;
+}
+
+.repo-tree-row svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.repo-tree-chevron {
+  color: var(--faint);
+  transition: transform 140ms ease;
+}
+
+.repo-tree-row.is-open .repo-tree-chevron {
+  transform: rotate(90deg);
+}
+
+.repo-tree-chevron-space {
+  flex: none;
+  width: 12px;
+}
+
+.repo-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-tree-note {
+  padding: 4px 8px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.repo-tree-note.is-error,
+.repo-problem {
+  color: var(--danger-text);
+}
+
+.repo-problem,
+.repo-warn {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.repo-warn {
+  color: var(--warn);
+}
+
+.repo-empty {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  gap: 12px;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.repo-empty p {
+  margin: 0;
+}

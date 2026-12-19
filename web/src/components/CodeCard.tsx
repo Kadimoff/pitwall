@@ -29,11 +29,12 @@ export function CodeCard({ id, data, selected }: NodeProps<CodeNode>) {
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
   const load = useCallback(() => {
     setLoaded({ state: 'loading' })
-    api.fsRead(data.file).then(
+    // A file of a repo card's clone (D-024), else of the open project.
+    api.fsRead(data.file, data.repo !== undefined ? { tab: data.tab, repo: data.repo } : undefined).then(
       (file) => setLoaded({ state: 'ready', file }),
       (error) => setLoaded({ state: 'error', message: fileProblem(error) }),
     )
-  }, [data.file])
+  }, [data.file, data.repo, data.tab])
   useEffect(load, [load])
 
   const slash = data.file.lastIndexOf('/')
@@ -45,7 +46,7 @@ export function CodeCard({ id, data, selected }: NodeProps<CodeNode>) {
       <NodeResizer minWidth={280} minHeight={160} handleClassName="card-handle" lineClassName="card-line" isVisible={!data.locked} />
       <Handle type="source" position={Position.Left} id="l" className="port note-port" isConnectable={false} />
       <Handle type="source" position={Position.Right} id="r" className="port note-port" isConnectable={false} />
-      <div className={`card code-card${selected ? ' is-selected' : ''}`} data-testid="code-card" data-file={data.file}>
+      <div className={`card code-card${selected ? ' is-selected' : ''}`} data-testid="code-card" data-file={data.file} data-repo={data.repo}>
         <header className="card-head card-drag">
           <span className="code-icon">
             <FileCode2 size={13} />
@@ -64,9 +65,11 @@ export function CodeCard({ id, data, selected }: NodeProps<CodeNode>) {
             <button type="button" className="icon-button" onClick={load} title={L('Yenidən oxu', 'Read again')} aria-label={L('Yenidən oxu', 'Read again')} data-testid="code-reload">
               <RotateCw size={13} />
             </button>
-            <button type="button" className="icon-button" onClick={() => board.openFile(data.file)} title={L('Fayllar panelində aç', 'Open in the Files panel')} aria-label={L('Fayllar panelində aç', 'Open in the Files panel')} data-testid="code-open">
-              <FolderOpen size={13} />
-            </button>
+            {data.repo === undefined && (
+              <button type="button" className="icon-button" onClick={() => board.openFile(data.file)} title={L('Fayllar panelində aç', 'Open in the Files panel')} aria-label={L('Fayllar panelində aç', 'Open in the Files panel')} data-testid="code-open">
+                <FolderOpen size={13} />
+              </button>
+            )}
             <button
               type="button"
               className="icon-button"

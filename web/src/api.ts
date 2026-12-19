@@ -115,6 +115,15 @@ export type CardChanges = {
   overlaps?: { path: string; others: { card: string; owner: string | null }[] }[]
 }
 
+/** Which clone a repo card shows (D-024): a workspace, and its repo (empty: its project). */
+export type RepoPlace = { tab: string; repo: string }
+
+/** The git state of the viewer's own clone, for a repo card (D-024, T-196): a card's changes plus its last commits. */
+export type RepoStatus = CardChanges & { recent?: { hash: string; subject: string; author: string; at_ms: number }[] }
+
+/** `&tab=…&repo=…` for the Files API when it reads a repo card's clone. */
+const placeQuery = (at?: RepoPlace) => (at ? `&tab=${encodeURIComponent(at.tab)}&repo=${encodeURIComponent(at.repo)}` : '')
+
 export type MemberInfo = {
   name: string
   display: string
@@ -346,10 +355,12 @@ export const api = {
     if (now === version) return null
     return { board: await response.json(), version: now }
   },
-  /** A folder of the project, relative to where `orch serve` runs. */
-  fsList: (path: string) => call<FsListing>('GET', `/api/fs/list?path=${encodeURIComponent(path)}`),
-  /** The start of a project file as text; secrets are refused (403). */
-  fsRead: (path: string) => call<FsText>('GET', `/api/fs/read?path=${encodeURIComponent(path)}`),
+  /** A folder of the project, relative to where `orch serve` runs; `at`: of a repo card's clone instead (D-024). */
+  fsList: (path: string, at?: RepoPlace) => call<FsListing>('GET', `/api/fs/list?path=${encodeURIComponent(path)}${placeQuery(at)}`),
+  /** The start of a project file as text; secrets are refused (403). `at`: from a repo card's clone (D-024). */
+  fsRead: (path: string, at?: RepoPlace) => call<FsText>('GET', `/api/fs/read?path=${encodeURIComponent(path)}${placeQuery(at)}`),
+  /** The git state of the viewer's own clone of a workspace's repo (D-024): 404 without a folder, 409 with an old runner. */
+  repoStatus: (at: RepoPlace) => call<RepoStatus>('GET', `/api/repo/status?tab=${encodeURIComponent(at.tab)}&repo=${encodeURIComponent(at.repo)}`),
   loops: () => call<{ loops: LoopInfo[] }>('GET', '/api/loops'),
   startLoop: (spec: LoopSpec) => call<LoopInfo>('POST', '/api/loops', spec),
   stopLoop: (id: string) => call<void>('DELETE', `/api/loops/${encodeURIComponent(id)}`),

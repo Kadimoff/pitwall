@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, ExternalLink, GitBranch, GitPullRequest, Link2, Lock, Plus, RefreshCw, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, ExternalLink, GitBranch, GitPullRequest, LayoutDashboard, Link2, Lock, Plus, RefreshCw, X } from 'lucide-react'
 import { api, describe, type GithubRepo, type GithubRepoDetail, type GithubRepos, type GithubRun } from '../api'
 import { L } from '../i18n'
 import { usePanelWidth } from './PanelResize'
@@ -48,6 +48,8 @@ type Props = {
   onClose: () => void
   /** Server mode: links a repo to the open workspace (its project, or another repo of it, T-190); null in local mode. */
   onLink: ((fullName: string) => void) | null
+  /** Links the repo to the open workspace and puts its card on the board (D-024); null outside server mode. */
+  onPlace?: ((fullName: string) => void) | null
   /** The open workspace's name, for the link button. */
   workspace: string
 }
@@ -58,7 +60,7 @@ type Props = {
  * `owner/name`; and the list of root's repos. Everything comes from `gh` on
  * root's own computer: the token never leaves it.
  */
-export function GithubPanel({ onClose, onLink, workspace }: Props) {
+export function GithubPanel({ onClose, onLink, onPlace = null, workspace }: Props) {
   const { panelRef, style: widthStyle, handle } = usePanelWidth<HTMLElement>('pitwall.githubWidth', 460, () => 460, 'github-resize')
   const [watch, setWatch] = useState<string[] | null>(null)
   const [details, setDetails] = useState<Record<string, GithubRepoDetail | { error: string }>>({})
@@ -271,6 +273,11 @@ export function GithubPanel({ onClose, onLink, workspace }: Props) {
                       <Link2 size={13} />
                     </button>
                   )}
+                  {onPlace && (
+                    <button type="button" className="icon-button" onClick={() => onPlace(name)} title={L(`Kanvaya qoy: «${workspace}»-ə bağlanır, repo kartı lövhədə olur`, `Put on the board: linked to «${workspace}», with its repo card`)} aria-label={L('Kanvaya qoy', 'Put on the board')} data-testid="gh-place">
+                      <LayoutDashboard size={13} />
+                    </button>
+                  )}
                   <button type="button" className="icon-button" onClick={() => void remove(name)} title={L('İzləmədən çıxar', 'Stop watching')} aria-label={L('İzləmədən çıxar', 'Stop watching')} data-testid="gh-remove">
                     <X size={13} />
                   </button>
@@ -371,6 +378,11 @@ export function GithubPanel({ onClose, onLink, workspace }: Props) {
                       <a className="icon-button" href={repo.html_url} target="_blank" rel="noreferrer" title={L('GitHub-da aç', 'Open on GitHub')} aria-label={L('GitHub-da aç', 'Open on GitHub')}>
                         <ExternalLink size={12} />
                       </a>
+                    )}
+                    {onPlace && (
+                      <button type="button" className="icon-button" onClick={() => onPlace(name)} title={L(`Kanvaya qoy: «${workspace}»-ə bağlanır, repo kartı lövhədə olur`, `Put on the board: linked to «${workspace}», with its repo card`)} aria-label={L('Kanvaya qoy', 'Put on the board')} data-testid="gh-mine-place">
+                        <LayoutDashboard size={13} />
+                      </button>
                     )}
                     <button type="button" className="icon-button" disabled={already || busy} onClick={() => void add(name)} title={already ? L('İzlənir', 'Watched') : L('İzlə', 'Watch')} aria-label={L('İzlə', 'Watch')} data-testid="gh-mine-watch">
                       <Plus size={13} />

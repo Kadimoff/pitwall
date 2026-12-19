@@ -14,12 +14,14 @@ import {
   isImage,
   isCode,
   isOrchestrator,
+  isRepo,
   isTerminal,
   isWire,
   rectOf,
   type BoardNode,
   type OrchestratorNode,
   type Rect,
+  type RepoNode,
   type TerminalNode,
   type Wire,
 } from './board'
@@ -40,6 +42,21 @@ export function hubsOf(cardId: string, nodes: readonly BoardNode[], edges: reado
   const ids = edges.filter((e) => isWire(e) && ends.has(e.target)).map((e) => e.source)
   return nodes.filter((n): n is OrchestratorNode => isOrchestrator(n) && ids.includes(n.id))
 }
+
+/**
+ * Repo cards wired to a card (D-024): to the card itself (or its group), or
+ * to an orchestrator of its team. A wire may have been drawn either way.
+ */
+export function reposWiredTo(cardId: string, nodes: readonly BoardNode[], edges: readonly Wire[]): RepoNode[] {
+  const card = nodes.find((n) => n.id === cardId)
+  if (!card) return []
+  const near = new Set([card.id, card.parentId, ...hubsOf(card.id, nodes, edges).map((h) => h.id)].filter(Boolean) as string[])
+  const ids = new Set(edges.filter(isWire).flatMap((e) => (near.has(e.source) ? [e.target] : near.has(e.target) ? [e.source] : [])))
+  return nodes.filter((n): n is RepoNode => isRepo(n) && n.data.tab === card.data.tab && ids.has(n.id))
+}
+
+/** A wired repo as `board_status` tells it: the card's name, the repo, and the folder it is in on the caller's computer. */
+export type WiredRepo = { name: string; address: string; branch?: string; folder?: string }
 
 /** Cards and groups wired to an orchestrator; a group stands for its cards. */
 export function membersOf(hubId: string, nodes: readonly BoardNode[], edges: readonly Wire[]): BoardNode[] {
@@ -90,6 +107,8 @@ export function describeBoard(input: {
   yolo: boolean
   /** The caller runs without permission prompts (the main agent does): its agents may too. */
   leadYolo?: boolean
+  /** Repo cards wired to the caller or its team (D-024), with the caller's folder of each. */
+  repos?: readonly WiredRepo[]
 }): string {
   const { me, nodes, edges, sessions } = input
   const tab = me.data.tab
@@ -120,6 +139,19 @@ export function describeBoard(input: {
   if (loose.length) {
     out.push('', 'Not wired to an orchestrator:')
     for (const card of loose) out.push(line(card))
+  }
+  const repos = input.repos ?? []
+  if (repos.length) {
+    out.push(
+      '',
+      repos.length === 1
+        ? 'Repo wired to you: spawn_agent starts your agents in its folder (pass repo to name it).'
+        : 'Repos wired to you: pass spawn_agent the repo to start an agent in its folder.',
+    )
+    for (const r of repos) {
+      const where = r.folder ? `folder ${r.folder}` : 'no folder on this computer yet (the person clones it in the project panel)'
+      out.push(`- «${r.name}»: ${r.address}${r.branch ? `, branch ${r.branch}` : ''}, ${where}`)
+    }
   }
   out.push(
     '',

@@ -221,23 +221,42 @@ export function webUrlProblem(raw: string, own: string): string | null {
   return null
 }
 
-/** A project file pinned to the board: JSON Canvas `file`, the path relative to the project. */
+/**
+ * A project file pinned to the board: JSON Canvas `file`, the path relative to the project.
+ * With `repo` it is a file of a repo card's clone (D-024): the tab's project when empty,
+ * else its other repo by that name; without it, of the open project («Fayllar»).
+ */
 export type CodeData = Common & {
   kind: 'code'
   file: string
+  repo?: string
 }
+
+/**
+ * A workspace's repo on the board (D-024): each person sees their own clone
+ * of it there (git state, files). `repo` is empty for the workspace's
+ * project, else the name of one of its other repos (T-190). JSON Canvas
+ * `text`, so Obsidian shows its name.
+ */
+export type RepoData = Common & {
+  kind: 'repo'
+  repo: string
+}
+
+export const REPO_DEFAULT = { w: 420, h: 560 }
 
 export const CODE_DEFAULT = { w: 560, h: 380 }
 
 export type TerminalNode = Node<TerminalData, 'terminal'>
 export type CodeNode = Node<CodeData, 'code'>
+export type RepoNode = Node<RepoData, 'repo'>
 export type WebNode = Node<WebData, 'web'>
 export type ImageNode = Node<ImageData, 'image'>
 export type NoteNode = Node<NoteData, 'note'>
 export type InkNode = Node<InkData, 'ink'>
 export type OrchestratorNode = Node<OrchestratorData, 'orchestrator'>
 export type GroupNode = Node<GroupData, 'group'>
-export type BoardNode = TerminalNode | OrchestratorNode | GroupNode | NoteNode | InkNode | ImageNode | WebNode | CodeNode
+export type BoardNode = TerminalNode | OrchestratorNode | GroupNode | NoteNode | InkNode | ImageNode | WebNode | CodeNode | RepoNode
 
 /** A wire from an orchestrator (source) to a card or a group (target). */
 /**
@@ -263,6 +282,7 @@ export const isInk = (node: BoardNode): node is InkNode => node.type === 'ink'
 export const isImage = (node: BoardNode): node is ImageNode => node.type === 'image'
 export const isWeb = (node: BoardNode): node is WebNode => node.type === 'web'
 export const isCode = (node: BoardNode): node is CodeNode => node.type === 'code'
+export const isRepo = (node: BoardNode): node is RepoNode => node.type === 'repo'
 
 /**
  * A stroke from points on the board: the node sits at their bounding box,
@@ -455,7 +475,23 @@ export function fromCanvas(raw: unknown): Board {
         width: Math.max(280, num(node.width, CODE_DEFAULT.w)),
         height: Math.max(160, num(node.height, CODE_DEFAULT.h)),
         dragHandle: '.card-drag',
-        data: { kind: 'code', tab, name: node.file.split('/').pop() ?? node.file, file: node.file, ...layerOf(data) },
+        data: {
+          kind: 'code',
+          tab,
+          name: node.file.split('/').pop() ?? node.file,
+          file: node.file,
+          ...(typeof data.repo === 'string' ? { repo: data.repo } : {}),
+          ...layerOf(data),
+        },
+      })
+    } else if (data.kind === 'repo' && typeof data.repo === 'string') {
+      others.push({
+        ...base,
+        type: 'repo',
+        width: Math.max(300, num(node.width, REPO_DEFAULT.w)),
+        height: Math.max(220, num(node.height, REPO_DEFAULT.h)),
+        dragHandle: '.card-drag',
+        data: { kind: 'repo', tab, repo: data.repo, name: str(data.name, data.repo || 'project'), ...layerOf(data) },
       })
     } else if (data.kind === 'web' && node.type === 'link' && typeof node.url === 'string') {
       const urls = [node.url, ...(Array.isArray(data.tabs) ? data.tabs.filter((t): t is string => typeof t === 'string') : [])].slice(0, 8)
@@ -598,7 +634,22 @@ export function toCanvas(board: Board): Json {
       }
     }
     if (isCode(node)) {
-      return { id: node.id, type: 'file', file: node.data.file, ...geometry, orch: { kind: 'code', tab: node.data.tab, ...layerOf(node.data) } }
+      return {
+        id: node.id,
+        type: 'file',
+        file: node.data.file,
+        ...geometry,
+        orch: { kind: 'code', tab: node.data.tab, ...(node.data.repo !== undefined ? { repo: node.data.repo } : {}), ...layerOf(node.data) },
+      }
+    }
+    if (isRepo(node)) {
+      return {
+        id: node.id,
+        type: 'text',
+        text: `# ${node.data.name}`,
+        ...geometry,
+        orch: { kind: 'repo', tab: node.data.tab, repo: node.data.repo, name: node.data.name, ...layerOf(node.data) },
+      }
     }
     if (isWeb(node)) {
       const [first, ...rest] = node.data.urls

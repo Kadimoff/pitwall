@@ -23,6 +23,7 @@ import { dropUnsaved, keepUnsaved, takeUnsaved } from './unsaved'
 import {
   CARD_H,
   CARD_W,
+  GAP,
   ORCH_H,
   ORCH_W,
   absolute,
@@ -39,6 +40,9 @@ import {
   isCode,
   CODE_DEFAULT,
   type CodeNode,
+  isRepo,
+  REPO_DEFAULT,
+  type RepoNode,
   WEB_DEFAULT,
   type WebNode,
   isNote,
@@ -103,8 +107,9 @@ import { requestRename } from './rename'
 import { useTheme } from './theme'
 import { Refused, useDesk } from './desk'
 import { mainAgent, setMainAgent } from './mainAgent'
-import { cardNamed, describeBoard, hubsOf, mainBrief, mayTalk, stateOf, TEAM_GAP, teamLayout, tidyTeams, type Layout } from './team'
+import { cardNamed, describeBoard, hubsOf, mainBrief, mayTalk, reposWiredTo, stateOf, TEAM_GAP, teamLayout, tidyTeams, type Layout } from './team'
 import { CodeCard } from './components/CodeCard'
+import { RepoCard, RepoCardContext, type RepoCardApi } from './components/RepoCard'
 import { FilesPanel } from './components/FilesPanel'
 import { describeSet } from './components/Composer'
 import { WebCard, focusAddressOnMount } from './components/WebCard'
@@ -134,7 +139,7 @@ import { RunnerBehind } from './components/RunnerBehind'
 const GROUP_NAME = L('Qrup', 'Group')
 const ORCH_NAME = L('Orkestrator', 'Orchestrator')
 
-const nodeTypes = { terminal: TerminalCard, orchestrator: OrchestratorCard, group: GroupFrame, note: NoteCard, ink: InkCard, image: ImageCard, web: WebCard, code: CodeCard }
+const nodeTypes = { terminal: TerminalCard, orchestrator: OrchestratorCard, group: GroupFrame, note: NoteCard, ink: InkCard, image: ImageCard, web: WebCard, code: CodeCard, repo: RepoCard }
 const edgeTypes = { wire: WireEdge, arrow: ArrowEdge }
 
 const POLL_MS = 1500
@@ -1567,7 +1572,13 @@ function BoardScreen() {
   const isValidConnection = useCallback(
     (connection: Connection | Wire) => {
       const [a, z] = ends(connection)
-      return !!a && !!z && a.id !== z.id && isOrchestrator(a) !== isOrchestrator(z) && a.data.tab === z.data.tab
+      if (!a || !z || a.id === z.id || a.data.tab !== z.data.tab) return false
+      // A repo card (D-024): from an agent or an orchestrator.
+      if (isRepo(a) || isRepo(z)) {
+        const other = isRepo(a) ? z : a
+        return isTerminal(other) || isOrchestrator(other)
+      }
+      return isOrchestrator(a) !== isOrchestrator(z)
     },
     [ends],
   )
@@ -1576,6 +1587,25 @@ function BoardScreen() {
     (connection: Connection) => {
       const [a, z] = ends(connection)
       if (!a || !z) return
+      // A repo card (D-024): the agent or orchestrator is the wire's source, the repo its target.
+      if (isRepo(a) || isRepo(z)) {
+        const repoFirst = isRepo(a)
+        const [hub, repo] = repoFirst ? [z, a] : [a, z]
+        if (isRepo(hub) || !(isTerminal(hub) || isOrchestrator(hub))) {
+          toast(L('Repo kartına xətt agentdən və ya orkestratordan çəkilir', 'A wire goes to a repo card from an agent or an orchestrator'), 'info')
+          return
+        }
+        const wire: Wire = {
+          id: newId('e'),
+          type: 'wire',
+          source: hub.id,
+          target: repo.id,
+          sourceHandle: (repoFirst ? connection.targetHandle : connection.sourceHandle) ?? 'r',
+          targetHandle: (repoFirst ? connection.sourceHandle : connection.targetHandle) ?? 'l',
+        }
+        update((b) => (b.edges.some((e) => isWire(e) && ((e.source === hub.id && e.target === repo.id) || (e.source === repo.id && e.target === hub.id))) ? b : { ...b, edges: [...b.edges, wire] }))
+        return
+      }
       const flipped = !isOrchestrator(a)
       const [hub, card] = flipped ? [z, a] : [a, z]
       if (!isOrchestrator(hub) || isOrchestrator(card)) {
@@ -2523,6 +2553,69 @@ function BoardScreen() {
     [update, reveal],
   )
 
+  /**
+   * A workspace's repo on the board (D-024), in a free spot; the card already
+   * there is shown instead of a second one. `repo` is empty for the
+   * workspace's project, else the name of one of its other repos.
+   */
+  const addRepoCard = useCallback(
+    (tab: string, repo: string, at?: { x: number; y: number }): RepoNode | null => {
+      const b = boardRef.current
+      const there = b.nodes.find((n): n is RepoNode => isRepo(n) && n.data.tab === tab && n.data.repo === repo)
+      if (there) {
+        if (tab === b.meta.active) reveal(there.id)
+        return there
+      }
+      const t = b.meta.tabs.find((x) => x.id === tab)
+      const address = repo ? t?.repos?.find((r) => r.name === repo)?.repo : t?.project?.repo
+      if (!address) return null
+      const node: RepoNode = {
+        id: newId('r'),
+        type: 'repo',
+        position: at ?? freeSlot(blocks(b.nodes, tab), REPO_DEFAULT.w, REPO_DEFAULT.h),
+        width: REPO_DEFAULT.w,
+        height: REPO_DEFAULT.h,
+        dragHandle: '.card-drag',
+        data: { kind: 'repo', tab, repo, name: repo || repoName(address) },
+      }
+      update((x) => ({ ...x, nodes: [...x.nodes, node] }))
+      if (tab === b.meta.active) reveal(node.id)
+      return node
+    },
+    [update, reveal],
+  )
+
+  /** A file of a repo card's clone, pinned as a code card beside the repo card (D-024). */
+  const pinRepoFile = useCallback(
+    (cardId: string, path: string) => {
+      const b = boardRef.current
+      const card = b.nodes.find((n): n is RepoNode => n.id === cardId && isRepo(n))
+      if (!card) return
+      const tab = card.data.tab
+      const there = b.nodes.find((n): n is CodeNode => isCode(n) && n.data.tab === tab && n.data.repo === card.data.repo && n.data.file === path)
+      if (there) {
+        reveal(there.id)
+        return
+      }
+      const r = rectOf(card, b.nodes)
+      const beside = { x: snap(r.x + r.w + GAP), y: snap(r.y) }
+      const taken = blocks(b.nodes, tab)
+      const clear = !taken.some((o) => beside.x < o.x + o.w && beside.x + CODE_DEFAULT.w > o.x && beside.y < o.y + o.h && beside.y + CODE_DEFAULT.h > o.y)
+      const node: CodeNode = {
+        id: newId('c'),
+        type: 'code',
+        position: clear ? beside : freeSlot(taken, CODE_DEFAULT.w, CODE_DEFAULT.h),
+        width: CODE_DEFAULT.w,
+        height: CODE_DEFAULT.h,
+        dragHandle: '.card-drag',
+        data: { kind: 'code', tab, name: path.split('/').pop() ?? path, file: path, repo: card.data.repo },
+      }
+      update((x) => ({ ...x, nodes: [...x.nodes, node] }))
+      reveal(node.id)
+    },
+    [update, reveal],
+  )
+
   const paused = useMemo(() => new Set(board.meta.paused), [board.meta.paused])
 
   const canWrite = useCallback(
@@ -2646,6 +2739,22 @@ function BoardScreen() {
   // Root or an admin shares a workspace with a person, or stops (T-163).
   // A workspace's shared project (D-020, T-167): its repo, and each person's folder for it.
   const [projectTab, setProjectTab] = useState<string | null>(null)
+
+  // What repo cards need beside the board API (D-024).
+  const repoCardApi = useMemo<RepoCardApi>(
+    () => ({
+      repoOf: (tabId, repo) => {
+        const tab = board.meta.tabs.find((t) => t.id === tabId)
+        if (!tab) return undefined
+        if (!repo) return tab.project?.repo ? { address: tab.project.repo, branch: tab.project.branch, folder: tab.folders?.[me.name] } : undefined
+        const other = tab.repos?.find((r) => r.name === repo)
+        return other ? { address: other.repo, branch: other.branch, folder: other.folders?.[me.name] } : undefined
+      },
+      pinFile: pinRepoFile,
+      openProject: (tabId) => setProjectTab(tabId),
+    }),
+    [board.meta.tabs, me.name, pinRepoFile],
+  )
   const setTabProject = useCallback(
     (id: string, project: TabProject | null) =>
       update((b) => ({ ...b, meta: { ...b.meta, tabs: b.meta.tabs.map((t) => (t.id === id ? { ...t, project } : t)) } })),
@@ -2660,20 +2769,26 @@ function BoardScreen() {
   // Root links a repo from the GitHub panel to the open workspace (D-023): its
   // project if it has none, else one of its other repos (T-190).
   const canGithub = me.mode !== 'server' || me.role === 'root'
+  /**
+   * Links a GitHub repo to the open workspace: as its project if it has none,
+   * else as another repo. Says which of the workspace's repos it is now
+   * (empty: the project; else its name), or null without a workspace.
+   */
   const linkRepo = useCallback(
-    (fullName: string) => {
+    (fullName: string, quiet = false): string | null => {
       const tab = boardRef.current.meta.tabs.find((t) => t.id === boardRef.current.meta.active)
-      if (!tab) return
+      if (!tab) return null
       const address = `git@github.com:${fullName}.git`
       const same = (repo?: string) => !!repo && repo.toLowerCase().replace(/\.git$/, '').endsWith(fullName.toLowerCase())
-      if (same(tab.project?.repo) || (tab.repos ?? []).some((r) => same(r.repo))) {
-        toast(L(`${fullName} artıq «${tab.name}» workspace-inə bağlıdır`, `${fullName} is already linked to «${tab.name}»`), 'info')
-        return
+      const linked = same(tab.project?.repo) ? '' : (tab.repos ?? []).find((r) => same(r.repo))?.name
+      if (linked !== undefined) {
+        if (!quiet) toast(L(`${fullName} artıq «${tab.name}» workspace-inə bağlıdır`, `${fullName} is already linked to «${tab.name}»`), 'info')
+        return linked
       }
       if (!tab.project?.repo) {
         setTabProject(tab.id, { repo: address })
         toast(L(`${fullName} «${tab.name}»-in layihəsi oldu: layihə panelində qovluğunu klonla`, `${fullName} is now «${tab.name}»'s project: clone your folder in the project panel`), 'info')
-        return
+        return ''
       }
       const taken = new Set((tab.repos ?? []).map((r) => r.name.toLowerCase()))
       const base = repoName(address).replace(/^\.+/, '').slice(0, 36) || 'repo'
@@ -2681,8 +2796,18 @@ function BoardScreen() {
       for (let i = 2; taken.has(name.toLowerCase()); i += 1) name = `${base}-${i}`
       setTabRepos(tab.id, [...(tab.repos ?? []), { name, repo: address }])
       toast(L(`${fullName} «${tab.name}»-ə əlavə repo kimi bağlandı (${name})`, `${fullName} is linked to «${tab.name}» as another repo (${name})`), 'info')
+      return name
     },
     [setTabProject, setTabRepos, toast],
+  )
+
+  /** «Kanvaya qoy» in the GitHub panel (D-024): the repo is linked to the open workspace, and its card put on the board. */
+  const placeRepo = useCallback(
+    (fullName: string) => {
+      const key = linkRepo(fullName, true)
+      if (key !== null) addRepoCard(boardRef.current.meta.active, key)
+    },
+    [linkRepo, addRepoCard],
   )
   const setTabRepoFolder = useCallback(
     (id: string, name: string, path: string | null) =>
@@ -3535,11 +3660,24 @@ function BoardScreen() {
       }
       const startable = () => agentIds().map(agentOf).filter((a) => a.found)
       const leadYolo = !!caller.data.main || !!(caller.data.session && sessionsRef.current.get(caller.data.session)?.yolo)
+      // Repo cards wired to the caller or its team (D-024), with this person's folder of each.
+      const person = meRef.current
+      const wiredRepos = reposWiredTo(caller.id, b.nodes, b.edges).map((card) => {
+        const t = b.meta.tabs.find((x) => x.id === card.data.tab)
+        const other = card.data.repo ? t?.repos?.find((x) => x.name === card.data.repo) : undefined
+        return {
+          card,
+          name: card.data.name,
+          address: (card.data.repo ? other?.repo : t?.project?.repo) ?? '',
+          branch: card.data.repo ? other?.branch : t?.project?.branch,
+          folder: person.mode === 'server' ? (card.data.repo ? other?.folders?.[person.name] : t?.folders?.[person.name]) : undefined,
+        }
+      })
       if (caller.data.main && tab === b.meta.active) noteMainTool()
 
       switch (ask.tool) {
         case 'board_status':
-          return describeBoard({ me: caller, nodes: b.nodes, edges: b.edges, tabName, sessions: sessionsRef.current, startable: startable(), yolo: yoloRef.current, leadYolo })
+          return describeBoard({ me: caller, nodes: b.nodes, edges: b.edges, tabName, sessions: sessionsRef.current, startable: startable(), yolo: yoloRef.current, leadYolo, repos: wiredRepos })
 
         case 'resolve': {
           const card = target('name')
@@ -3557,6 +3695,22 @@ function BoardScreen() {
           const allowed = yoloRef.current || leadYolo
           const wantYolo = typeof args.yolo === 'boolean' ? args.yolo : allowed
           const yolo = wantYolo && allowed && entry.yolo
+          // Which repo's folder it starts in (D-024): the one named, else the one wired, else the project.
+          const asked = text('repo', 80)
+          const fold = (x: string) => x.trim().toLowerCase()
+          const into = asked
+            ? wiredRepos.find((r) => fold(r.name) === fold(asked) || fold(r.card.data.repo) === fold(asked) || (!r.card.data.repo && fold(repoName(r.address)) === fold(asked)))
+            : wiredRepos.length === 1
+              ? wiredRepos[0]
+              : undefined
+          if (asked && !into)
+            throw new Refused(
+              wiredRepos.length
+                ? `no repo card «${asked}» is wired to you; wired: ${wiredRepos.map((r) => `«${r.name}»`).join(', ')}`
+                : `no repo card is wired to you: the person wires one to you on the board (board_status lists them)`,
+            )
+          if (into && person.mode === 'server' && !into.folder)
+            throw new Refused(`«${into.name}» has no folder on this computer yet: the person clones it in the project panel, then you can start agents in it`)
           let hub = hubsOf(caller.id, b.nodes, b.edges)[0]
           if (!hub) {
             const at = rectOf(caller, b.nodes)
@@ -3565,7 +3719,7 @@ function BoardScreen() {
             hub = addOrchestrator({ x: snap(at.x + at.w + TEAM_GAP), y: snap(at.y + at.h / 2 - ORCH_H / 2) }, tab, name)
             addWire(hub.id, caller.id, 'l', 'r')
           }
-          const card = await spawn(agent, undefined, { tab, name: text('name', 40) || entry.label, lead: caller.id, yolo, quiet: true })
+          const card = await spawn(agent, undefined, { tab, name: text('name', 40) || entry.label, lead: caller.id, yolo, quiet: true, ...(into?.card.data.repo ? { repo: into.card.data.repo } : {}) })
           if (!card) throw new Refused(`${entry.label} did not start`)
           if (caller.data.main && tab === b.meta.active) noteMainSpawn(card.id)
           addWire(hub.id, card.id, 'r', 'l')
@@ -3581,7 +3735,7 @@ function BoardScreen() {
             prompt ? 'Your prompt is typed in once it is ready.' : 'Give it work with send_message.',
             wantYolo && !yolo ? (allowed ? `${entry.label} has no yolo flag, so it may ask before acting.` : 'YOLO is off at the board, so it asks before acting; its questions come to you.') : '',
           ]
-          return `Started «${card.data.name}» (${entry.label}${yolo ? ', no permission prompts' : ''}), wired to orchestrator «${hub.data.name}». ${notes.join(' ')}`.trim()
+          return `Started «${card.data.name}» (${entry.label}${yolo ? ', no permission prompts' : ''})${into ? ` in «${into.name}»${into.folder ? ` (${into.folder})` : ''}` : ''}, wired to orchestrator «${hub.data.name}». ${notes.join(' ')}`.trim()
         }
 
         case 'stop_agent': {
@@ -3868,6 +4022,7 @@ function BoardScreen() {
 
   return (
     <BoardApiContext.Provider value={boardApi}>
+      <RepoCardContext.Provider value={repoCardApi}>
       <ThreadWatcher cards={shape.terminals} sessions={sessions} sessionsKnown={sessionsKnown} paused={paused} />
       <div className={`app${placing ? ' is-placing' : ''}${linking ? ' is-linking' : ''}`}>
         {home && <HomeScreen listing={repos} serverMode={me.mode === 'server'} onOpen={openRepo} onClose={closeRepo} onBack={() => setHome(false)} />}
@@ -3880,6 +4035,11 @@ function BoardScreen() {
             onFolder={(path) => setTabFolder(projectTab, path)}
             onRepos={(repos) => setTabRepos(projectTab, repos)}
             onRepoFolder={(name, path) => setTabRepoFolder(projectTab, name, path)}
+            onCard={(repo) => {
+              const tab = projectTab
+              setProjectTab(null)
+              addRepoCard(tab, repo)
+            }}
             onClose={() => setProjectTab(null)}
           />
         )}
@@ -4133,7 +4293,9 @@ function BoardScreen() {
           {side === 'files' && <FilesPanel focus={filesFocus} onPin={pinFile} onClose={closeSide} />}
           {side === 'docs' && <DocsPanel onClose={closeSide} onPush={pushFacts} />}
           {side === 'notes' && <NotesPanel workspace={active} name={activeTab?.name ?? active} onClose={closeSide} />}
-          {side === 'github' && canGithub && <GithubPanel onClose={closeSide} onLink={me.mode === 'server' ? linkRepo : null} workspace={activeTab?.name ?? active} />}
+          {side === 'github' && canGithub && (
+            <GithubPanel onClose={closeSide} onLink={me.mode === 'server' ? (name) => void linkRepo(name) : null} onPlace={me.mode === 'server' ? placeRepo : null} workspace={activeTab?.name ?? active} />
+          )}
           {tasksOpen && (
             <TasksPanel
               state={tasks}
@@ -4259,6 +4421,7 @@ function BoardScreen() {
             })()}
         </main>
       </div>
+      </RepoCardContext.Provider>
     </BoardApiContext.Provider>
   )
 }
