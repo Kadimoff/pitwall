@@ -24,16 +24,9 @@ await scenario(
       await until(`sent «${text}»`, async () => (await bar.inputValue()) === '')
     }
 
-    await page.getByTestId('empty').waitFor()
-    await kitty.waitFor()
-    const box = await kitty.boundingBox()
-    if (!box || box.width < 32 || box.width > 48) fail(`unexpected kitty size: ${JSON.stringify(box)}`)
-    const hasCustom = await page.evaluate(() => !!customElements.get('kitty-2d') && !!document.querySelector('[data-testid="kitty"] kitty-2d')?.shadowRoot)
-    if (!hasCustom) fail('kitty-2d custom element or shadowRoot missing')
-    if ((await state()) !== 'sleep' || (await label()) !== 'Main: yatır') fail(`empty board kitty: ${await state()} / ${await label()}`)
-    step('Main yoxdur → Kitty sleep (Main: yatır)')
-
-    let holdOutput = true
+    // Terminal output can be held back to see the loading screen. The route
+    // takes only sockets of a page loaded after it, so it comes first, then a reload.
+    let holdOutput = false
     const flushers = []
     await page.routeWebSocket(/\/ws\/term/, (ws) => {
       const server = ws.connectToServer()
@@ -51,7 +44,18 @@ await scenario(
       ws.onClose(() => server.close())
       server.onClose((detail) => ws.close(detail))
     })
+    await page.reload()
 
+    await page.getByTestId('empty').waitFor()
+    await kitty.waitFor()
+    const box = await kitty.boundingBox()
+    if (!box || box.width < 32 || box.width > 48) fail(`unexpected kitty size: ${JSON.stringify(box)}`)
+    const hasCustom = await page.evaluate(() => !!customElements.get('kitty-2d') && !!document.querySelector('[data-testid="kitty"] kitty-2d')?.shadowRoot)
+    if (!hasCustom) fail('kitty-2d custom element or shadowRoot missing')
+    if ((await state()) !== 'sleep' || (await label()) !== 'Main: yatır') fail(`empty board kitty: ${await state()} / ${await label()}`)
+    step('Main yoxdur → Kitty sleep (Main: yatır)')
+
+    holdOutput = true
     await bar.fill('Bir neçə agent yarat')
     await bar.press('Enter')
     const mainCard = card('Main')

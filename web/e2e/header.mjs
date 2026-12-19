@@ -20,7 +20,7 @@ await scenario('header', Number(process.env.ORCH_E2E_PORT ?? 7781), async ({ pag
   await first.getByTestId('agent-switch').click()
   const list = first.getByTestId('agent-list')
   await list.waitFor()
-  if ((await list.locator('[role="menuitem"]').count()) !== 4) fail('the menu does not list four agents')
+  if ((await list.locator('[role="menuitem"]').count()) !== 5) fail('the menu does not list the shell and four agents')
   if (!(await list.getByTestId('agent-pick-shell').getAttribute('class'))?.includes('is-current')) fail('the current agent is not marked')
   await sleep(200)
   await shot('1-menu.png')
