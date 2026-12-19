@@ -123,6 +123,7 @@ import { WireEdge } from './components/WireEdge'
 import { signature as taskSignature } from './tasks'
 import { setBoardZoom } from './zoomFix'
 import { L, lang } from './i18n'
+import { useNewVersion } from './fresh'
 
 /** Default names of new nodes, in the interface's language. */
 const GROUP_NAME = L('Qrup', 'Group')
@@ -3529,6 +3530,8 @@ function BoardScreen() {
     [addOrchestrator, addWeb, addWire, applyLayout, close, reveal, spawn, toast, typeInto, typeWhenReady],
   )
   useDesk(handleAsk, phase === 'ready')
+  // After a deploy, a tab left open offers to reload (T-182).
+  const newVersion = useNewVersion()
 
   // A worker waiting for an answer (a question, a permission) is reported to its lead once.
   const reported = useRef(new Set<string>())
@@ -4084,6 +4087,11 @@ function BoardScreen() {
             </div>
           )}
           <Toasts toasts={toasts} onDismiss={(id) => setToasts((list) => list.filter((t) => t.id !== id))} />
+          {newVersion && (
+            <button type="button" className="new-version" onClick={() => window.location.reload()} data-testid="new-version">
+              {L('Pitwall yeniləndi · Yenilə', 'Pitwall was updated · Reload')}
+            </button>
+          )}
           {menu?.kind === 'pane' && (
             <RadialMenu
               x={menu.x}

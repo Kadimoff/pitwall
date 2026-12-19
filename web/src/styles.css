@@ -9870,3 +9870,26 @@ input[data-bump] {
     animation: none;
   }
 }
+
+/* «Pitwall was updated · Reload» (T-182): out of the way, bottom left, above the canvas. */
+.new-version {
+  position: fixed;
+  left: 16px;
+  bottom: 28px;
+  z-index: 60;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent, #f97316);
+  background: var(--surface, #17171b);
+  color: var(--text, #f4f4f5);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+}
+
+.new-version:hover {
+  background: var(--accent, #f97316);
+  color: #fff;
+}
+
