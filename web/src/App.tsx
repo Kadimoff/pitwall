@@ -3141,6 +3141,16 @@ function BoardScreen() {
       const question = questions.find((q) => q.id === id)
       if (!question) return
       const card = boardRef.current.nodes.find((n) => n.id === question.card)
+      // Just opened, the page may not know its sessions yet (T-176): ask the server once.
+      if (card && isTerminal(card) && card.data.session && !sessionsRef.current.has(card.data.session)) {
+        const list = await api.sessions().catch(() => null)
+        const info = list?.find((s) => s.id === card.data.session)
+        if (info) {
+          // The ref at once (isLive reads it below), the state for the next render.
+          sessionsRef.current = new Map(sessionsRef.current).set(info.id, info)
+          setSessions((map) => new Map(map).set(info.id, info))
+        }
+      }
       if (!card || !isTerminal(card) || !isLive(card.data.session)) {
         toast(L(`«${question.name}» artıq işləmir: cavab çatmadı.`, `«${question.name}» is no longer running: the answer did not reach it.`))
         return
