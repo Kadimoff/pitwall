@@ -166,6 +166,10 @@ pub struct Meta {
     /// The board workspace (tab id) the task belongs to; none: any.
     #[serde(default, deserialize_with = "blank_as_none")]
     pub workspace: Option<String>,
+    /// The agent that checked the work in review and found it good, where
+    /// the last word is a person's (server mode, D-021).
+    #[serde(default, deserialize_with = "blank_as_none")]
+    pub reviewed_by: Option<String>,
 }
 
 impl Meta {
@@ -243,6 +247,7 @@ mod tests {
             updated: "2026-12-14".into(),
             tags: vec![],
             workspace: None,
+            reviewed_by: None,
         };
         assert_eq!(meta.line(), "T-003 todo frontend agy — Terminal node");
         meta.owner = None;

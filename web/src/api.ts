@@ -112,6 +112,8 @@ export type TaskMeta = {
   tags: string[]
   /** The board workspace (tab id) it belongs to; none: any (T-048). */
   workspace?: string | null
+  /** The agent that checked the work in review, where root or an admin has the last word (D-021). */
+  reviewed_by?: string | null
 }
 
 /** `off`: the server has no task folder (older servers answer 404 instead). */

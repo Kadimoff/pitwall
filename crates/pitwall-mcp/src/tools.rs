@@ -414,7 +414,7 @@ impl TaskTools {
     }
 
     #[tool(
-        description = "Review a task in review: approve (done) or reject (back to todo, with a note on what is missing). Not your own work.",
+        description = "Review a task in review: approve (done; on the team server it is marked checked and a person approves it) or reject (back to todo, with a note on what is missing). Not your own work.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn review_task(&self, Caller(agent): Caller, Parameters(args): Parameters<ReviewTaskArgs>) -> ToolResult {
@@ -428,6 +428,10 @@ impl TaskTools {
         let actor = agent.actor();
         let task = blocking(move || vault.review(&actor, &args.id, verdict)).await?;
         tracing::info!(agent = %agent.name, id = %task.meta.id, status = %task.meta.status, "task reviewed");
+        if task.meta.status == Status::Review {
+            // Approved, where the last word is a person's (D-021).
+            return Ok(format!("{}\nMarked checked by you; the last word is a person's: root or an admin approves it on the board.", task.meta.line()));
+        }
         Ok(task.meta.line())
     }
 

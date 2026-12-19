@@ -4025,7 +4025,12 @@ function BoardScreen() {
                 pollTasks.current()
                 toast(approved ? L(`${id} qəbul edildi`, `${id} approved`) : L(`${id} geri qaytarıldı`, `${id} sent back`), 'info')
               }}
-              canCancel={me.mode !== 'server' || me.role === 'root' || me.role === 'admin'}
+              canDecide={me.mode !== 'server' || me.role === 'root' || me.role === 'admin'}
+              onApprovedMany={(approved, failed) => {
+                pollTasks.current()
+                if (approved.length > 0) toast(L(`${approved.length} tapşırıq qəbul edildi`, `${approved.length} ${approved.length === 1 ? 'task' : 'tasks'} approved`), 'info')
+                if (failed.length > 0) toast(L(`Qəbul olunmadı: ${failed.join('; ')}`, `Not approved: ${failed.join('; ')}`), 'error')
+              }}
               onCancelled={(id) => {
                 pollTasks.current()
                 toast(L(`${id} ləğv edildi`, `${id} cancelled`), 'info')

@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::doc::{TaskDoc, yaml_id_list, yaml_quoted_list, yaml_str};
@@ -84,6 +85,9 @@ pub struct Vault {
     write_lock: Mutex<()>,
     /// Local date and time, `YYYY-MM-DD HH:MM`.
     now: Clock,
+    /// Whether only a person moves a task to done: an agent's approval then
+    /// marks the task checked and leaves it in review (server mode, D-021).
+    person_approves: AtomicBool,
 }
 
 impl Vault {
@@ -98,7 +102,20 @@ impl Vault {
             journal: None,
             write_lock: Mutex::new(()),
             now: Box::new(|| jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M").to_string()),
+            person_approves: AtomicBool::new(false),
         })
+    }
+
+    /// Leaves the last word on work in review to a person: an agent that
+    /// approves marks the task checked (`reviewed_by`) and it stays in
+    /// review until root or an admin approves it. The team server turns this
+    /// on (D-021); locally an agent's approval still moves a task to done.
+    pub fn require_person_to_approve(&self, on: bool) {
+        self.person_approves.store(on, Ordering::Relaxed);
+    }
+
+    pub fn person_approves(&self) -> bool {
+        self.person_approves.load(Ordering::Relaxed)
     }
 
     /// Replaces the source of today's date (`YYYY-MM-DD`), e.g. in tests. The
@@ -283,6 +300,14 @@ impl Vault {
         let today = self.today();
         let who = actor.label();
         match verdict {
+            Verdict::Approve { note } if self.person_approves() && *actor != Actor::Human => {
+                task.doc.set_key("reviewed_by", who);
+                let note = note.map(|n| format!(" — {}", one_line(&n))).unwrap_or_default();
+                task.doc.append_to_section(
+                    REVIEW_SECTION,
+                    &format!("- {today} · {who}: yoxladı, qəbulu insanındır{note}"),
+                );
+            }
             Verdict::Approve { note } => {
                 task.doc.set_key("status", Status::Done.as_str());
                 let note = note.map(|n| format!(" — {}", one_line(&n))).unwrap_or_default();
@@ -292,6 +317,10 @@ impl Vault {
             Verdict::Reject { reason } => {
                 task.doc.set_key("status", Status::Todo.as_str());
                 task.doc.set_key("claimed_by", "");
+                // A new round: an earlier agent's check no longer stands.
+                if task.meta.reviewed_by.is_some() {
+                    task.doc.set_key("reviewed_by", "");
+                }
                 let reason = one_line(&reason);
                 task.doc
                     .append_to_section(REVIEW_SECTION, &format!("- {today} · {who}: rədd edildi — {reason}"));
@@ -662,6 +691,50 @@ mod tests {
             workspace: None,
         };
         vault.create(&planner, new).unwrap().meta.id
+    }
+
+    #[test]
+    fn where_a_person_has_the_last_word_an_agents_approval_marks_the_task_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        vault.require_person_to_approve(true);
+        let worker = Actor::agent("claude", [Role::Backend]);
+        let agy = Actor::agent("agy", [Role::Reviewer]);
+        let codex = Actor::agent("codex", [Role::Reviewer]);
+
+        let id = task(&vault, "work", None);
+        vault.claim(&worker, &id).unwrap();
+        vault.finish(&worker, &id, "done", &[1]).unwrap();
+        // The worker still cannot approve its own work.
+        assert!(matches!(vault.review(&worker, &id, Verdict::Approve { note: None }), Err(Error::Forbidden(_))));
+
+        let checked = vault.review(&agy, &id, Verdict::Approve { note: Some("tests pass".into()) }).unwrap();
+        assert_eq!(checked.meta.status, Status::Review, "an agent's approval leaves it in review");
+        assert_eq!(checked.meta.reviewed_by.as_deref(), Some("agy"));
+        assert!(checked.section("Review").unwrap().contains("agy: yoxladı, qəbulu insanındır — tests pass"));
+        assert_eq!(vault.get(&id).unwrap().meta.reviewed_by.as_deref(), Some("agy"), "it reads back");
+
+        // A rejection still sends it back, and the check goes with it.
+        let back = vault.review(&codex, &id, Verdict::Reject { reason: "no docs".into() }).unwrap();
+        assert_eq!(back.meta.status, Status::Todo);
+        assert_eq!(back.meta.reviewed_by, None);
+
+        vault.claim(&worker, &id).unwrap();
+        vault.finish(&worker, &id, "docs too", &[]).unwrap();
+        vault.review(&agy, &id, Verdict::Approve { note: None }).unwrap();
+        // The person's approval moves it to done.
+        let done = vault.review(&Actor::Human, &id, Verdict::Approve { note: None }).unwrap();
+        assert_eq!(done.meta.status, Status::Done);
+
+        // Without the rule (local mode) an agent's approval is the last word, as before.
+        vault.require_person_to_approve(false);
+        let other = task(&vault, "other", None);
+        vault.claim(&worker, &other).unwrap();
+        vault.finish(&worker, &other, "done", &[]).unwrap();
+        let approved = vault.review(&agy, &other, Verdict::Approve { note: None }).unwrap();
+        assert_eq!(approved.meta.status, Status::Done);
+        assert_eq!(approved.meta.reviewed_by, None);
+        assert!(!approved.text().contains("reviewed_by"), "the file gains no key it does not need");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Ban, Check, Clock3, Copy, ListChecks, Send, Undo2, X } from 'lucide-react'
+import { ArrowLeft, Ban, Check, CheckCheck, Clock3, Copy, ListChecks, Send, ShieldCheck, Undo2, X } from 'lucide-react'
 import { agentOf, knownAgent } from '../agents'
 import { api, describe, type TaskMeta, type TaskText } from '../api'
 import type { TerminalNode } from '../board'
@@ -47,6 +47,11 @@ function TaskCard({ task, all, changed, onOpen, elsewhere }: { task: TaskMeta; a
         )}
       </span>
       <span className="task-title">{task.title}</span>
+      {task.status === 'review' && task.reviewed_by && (
+        <span className="task-checked" title={L(`${task.reviewed_by} yoxlayıb qəbul etməyi təklif edir; son söz sənindir`, `${task.reviewed_by} checked it and suggests approving; the last word is yours`)} data-testid="task-checked">
+          <ShieldCheck size={11} /> {L(`${task.reviewed_by} yoxladı`, `checked by ${task.reviewed_by}`)}
+        </span>
+      )}
       {(worker || waits.length > 0) && (
         <span className="task-card-foot">
           {worker && <Who name={worker} />}
@@ -147,7 +152,7 @@ function Detail({
   onBack,
   onGive,
   onDecided,
-  canCancel,
+  canDecide,
   onCancelled,
 }: {
   id: string
@@ -157,7 +162,7 @@ function Detail({
   onBack: () => void
   onGive: (card: TerminalNode, text: string) => Promise<boolean>
   onDecided: (id: string, approved: boolean) => void
-  canCancel: boolean
+  canDecide: boolean
   onCancelled: (id: string) => void
 }) {
   const [task, setTask] = useState<TaskText | null>(null)
@@ -261,7 +266,7 @@ function Detail({
       <div className="task-text">
         {task ? <Markdown text={body(task.text)} /> : error ? <p className="task-error">{error}</p> : <p className="task-muted">{L('Yüklənir…', 'Loading…')}</p>}
       </div>
-      {meta?.status === 'review' && task && (
+      {canDecide && meta?.status === 'review' && task && (
         <Decide
           id={id}
           onDone={(updated, approved) => {
@@ -270,7 +275,7 @@ function Detail({
           }}
         />
       )}
-      {canCancel && meta && !settled(meta.status) && task && (
+      {canDecide && meta && !settled(meta.status) && task && (
         <CancelTask
           id={id}
           onDone={(updated) => {
@@ -471,15 +476,18 @@ export function TasksPanel({
   onClose,
   onGive,
   onDecided,
-  canCancel,
+  onApprovedMany,
+  canDecide,
   onCancelled,
   tab,
   tabs,
 }: {
   state: TasksState
-  /** Whether the person may cancel tasks: in server mode root and admins only. */
-  canCancel: boolean
+  /** Whether the person decides on tasks (approve, reject, cancel): in server mode root and admins only. */
+  canDecide: boolean
   onCancelled: (id: string) => void
+  /** Several tasks approved at once: which went through, and which did not (with why). */
+  onApprovedMany: (approved: string[], failed: string[]) => void
   /** The workspace on screen, and every workspace's name. */
   tab: string
   tabs: readonly { id: string; name: string }[]
@@ -531,6 +539,43 @@ export function TasksPanel({
   const wsName = (t: TaskMeta) => (t.workspace && t.workspace !== tab ? (tabs.find((x) => x.id === t.workspace)?.name ?? L('silinmiş workspace', 'deleted workspace')) : null)
   const active = shown.filter((t) => t.status === 'in_progress').length
   const cancelled = shown.filter((t) => t.status === 'cancelled')
+
+  // Several tasks in review approved with one click (D-021).
+  const inReview = shown.filter((t) => t.status === 'review').map((t) => t.id)
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const [approving, setApproving] = useState(false)
+  const reviewKey = inReview.join()
+  useEffect(() => {
+    // A task that left review (approved elsewhere, sent back) is no longer picked.
+    setPicked((now) => {
+      const kept = [...now].filter((id) => inReview.includes(id))
+      return kept.length === now.size ? now : new Set(kept)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the ids in review
+  }, [reviewKey])
+  const pick = (id: string, on: boolean) =>
+    setPicked((now) => {
+      const next = new Set(now)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  const approvePicked = async () => {
+    setApproving(true)
+    const approved: string[] = []
+    const failed: string[] = []
+    for (const id of [...picked].sort()) {
+      try {
+        await api.review(id, { verdict: 'approve' })
+        approved.push(id)
+      } catch (err) {
+        failed.push(`${id}: ${describe(err)}`)
+      }
+    }
+    setApproving(false)
+    setPicked(new Set())
+    onApprovedMany(approved, failed)
+  }
 
   // The panel's width, dragged from its left edge and remembered (S-109); until then as wide as the screen allows, up to 780.
   const { panelRef, style: widthStyle, handle } = usePanelWidth<HTMLElement>('orch.tasksWidth', 520, () => Math.min(780, Math.max(520, window.innerWidth - 360)), 'tasks-resize')
@@ -594,7 +639,7 @@ export function TasksPanel({
             <CopyButton text={L('Bu layihə üçün tapşırıqlar yarat', 'Make tasks for this project')} label={L('Əmri kopyala', 'Copy the command')} />
           </div>
         ) : open ? (
-          <Detail id={open} all={tasks} terminals={terminals} isLive={isLive} onBack={() => setOpen(null)} onGive={onGive} onDecided={onDecided} canCancel={canCancel} onCancelled={onCancelled} />
+          <Detail id={open} all={tasks} terminals={terminals} isLive={isLive} onBack={() => setOpen(null)} onGive={onGive} onDecided={onDecided} canDecide={canDecide} onCancelled={onCancelled} />
         ) : (
           <>
             {scoped && (
@@ -615,6 +660,8 @@ export function TasksPanel({
             <div className="kanban">
               {COLUMNS.map((column) => {
                 const items = shown.filter((t) => t.status === column.status)
+                const picking = column.status === 'review' && canDecide && items.length > 0
+                const allPicked = picking && items.every((t) => picked.has(t.id))
                 return (
                   <section key={column.status} className={`kanban-col col-${column.status}`} data-testid={`col-${column.status}`}>
                     <h3>
@@ -622,10 +669,46 @@ export function TasksPanel({
                       {column.label}
                       <span className="col-count">{items.length}</span>
                     </h3>
+                    {picking && (
+                      <div className="review-bulk" data-testid="review-bulk">
+                        <label className="review-bulk-all">
+                          <input
+                            type="checkbox"
+                            checked={allPicked}
+                            onChange={(event) => setPicked(event.target.checked ? new Set(items.map((t) => t.id)) : new Set())}
+                            data-testid="review-pick-all"
+                          />
+                          {L('Hamısı', 'All')}
+                        </label>
+                        <button
+                          type="button"
+                          className="button button-ok"
+                          disabled={picked.size === 0 || approving}
+                          onClick={() => void approvePicked()}
+                          data-testid="review-approve-picked"
+                        >
+                          <CheckCheck size={13} /> {approving ? L('Qəbul edilir…', 'Approving…') : L(`Qəbul et (${picked.size})`, `Approve (${picked.size})`)}
+                        </button>
+                      </div>
+                    )}
                     <div className="kanban-list">
-                      {items.map((task) => (
-                        <TaskCard key={task.id} task={task} all={tasks} changed={changed.has(task.id)} onOpen={() => setOpen(task.id)} elsewhere={wsName(task)} />
-                      ))}
+                      {items.map((task) =>
+                        picking ? (
+                          <div key={task.id} className={`task-pick${picked.has(task.id) ? ' is-picked' : ''}`}>
+                            <input
+                              type="checkbox"
+                              checked={picked.has(task.id)}
+                              onChange={(event) => pick(task.id, event.target.checked)}
+                              aria-label={L(`${task.id} seç`, `Pick ${task.id}`)}
+                              data-testid="review-pick"
+                              data-id={task.id}
+                            />
+                            <TaskCard task={task} all={tasks} changed={changed.has(task.id)} onOpen={() => setOpen(task.id)} elsewhere={wsName(task)} />
+                          </div>
+                        ) : (
+                          <TaskCard key={task.id} task={task} all={tasks} changed={changed.has(task.id)} onOpen={() => setOpen(task.id)} elsewhere={wsName(task)} />
+                        ),
+                      )}
                       {items.length === 0 && <span className="kanban-empty">{EMPTY_COLUMN[column.status]}</span>}
                     </div>
                   </section>

@@ -300,6 +300,10 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
     let web_dir = config.web_dir.clone();
     let mut mcp = config.mcp.take();
     let tasks = mcp.as_ref().map(|mcp| Arc::clone(&mcp.vault));
+    // On the team server an agent's approval marks a task checked; root or an admin moves it to done (D-021).
+    if let Some(vault) = &tasks {
+        vault.require_person_to_approve(team.is_some());
+    }
     let sessions = Arc::new(Sessions::default());
     let desk = Arc::new(desk::Desk::default());
     let tokens = SessionTokens::default();
@@ -2206,12 +2210,17 @@ enum ReviewBody {
 /// so this keeps out other sites, not a determined local program.
 async fn review_task(
     State(state): State<Arc<AppState>>,
+    me: Member,
     headers: HeaderMap,
     UrlPath(id): UrlPath<String>,
     body: Result<Json<ReviewBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     if !headers.contains_key(header::ORIGIN) {
         return reject(StatusCode::FORBIDDEN, "a review comes from the board's own page");
+    }
+    // The last word on the team's work is root's and the admins' (D-021).
+    if !me.sees_all() {
+        return reject(StatusCode::FORBIDDEN, "only root and admins approve or reject tasks");
     }
     let Some(vault) = state.tasks.clone() else {
         return no_tasks();

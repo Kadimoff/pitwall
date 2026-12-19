@@ -27,6 +27,7 @@ Bu sənəd server rejimini quran tapşırıqların (T-142 … T-148) ortaq müqa
 - **Token.** `pitwall_m_` + 32 təsadüfi baytın hex-i. `team.json` yalnız SHA-256 hash-ını saxlayır. Token yaradılanda bir dəfə göstərilir.
 - **Root-un tokeni** `PITWALL_ROOT_TOKEN` env-indədir (Coolify secret, ən azı 32 simvol). `team.json`-da saxlanmır.
 - **Müvəqqəti admin.** `admin_until` (ms) keçəndən sonra üzv yenidən `member` sayılır. Bunun üçün cron lazım deyil, yoxlama hər sorğuda olur.
+- **Tapşırıqlarda son söz (D-021).** Tapşırığı qəbul etmək, rədd etmək və ləğv etmək root-un və adminlərindir. Agentin `review_task approve`-u tapşırığı done etmir, «yoxladı» kimi işarələyir (`reviewed_by`). Planner agent yalnız todo tapşırığı `cancel_task` ilə ləğv edə bilir.
 
 ## 3. `pitwall serve` server rejimində
 

@@ -6485,6 +6485,63 @@ button {
   font-size: 12px;
 }
 
+/* An agent checked the work; the last word is the person's (D-021). */
+.task-checked {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent);
+  border-radius: 999px;
+  color: var(--ok);
+  font-size: 10.5px;
+}
+
+/* Several tasks in review approved at once. */
+.review-bulk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px 8px;
+}
+
+.review-bulk-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.review-bulk .button {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.task-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.task-pick > input {
+  flex: none;
+  margin-top: 10px;
+  cursor: pointer;
+}
+
+.task-pick > .task-card {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-pick.is-picked > .task-card {
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+}
+
 /* Cancelling a task not done yet (D-021): a quiet button, then the reason. */
 .task-cancel {
   display: flex;

@@ -120,7 +120,7 @@ async function mcpCall(url, token, tool, args, { session: terminal = null, refus
 /**
  * Runs `body` against a fresh server and page; exits non-zero if it throws.
  * With `{ tasks: true }` the server gets an empty task folder and one agent,
- * `claude`, whose throwaway token `mcp(tool, args)` uses.
+ * `claude`, whose throwaway token `mcp(tool, args)` uses; `taskDir` is that folder.
  * With `{ boardText }` the board file starts with that text. `body` also gets
  * `consoleErrors`, every error the page logged.
  */
@@ -163,9 +163,10 @@ export async function scenario(
   if (boardText) writeFileSync(board, boardText)
   const taskArgs = ['--tasks', join(work, 'no-tasks')]
   let token = ''
+  let taskDir = null
   if (tasks) {
     token = randomBytes(24).toString('hex')
-    const taskDir = vault ? join(vault, 'obsidian/Tapşırıqlar') : join(work, 'tasks')
+    taskDir = vault ? join(vault, 'obsidian/Tapşırıqlar') : join(work, 'tasks')
     const journalDir = vault ? join(vault, 'obsidian/Jurnal') : join(work, 'journal')
     if (!vault) {
       mkdirSync(taskDir)
@@ -233,7 +234,7 @@ export async function scenario(
     const step = (text) => console.log(`  · ${text}`)
     await page.goto(url)
     const mcp = (tool, args, options) => mcpCall(url, token, tool, args, options)
-    await body({ page, url, board, shot, step, mcp, consoleErrors })
+    await body({ page, url, board, shot, step, mcp, consoleErrors, taskDir })
     if (errors.length) fail(`page errors: ${errors.join('; ')}`)
     console.log(`  ok — screenshots in ${shots}`)
   } catch (error) {

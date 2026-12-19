@@ -624,6 +624,8 @@ todo ──claim_task──▶ in_progress ──finish_task──▶ review ─
 - **Ləğv (D-021).** Bitməmiş tapşırıq səbəblə `cancelled` olur. İnsan bunu lövhədən istənilən statusda edir (server rejimində root və adminlər). Planner isə yalnız todo-nu `cancel_task` ilə ləğv edir. Ləğv edilmiş tapşırığı heç kim götürmür, `depends_on`-da bitmiş sayılır, paneldə sütunların altında «Ləğv edilmiş» kimi qatlanır. API: `POST /api/tasks/{id}/cancel {reason}`. Lövhənin öz `Origin`-i tələb olunur.
 - Hər keçid günün jurnal faylına (`obsidian/Jurnal/<YYYY-MM-DD>.md`, «Agent qeydləri» bölməsinə) avtomatik yazılır.
 - Agent öz işini review edə bilməz. Agentin işini insan lövhədən və ya `reviewer` rollu başqa agent qəbul edir.
+- **Server rejimində son söz insanındır (D-021).** Agentin `approve`-u tapşırığı done etmir: tapşırıq review-da qalır, frontmatter-ə `reviewed_by: <agent>` yazılır, Review bölməsinə «yoxladı, qəbulu insanındır» düşür. Kartda «<agent> yoxladı» nişanı görünür. Agentin `reject`-i isə əvvəlki kimi tapşırığı todo-ya qaytarır və `reviewed_by`-ı silir. Lövhədən qəbul və rədd (`POST /api/tasks/{id}/review`) yalnız root və adminlərindir, üzv 403 alır. Lokal rejimdə agentin təsdiqi əvvəlki kimi done edir.
+- Panelin «Review» sütununda seçim qutuları və «Hamısı» var: «Qəbul et (N)» seçilən tapşırıqları bir kliklə qəbul edir.
 
 ### Tapşırıq faylı
 ```markdown
@@ -855,7 +857,7 @@ Bütün `/api/*` marşrutları və `/ws/term` yalnız lövhənin öz səhifəsin
 | `create_task {title, role, task, criteria, files, context, owner?, depends_on?, phase?, workspace?}` | Yeni todo tapşırıq |
 | `claim_task {id?}` | Tapşırığı götürür. Id verilməsə, götürə biləcəyin ən kiçik ID-li tapşırığı öz workspace-indən götürür. |
 | `finish_task {id, result, met}` | Nəticəni yazır, yerinə yetirilən meyarları işarələyir, tapşırığı review-a keçirir |
-| `review_task {id, verdict, note}` | `approve` tapşırığı done edir, `reject` todo-ya qaytarır. Öz işini review etmək olmur. |
+| `review_task {id, verdict, note}` | `approve` tapşırığı done edir (server rejimində «yoxladı» kimi işarələyir, done-u insan edir), `reject` todo-ya qaytarır. Öz işini review etmək olmur. |
 | `cancel_task {id, reason}` | Yalnız planner. Todo tapşırığı səbəblə ləğv edir (`cancelled`). |
 
 **Lövhə alətləri** yalnız server lövhə ilə işləyəndə verilir:

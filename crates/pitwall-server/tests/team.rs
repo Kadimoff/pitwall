@@ -1223,3 +1223,35 @@ async fn only_root_and_admins_cancel_a_task() {
     assert_eq!(done.status, 200, "{}", done.text);
     assert_eq!(done.body["status"], "cancelled");
 }
+
+#[tokio::test]
+async fn on_the_team_server_an_agents_approval_waits_for_root_or_an_admin() {
+    let server = start_with_vault().await;
+    let tasks = server.data.path().join("vault/obsidian/Tapşırıqlar");
+    std::fs::write(
+        tasks.join("T-001.md"),
+        "---\nid: T-001\ntitle: Bəşirin işi\nstatus: review\nrole: backend\nowner: \nclaimed_by: claude@besir\nfiles: [\"src/**\"]\ndepends_on: []\nphase: \ncreated: 2026-12-19\nupdated: 2026-12-19\ntags: [tapşırıq]\n---\n## Tapşırıq\nİş.\n\n## Meyar\n- [x] işləyir\n\n## Kontekst\n\n\n## Nəticə\nHazırdır.\n\n## Review\n\n",
+    )
+    .unwrap();
+    let besir = server.add("besir", "Bəşir").await;
+    // Root's own claude reviews Bəşir's claude's work: it may, but its approval is a check, not the last word.
+    let mut desk = FakeRunner::connect(server.port(), ROOT_TOKEN, "desk", json!([])).await;
+    let (_, token) = server.start_on(&mut desk, ROOT_TOKEN, "/home/k4/app").await;
+    let checked = server.mcp_tool(&token, "review_task", json!({ "id": "T-001", "verdict": "approve", "note": "testlər keçir" })).await.unwrap();
+    assert!(checked.starts_with("T-001 review backend claude@besir"), "{checked}");
+    assert!(checked.contains("the last word is a person's"), "{checked}");
+    let note = std::fs::read_to_string(tasks.join("T-001.md")).unwrap();
+    assert!(note.contains("status: review") && note.contains("reviewed_by: claude"), "{note}");
+    assert!(note.contains("claude: yoxladı, qəbulu insanındır — testlər keçir"), "{note}");
+    let listed = server.get("/api/tasks", Some(ROOT_TOKEN)).await;
+    assert_eq!(listed.body["tasks"][0]["reviewed_by"], "claude", "{}", listed.text);
+
+    // A member cannot give the last word from the page; root can.
+    let page = [("origin", ORIGIN)];
+    let approve = json!({ "verdict": "approve" });
+    let refused = server.send("POST", "/api/tasks/T-001/review", Some(&besir), Some(approve.clone()), &page).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    let done = server.send("POST", "/api/tasks/T-001/review", Some(ROOT_TOKEN), Some(approve), &page).await;
+    assert_eq!(done.status, 200, "{}", done.text);
+    assert_eq!(done.body["status"], "done");
+}

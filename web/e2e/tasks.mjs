@@ -4,6 +4,8 @@
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/tasks.mjs
 
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fail, hasLine, scenario, screenText, sleep, until, quickAdd } from './harness.mjs'
 
 const LIMIT_MS = 2000
@@ -11,7 +13,7 @@ const LIMIT_MS = 2000
 await scenario(
   'tasks',
   Number(process.env.ORCH_E2E_PORT ?? 7792),
-  async ({ page, shot, step, mcp }) => {
+  async ({ page, shot, step, mcp, taskDir }) => {
     const card = (id) => page.locator(`[data-testid="task-card"][data-id="${id}"]`)
     const column = (status) => page.getByTestId(`col-${status}`)
     const task = (title, role, extra = {}) => ({
@@ -223,6 +225,32 @@ await scenario(
     if (!refusal.includes('cancelled')) fail(`claiming a cancelled task said: ${refusal}`)
     await shot('5-cancelled.png')
     step('«Tapşırığı ləğv et» needs a reason; the task folds into «Ləğv edilmiş» and nobody can claim it')
+
+    // D-021 (T-184): several tasks in review approved with one click; an agent's check shows on the card.
+    for (const title of ['Birinci', 'İkinci', 'Üçüncü']) await mcp('create_task', task(title, 'backend', { owner: 'claude', files: [`crates/${title}/**`] }))
+    for (const id of ['T-004', 'T-005', 'T-006']) {
+      await mcp('claim_task', { id })
+      await mcp('finish_task', { id, result: 'Hazırdır.', met: [1] })
+    }
+    // On the team server an agent's approval leaves `reviewed_by` (here written by hand: locally it would be done).
+    const file = join(taskDir, 'T-004.md')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('tags: [tapşırıq]\n', 'tags: [tapşırıq]\nreviewed_by: agy\n'))
+    await until('three in review', async () => (await column('review').getByTestId('task-card').count()) === 3)
+    await until('the check shows', async () => (await card('T-004').getByTestId('task-checked').count()) === 1)
+    if (!(await card('T-004').getByTestId('task-checked').innerText()).includes('agy yoxladı')) fail('the check does not name the agent')
+    if ((await card('T-005').getByTestId('task-checked').count()) !== 0) fail('an unchecked task shows a check')
+    const approveMany = page.getByTestId('review-approve-picked')
+    if (await approveMany.isEnabled()) fail('approving none is offered')
+    await page.locator('[data-testid="review-pick"][data-id="T-004"]').check()
+    await page.locator('[data-testid="review-pick"][data-id="T-006"]').check()
+    if (!(await approveMany.innerText()).includes('(2)')) fail(`the button does not count the picked: ${await approveMany.innerText()}`)
+    await shot('6-picked.png')
+    await approveMany.click()
+    await until('two done', async () => (await card('T-004').getAttribute('data-status')) === 'done' && (await card('T-006').getAttribute('data-status')) === 'done')
+    if ((await card('T-005').getAttribute('data-status')) !== 'review') fail('an unpicked task was approved')
+    await page.getByTestId('review-pick-all').check()
+    if (!(await approveMany.innerText()).includes('(1)')) fail('«Hamısı» did not pick the one left')
+    step('«Hamısı» and the boxes pick tasks in review, «Qəbul et (2)» approved just those; «agy yoxladı» shows on the checked card')
 
     await sleep(200)
   },

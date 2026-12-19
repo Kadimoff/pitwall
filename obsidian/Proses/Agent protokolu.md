@@ -66,10 +66,10 @@ Server statusu `review` edir, `updated`-i yeniləyir və jurnala sətir yazır. 
 ## 4. Yoxlamaq: `review_task` (yalnız reviewer)
 1. `list_tasks {status: review}` ilə review-dakı tapşırıqları tap. `claimed_by` sənin adındırsa, **özün yoxlama**, insana ver. Server də buna icazə vermir.
 2. `get_task {id}` ilə tam mətni oxu. «Meyar»-ı bənd-bənd yoxla, «Nəticə → Yoxlamaq»-dakı əmrləri işlət.
-3. Hər şey qaydasındadırsa: `review_task {id, verdict: "approve", note?}`. Status `done` olur.
+3. Hər şey qaydasındadırsa: `review_task {id, verdict: "approve", note?}`. Status `done` olur. Komanda serverində (server rejimi, D-021) son söz insanındır: tapşırıq review-da qalır, frontmatter-ə `reviewed_by: <sənin adın>` yazılır, kartda «<ad> yoxladı» görünür. Done etməyi isə root və ya admin lövhədən edir.
 4. Çatışmazlıq varsa: `review_task {id, verdict: "reject", note: "<nə çatışmır>"}`. `note` məcburidir. Server statusu `todo` edir, `claimed_by`-ı boşaldır (`owner` qalır) və qeydi «Review» bölməsinə yazır.
 
-İnsan da yoxlaya bilər: Obsidian-da və ya lövhənin tapşırıqlar panelində ([[T-015]]-dən sonra).
+İnsan da yoxlaya bilər: Obsidian-da və ya lövhənin tapşırıqlar panelində ([[T-015]]-dən sonra). Panelin «Review» sütununda tapşırıqları seçib «Qəbul et (N)» ilə birdən qəbul etmək olur. Server rejimində qəbul və rədd yalnız root və adminlərindir.
 
 ### Ləğv: `cancel_task` (D-021)
 Lazım olmayan tapşırıq silinmir, ləğv edilir: status `cancelled` olur, səbəb «Review» bölməsinə yazılır, jurnala sətir düşür.
