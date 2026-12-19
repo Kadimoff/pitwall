@@ -105,3 +105,13 @@ Burada qəbul edilmiş qərarlar saxlanılır. Qərar dəyişəndə köhnəsi si
 - Ortaq tabda tel ilə bağlı agentlər bir-birinə `send_message` ilə yaza bilər, amma yalnız agent terminalına, heç vaxt shell-ə. Mesajın kimdən gəldiyi görünür. Bu, D-015-dəki «yoldaş görə bilər, yaza bilməz» qaydasının agentlər üçün istisnasıdır. İnsanın seçimi riski bilərək edilib: başqasının agentinin yazdığı mətn sənin kompüterindəki agentə əmr kimi gedir.
 - İki nəfər eyni anda saxlayanda səhifə konflikt soruşmur, öz dəyişikliyini serverin lövhəsinin üstünə köçürür (T-162).
 - İşi claude bu sessiyada ardıcıl edir: T-160…T-163 (T-158 və T-159-un işi də bunların içindədir, claude-un frontend rolu olmadığı üçün tapşırıqlar backend roluyla yaradıldı). Hər tapşırıqdan sonra yoxlayıb `main`-ə push edir (D-018).
+
+### D-020 — Gecə işi: icazələr, köməkçi kompüterlər, ortaq layihə və qeydlər, agent seçimi
+- 2026-12-19 · qəbul (insan, 03:50: «crone jobe ilə səhərə qədər inkişaf etdir, dayanmadan … mən yatıram»)
+- claude cron ilə (hər 20 dəq) səhərə qədər (09:30) dayanmadan işləyir. İnsana sual vermir, standart seçimlərlə gedir. Hər tapşırığı yoxlayıb `main`-ə push edir (D-018) və deploy-un sağlam olduğunu yoxlayır.
+- **Agent seçimi:** soldakı agent loqolarının və kartdakı agent nişanının üstünə gələndə menyu açılır. Orada bütün agentlər və bütün seçimlər olur: neçə ədəd, hansı kompüter, qovluq, YOLO, worktree, ad. Bir klikdə yalnız bir variant vermir.
+- **Terminal icazəsi:** terminalın sahibi öz terminalına yazmaq icazəsini seçdiyi üzvlərə verir və geri ala bilir. Bu, sahibin öz qərarıdır, shell üçün də keçərlidir (UI xəbərdarlıq edir). İcazə kartın `orch.grants` sahəsində saxlanılır, onu yalnız sahib dəyişə bilər (D-019).
+- **Köməkçi kompüterlər:** üzvün bir neçə runner-i ola bilər (məsələn GPU-lu kompüter). Kart açılanda kompüter seçilir. Runner sahibi runner-i komandaya «köməkçi» kimi aça bilər: onda başqaları da orada terminal açır. Tailscale ilə runner sadəcə server ünvanına qoşulur, əlavə iş tələb etmir. Bu, sənəddə yazılır.
+- **Ortaq layihə:** workspace-in layihəsi var (git repo). Hər üzv öz kompüterində qovluğunu bir dəfə seçir (və ya runner klonlayır). Kartlar həmin qovluqda, öz worktree-lərində açılır.
+- **Ortaq qeydlər (Obsidian):** agentlər komanda vault-una MCP ilə qeyd yazır və oxuyur (`Qeydlər/<workspace>/`). Lövhədə qeydlər paneli var. Agentlər bir-birinin nə etdiyini oradan başa düşür.
+- Tapşırıqlar backend roluyla, owner claude, `depends_on`-suz yaradılır (claude öz işini qəbul edə bilmir, review insanındır).

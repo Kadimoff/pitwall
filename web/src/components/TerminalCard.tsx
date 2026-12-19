@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal, type IMarker } from '@xterm/xterm'
-import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, History, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, History, KeyRound, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react'
 import { agentOf, useCatalog } from '../agents'
 import { api, sessionSocketUrl } from '../api'
 import { MIN_H, MIN_W, type TerminalNode } from '../board'
@@ -148,6 +148,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
   const [editing, setEditing] = useState(false)
   useRenameRequest(id, () => setEditing(true))
   const [confirmClose, setConfirmClose] = useState(false)
+  const [grantsOpen, setGrantsOpen] = useState(false)
 
   // The output viewer (T-075): a mark where the last line was sent; a long
   // answer after it offers «Çıxışı gör».
@@ -172,6 +173,10 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
   const ownerDisplay = info?.owner
     ? (board.members.find((m) => m.name === info.owner)?.display || info.owner)
     : undefined
+  // Server mode: the owner lets others type into it (D-020); one they let sees it says so.
+  const mine = board.me.mode === 'server' && !!info?.owner && info.owner === board.me.name
+  const grants = data.grants ?? []
+  const lentToMe = board.me.mode === 'server' && !!info?.owner && info.owner !== board.me.name && grants.includes(board.me.name)
   const known = sessionPhase(data.session, board)
   const gone = known === 'gone'
   const exitCode = exit && exit.session === data.session ? exit.code : info?.status === 'exited' ? info.exit_code : undefined
@@ -495,6 +500,16 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
               {ownerDisplay}
             </span>
           )}
+          {lentToMe && (
+            <span className="card-lent" data-testid="card-lent" title={L(`${ownerDisplay} sənə bu terminala yazmağa icazə verib`, `${ownerDisplay} lets you type into this terminal`)}>
+              <KeyRound size={11} /> {L('icazəli', 'allowed')}
+            </span>
+          )}
+          {mine && grants.length > 0 && (
+            <span className="card-lent" data-testid="card-grants-count" title={grants.map((g) => board.members.find((m) => m.name === g)?.display || g).join(', ')}>
+              <KeyRound size={11} /> {grants.length}
+            </span>
+          )}
           {!canWrite && (
             <span className="card-readonly" data-testid="card-readonly" title={L('Başqasının terminalıdır: yalnız baxmaq olar', "Another member's terminal: view only")}>
               <Eye size={11} /> {L('yalnız baxmaq', 'view only')}
@@ -529,6 +544,45 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
             </span>
           </span>
           <span className="card-actions nodrag">
+            {mine && (
+              <span className="grants-anchor">
+                <button
+                  type="button"
+                  className={`icon-button${grantsOpen ? ' is-on' : ''}`}
+                  title={L('İcazə ver: kim bu terminala yaza bilər', 'Allow: who may type into this terminal')}
+                  aria-label={L('İcazə ver', 'Allow')}
+                  aria-expanded={grantsOpen}
+                  onClick={() => setGrantsOpen(!grantsOpen)}
+                  data-testid="card-grants"
+                >
+                  <KeyRound size={13} />
+                </button>
+                {grantsOpen && (
+                  <span className="grants-menu" role="menu" data-testid="grants-menu">
+                    <span className="grants-head">{L('Bu terminala kim yaza bilər:', 'Who may type into this terminal:')}</span>
+                    {board.members
+                      .filter((m) => m.name !== board.me.name)
+                      .map((m) => (
+                        <label key={m.name} className="grants-row" data-testid="grants-row">
+                          <input
+                            type="checkbox"
+                            checked={grants.includes(m.name)}
+                            onChange={(event) => board.setGrants(id, event.target.checked ? [...grants, m.name] : grants.filter((g) => g !== m.name))}
+                            data-name={m.name}
+                          />
+                          <span>{m.display || m.name}</span>
+                        </label>
+                      ))}
+                    {data.agent === 'shell' && (
+                      <span className="grants-warn" data-testid="grants-warn">
+                        {L('Diqqət: bu shell-dir. İcazəli adam kompüterində istənilən əmri işlədə bilər.', 'Careful: this is a shell. Whoever you allow can run any command on your computer.')}
+                      </span>
+                    )}
+                    <span className="grants-note">{L('Bağlamaq yalnız sənə qalır.', 'Only you can close it.')}</span>
+                  </span>
+                )}
+              </span>
+            )}
             <button
               type="button"
               className={`icon-button${board.maximized === id ? ' is-on' : ''}`}
@@ -549,7 +603,7 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
             >
               <Copy size={13} />
             </button>
-            <button type="button" className="icon-button" disabled={!canWrite} title={L('Yenidən başlat', 'Restart')} aria-label={L('Yenidən başlat', 'Restart')} onClick={() => board.restart(id)}>
+            <button type="button" className="icon-button" disabled={!canWrite || !!data.theirs} title={L('Yenidən başlat', 'Restart')} aria-label={L('Yenidən başlat', 'Restart')} onClick={() => board.restart(id)}>
               <RotateCcw size={14} />
             </button>
             <button

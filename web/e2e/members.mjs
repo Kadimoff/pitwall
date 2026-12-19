@@ -249,6 +249,25 @@ try {
   if ((await dots.count()) !== 3) fail(`a shared tab shows its people: ${await dots.count()}`)
   console.log('✓ Cards framed in their owner’s colour; another member’s card cannot be moved, resized or deleted; own card moves; tab shows its people')
 
+  // 3d. Grants (D-020): Bəşir lets Ömər type into his card; when Ömər lets Bəşir, Bəşir's page may type into Ömər's.
+  await besirCard.getByTestId('card-grants').click()
+  await page.getByTestId('grants-menu').waitFor()
+  if ((await omerCard.getByTestId('card-grants').count()) !== 0) fail('only the owner may give grants')
+  await page.locator('[data-testid="grants-menu"] input[data-name="omer"]').check()
+  const cardOrch = (id) => (boardDoc.nodes ?? []).find((n) => n.id === id)?.orch ?? {}
+  await until('grant saved', async () => JSON.stringify(cardOrch('t-besir').grants) === '["omer"]')
+  await besirCard.getByTestId('card-grants').click()
+  await besirCard.getByTestId('card-grants-count').waitFor()
+  cardOrch('t-omer').grants = ['besir']
+  boardVersion += 1
+  await omerCard.getByTestId('card-lent').waitFor({ timeout: 8000 })
+  await until('Ömər’s card writable for Bəşir', async () => (await omerCard.getByTestId('card-readonly').count()) === 0)
+  delete cardOrch('t-omer').grants
+  boardVersion += 1
+  await omerCard.getByTestId('card-readonly').waitFor({ timeout: 8000 })
+  if ((await omerCard.getByTestId('card-lent').count()) !== 0) fail('a taken-back grant still shows')
+  console.log('✓ The owner gives and takes back grants from the card; a granted card is writable and says so')
+
   // 3b. Duplicate own card sends card name and worktree to POST /api/sessions.
   await besirCard.getByTestId('card-duplicate').click({ force: true })
   await until('session started', async () => startedLog.length === 1)

@@ -530,7 +530,7 @@ async fn loops_list(State(state): State<Arc<AppState>>, me: Member) -> Response 
 /// A loop types into its terminal: only someone who may (§6).
 async fn loop_start(State(state): State<Arc<AppState>>, me: Member, Json(spec): Json<loops::Spec>) -> Response {
     if state.sessions.get(&spec.session).is_some()
-        && let Err(refused) = session_for(&state, &me, &spec.session, Access::Write).await
+        && let Err(refused) = session_for(&state, &me, &spec.session, Access::Use).await
     {
         return refused;
     }
@@ -545,7 +545,7 @@ async fn loop_start(State(state): State<Arc<AppState>>, me: Member, Json(spec): 
 async fn loop_stop(State(state): State<Arc<AppState>>, me: Member, UrlPath(id): UrlPath<String>) -> Response {
     let session = state.loops.list().into_iter().find(|each| each.id == id).map(|each| each.session);
     if let Some(session) = session.filter(|session| state.sessions.get(session).is_some())
-        && let Err(refused) = session_for(&state, &me, &session, Access::Write).await
+        && let Err(refused) = session_for(&state, &me, &session, Access::Use).await
     {
         return refused;
     }
@@ -663,6 +663,9 @@ const NO_RUNNER: &str = "runner qoşulu deyil: kompüterində pitwall-runner-i i
 enum Access {
     None,
     See,
+    /// Types into it (input, resize, signals, loops) but does not close it:
+    /// someone its owner let use it (`orch.grants`, D-020).
+    Use,
     Write,
 }
 
@@ -683,6 +686,29 @@ fn access(me: &Member, live: &Live, mates: &HashSet<String>) -> Access {
     } else {
         Access::None
     }
+}
+
+/// Whether the owner of terminal `id` let `me` use it (D-020): a card of
+/// theirs with that session lists `me` in `orch.grants`.
+async fn granted(state: &AppState, me: &Member, id: &str, live: &Live) -> bool {
+    let (Some(owner), Some(path)) = (live.owner(), state.config.board.as_deref().filter(|_| state.team.is_some())) else { return false };
+    match stored_board(path).await {
+        Ok(board) => grants_of(&board, id, owner).iter().any(|name| *name == me.name),
+        Err(_) => false,
+    }
+}
+
+/// Who may use terminal `id`: the `orch.grants` of its owner's cards.
+fn grants_of<'a>(board: &'a Value, id: &str, owner: &str) -> Vec<&'a str> {
+    let nodes = board.get("nodes").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    nodes
+        .iter()
+        .filter_map(|node| node.get("orch"))
+        .filter(|orch| orch.get("session").and_then(Value::as_str) == Some(id) && orch.get("owner").and_then(Value::as_str) == Some(owner))
+        .filter_map(|orch| orch.get("grants").and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
 }
 
 /// The members of the workspaces (board tabs) `me` is in, themself among them.
@@ -726,6 +752,9 @@ async fn session_for(state: &AppState, me: &Member, id: &str, need: Access) -> R
     if has == Access::None {
         // Workspace mates are read from the board only when they decide.
         has = access(me, &live, &mates_of(state, me).await);
+    }
+    if has < Access::Use && need <= Access::Use && granted(state, me, id, &live).await {
+        has = Access::Use;
     }
     match has {
         Access::None => Err(missing()),
@@ -828,7 +857,7 @@ async fn term_ws(
             Err(refused) => return refused,
         };
         let streams = state.streams.clone();
-        return ws.on_upgrade(move |socket| watch(socket, live, streams, access == Access::Write));
+        return ws.on_upgrade(move |socket| watch(socket, live, streams, access >= Access::Use));
     }
 
     if state.team.is_some() {
@@ -1141,7 +1170,7 @@ async fn close_session(State(state): State<Arc<AppState>>, me: Member, UrlPath(i
 
 /// A session `me` may type into and that still runs.
 async fn find(state: &AppState, me: &Member, id: &str) -> Result<Arc<Live>, Response> {
-    let (live, _) = session_for(state, me, id, Access::Write).await?;
+    let (live, _) = session_for(state, me, id, Access::Use).await?;
     if live.exited() {
         return Err(reject(StatusCode::CONFLICT, format!("session {id} has ended")));
     }
@@ -1970,6 +1999,20 @@ mod tests {
                 { "id": "ws-besir", "members": ["besir"] },
             ] },
         })
+    }
+
+    #[test]
+    fn only_the_owners_cards_say_who_may_use_a_terminal() {
+        let board = json!({ "nodes": [
+            { "id": "a", "orch": { "kind": "terminal", "session": "s1", "owner": "besir", "grants": ["omer", "ali"] } },
+            { "id": "b", "orch": { "kind": "terminal", "session": "s1", "owner": "omer", "grants": ["omer", "kamil"] } },
+            { "id": "c", "orch": { "kind": "terminal", "session": "s2", "owner": "besir", "grants": ["kamil"] } },
+            { "id": "d", "orch": { "kind": "note", "owner": "besir" } },
+        ] });
+        assert_eq!(grants_of(&board, "s1", "besir"), ["omer", "ali"], "a card someone else made for Bəşir's terminal grants nothing");
+        assert_eq!(grants_of(&board, "s2", "besir"), ["kamil"]);
+        assert!(grants_of(&board, "s3", "besir").is_empty());
+        assert!(Access::See < Access::Use && Access::Use < Access::Write, "using is less than owning: a user cannot close it");
     }
 
     #[test]

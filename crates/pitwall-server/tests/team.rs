@@ -421,6 +421,28 @@ async fn on_a_shared_workspace_each_person_changes_only_their_own_nodes() {
     let (view, _) = server.board(&besir).await;
     assert_eq!(edge_ids(&view), ["w-theirs"]);
 
+    // Only Bəşir says who may use his card's terminal (D-020): Ömər's grant to himself does not stick.
+    let (mut b_view, b_etag) = server.board(&besir).await;
+    for n in b_view["nodes"].as_array_mut().unwrap() {
+        if n["id"] == "b2" {
+            n["orch"]["grants"] = json!(["omer"]);
+        }
+    }
+    assert_eq!(server.save(&besir, &b_view, &b_etag).await.0, 204);
+    let (mut o_view, o_etag) = server.board(&omer).await;
+    for n in o_view["nodes"].as_array_mut().unwrap() {
+        if n["id"] == "b1" {
+            n["orch"]["grants"] = json!(["omer"]);
+        }
+        if n["id"] == "b2" {
+            n["orch"]["grants"] = json!(["omer", "kamil"]);
+        }
+    }
+    assert_eq!(server.save(&omer, &o_view, &o_etag).await.0, 204);
+    let (view, _) = server.board(&besir).await;
+    assert!(node(&view, "b1").unwrap()["orch"].get("grants").is_none());
+    assert_eq!(node(&view, "b2").unwrap()["orch"]["grants"], json!(["omer"]));
+
     // Root may change anyone's note; it stays Bəşir's.
     let (mut r_view, r_etag) = server.board(ROOT_TOKEN).await;
     for n in r_view["nodes"].as_array_mut().unwrap() {

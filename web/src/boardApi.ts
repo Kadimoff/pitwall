@@ -60,6 +60,8 @@ export type BoardApi = {
   setNote: (nodeId: string, patch: { text?: string; tint?: string; size?: import('./board').NoteSize; grow?: number }) => void
   /** Hides or shows, locks or unlocks a node. */
   setLayer: (nodeId: string, patch: { off?: boolean; locked?: boolean }) => void
+  /** Server mode: who may type into this card's terminal besides its owner (D-020). */
+  setGrants: (nodeId: string, names: string[]) => void
   /** Restarts an agent card continuing its last conversation in the folder. */
   resume: (nodeId: string) => void
   /** A group's colour and role; `undefined` clears one. */

@@ -55,6 +55,8 @@ export type TerminalData = Common & {
   lead?: string
   /** The workspace's main agent: what the person writes in the command bar goes to it (T-072). */
   main?: boolean
+  /** Server mode: the people its owner lets type into it (`orch.grants`, D-020); only the owner changes it. */
+  grants?: string[]
 }
 export type OrchestratorData = Common & { kind: 'orchestrator' }
 export type GroupData = Common & {
@@ -362,6 +364,7 @@ export function fromCanvas(raw: unknown): Board {
           session: typeof data.session === 'string' ? data.session : null,
           ...(typeof data.lead === 'string' ? { lead: data.lead } : {}),
           ...(data.main === true ? { main: true } : {}),
+          ...(Array.isArray(data.grants) && data.grants.length ? { grants: data.grants.filter((g): g is string => typeof g === 'string') } : {}),
           ...layerOf(data),
         },
       })
@@ -614,6 +617,7 @@ export function toCanvas(board: Board): Json {
         session: node.data.session,
         ...(node.data.lead ? { lead: node.data.lead } : {}),
         ...(node.data.main ? { main: true } : {}),
+        ...(node.data.grants?.length ? { grants: node.data.grants } : {}),
         group: node.parentId ?? null,
         ...layerOf(node.data),
       },

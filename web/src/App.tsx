@@ -142,6 +142,12 @@ const HANDOFF_POLL_MS = 2000
 const BOARD_POLL_MS = 2000
 
 /** A saved board's text without each workspace's camera: what other people see of it. */
+/** Whether the owner of terminal `session` let `name` type into it: a card of theirs lists them in `grants` (D-020). */
+function grantedTo(nodes: readonly BoardNode[], session: string | null, owner: string, name: string): boolean {
+  if (!session) return false
+  return nodes.some((n) => isTerminal(n) && n.data.session === session && (n.data.owner ?? owner) === owner && !!n.data.grants?.includes(name))
+}
+
 /** Two tries at putting this page's changes onto a board saved elsewhere (T-162); then the page asks. */
 const MAX_REBASES = 2
 
@@ -1302,6 +1308,21 @@ function BoardScreen() {
     [update],
   )
 
+  // The owner says who else may type into their terminal (D-020); the server keeps anyone else from changing it.
+  const setGrants = useCallback(
+    (nodeId: string, names: string[]) =>
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          if (n.id !== nodeId || !isTerminal(n)) return n
+          const { grants: _old, ...rest } = n.data
+          const grants = [...new Set(names)]
+          return { ...n, data: grants.length ? { ...rest, grants } : rest } as BoardNode
+        }),
+      })),
+    [update],
+  )
+
   const styleGroup = useCallback(
     (groupId: string, patch: { tint?: string; role?: string }) =>
       update((b) => ({
@@ -2001,8 +2022,8 @@ function BoardScreen() {
     if (currentMe.mode !== 'server') return true
     const info = sessionId ? sessionsRef.current.get(sessionId) : undefined
     if (!info?.owner || info.owner === currentMe.name) return true
-    if (currentMe.role === 'root') return agentId !== 'shell'
-    return false
+    if (currentMe.role === 'root' && agentId !== 'shell') return true
+    return grantedTo(boardRef.current.nodes, sessionId, info.owner, currentMe.name)
   }, [])
 
   const send = useCallback(
@@ -2372,10 +2393,10 @@ function BoardScreen() {
       if (me.mode !== 'server') return true
       const info = sessionId ? sessions.get(sessionId) : undefined
       if (!info?.owner || info.owner === me.name) return true
-      if (me.role === 'root') return agentId !== 'shell'
-      return false
+      if (me.role === 'root' && agentId !== 'shell') return true
+      return grantedTo(board.nodes, sessionId, info.owner, me.name)
     },
-    [me.mode, me.name, me.role, sessions],
+    [me.mode, me.name, me.role, sessions, board.nodes],
   )
 
   const boardApi = useMemo<BoardApi>(
@@ -2386,6 +2407,7 @@ function BoardScreen() {
       shape,
       rename,
       setLayer,
+      setGrants,
       setNote,
       setCaption,
       setWeb,
@@ -2413,7 +2435,7 @@ function BoardScreen() {
       members: membersList,
       canWrite,
     }),
-    [sessions, sessionsKnown, paused, shape, rename, setLayer, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run, me, membersList, canWrite],
+    [sessions, sessionsKnown, paused, shape, rename, setLayer, setGrants, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run, me, membersList, canWrite],
   )
 
   // ── workspaces ───────────────────────────────────────────────
