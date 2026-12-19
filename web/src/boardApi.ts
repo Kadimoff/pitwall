@@ -62,6 +62,8 @@ export type BoardApi = {
   setLayer: (nodeId: string, patch: { off?: boolean; locked?: boolean }) => void
   /** Server mode: who may type into this card's terminal besides its owner (D-020). */
   setGrants: (nodeId: string, names: string[]) => void
+  /** Server mode: «Mesaj qəbul etmirəm» on the owner's card (D-021). */
+  setQuiet: (nodeId: string, on: boolean) => void
   /** Restarts an agent card continuing its last conversation in the folder. */
   resume: (nodeId: string) => void
   /** A group's colour and role; `undefined` clears one. */

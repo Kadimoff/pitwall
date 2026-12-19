@@ -252,6 +252,8 @@ pub struct DeskBoard {
     pub sessions: Arc<Sessions>,
     /// A message waits while its terminal's person types (T-186).
     pub typing: Arc<crate::typing::Typing>,
+    /// How much other people's agents may write to an agent (T-187).
+    pub limits: Arc<crate::limit::Limits>,
     /// Server mode: root's name, whose pages take the asks of agents
     /// without a member. `None`: local mode, any page takes any ask.
     pub root: Option<String>,
@@ -348,6 +350,8 @@ impl DeskBoard {
                     if me.agent == "shell" || card.agent == "shell" || !crate::wired_mates(&board, mine, sid, sender, owner) {
                         return Err(format!("«{}» is another person's terminal you may not type into", card.name));
                     }
+                    // Within the hour's limit, and not to a card that takes none (T-187).
+                    self.limits.check(Some(&board), sender, sid, owner).map_err(|refusal| refusal.say(&card.name))?;
                 }
                 let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
                 let line = pageless::message(&me.name, text).ok_or("the message is empty")?;
@@ -602,6 +606,7 @@ mod tests {
             desk: Arc::new(Desk::default()),
             sessions: Arc::new(Sessions::default()),
             typing: Arc::default(),
+            limits: Arc::default(),
             root: Some("k4".into()),
             board: Some(path),
             runners: None,
@@ -614,7 +619,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_question_asked_with_the_page_closed_waits_for_it() {
-        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), root: Some("k4".into()), board: None, runners: None };
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), root: Some("k4".into()), board: None, runners: None };
         let asked = desk.call(caller(), "ask_human", json!({ "question": "Hansı branch?", "options": ["main", "dev"] })).await;
         assert_eq!(asked.as_deref(), Ok(LEFT), "the agent hears at once that it waits");
         assert!(desk.call(caller(), "ask_human", json!({ "question": "  " })).await.unwrap_err().contains("empty"));
@@ -699,7 +704,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cards_changes_need_server_mode_and_a_name() {
-        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), root: None, board: None, runners: None };
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), root: None, board: None, runners: None };
         let local = desk.call(caller(), "card_changes", json!({ "name": "işçi" })).await.unwrap_err();
         assert!(local.contains("server mode"), "{local}");
         let nameless = desk.call(caller(), "card_changes", json!({ "name": "  " })).await.unwrap_err();

@@ -76,6 +76,7 @@ mod auth;
 mod board_view;
 mod desk;
 mod files;
+mod limit;
 mod loops;
 mod projects;
 mod pageless;
@@ -188,6 +189,8 @@ struct AppState {
     start_wait: Duration,
     /// Messages for agents wait while their person types (D-021, T-186).
     typing: Arc<typing::Typing>,
+    /// How much other people's agents may write to an agent (D-021, T-187).
+    limits: Arc<limit::Limits>,
 }
 
 /// How long a runner has to start a terminal, unless `PITWALL_START_WAIT_MS` says.
@@ -311,6 +314,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
     let desk = Arc::new(desk::Desk::default());
     let tokens = SessionTokens::default();
     let typing = Arc::new(typing::Typing::default());
+    let limits = Arc::new(limit::Limits::default());
     let root = team.as_ref().map(|team| team.root().to_string());
     let runners = root.as_ref().map(|root| {
         let listed = mcp.as_ref().map(|mcp| mcp.agents.clone());
@@ -321,6 +325,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
             desk: Arc::clone(&desk),
             sessions: Arc::clone(&sessions),
             typing: Arc::clone(&typing),
+            limits: Arc::clone(&limits),
             runners: runners.clone(),
             board: config.board.clone().filter(|_| root.is_some()),
             root,
@@ -354,6 +359,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         tokens,
         start_wait: timing.start_wait,
         typing,
+        limits,
     });
     // Open to all: the login screen needs these.
     let open = Router::new()
@@ -1398,6 +1404,21 @@ async fn session_input(
             _ => return refused,
         },
     };
+    // Another person's agent: within the hour's limit, and not to a card that takes none (T-187).
+    if let Some(from) = input.from.as_deref()
+        && let (Some(sender), Some(owner)) = (state.sessions.get(from).and_then(|s| s.owner().map(str::to_string)), live.owner())
+        && sender != owner
+    {
+        let board = match state.config.board.as_deref() {
+            Some(path) => stored_board(path).await.ok(),
+            None => None,
+        };
+        if let Err(refusal) = state.limits.check(board.as_ref(), &sender, &id, owner) {
+            let status = if refusal == limit::Refusal::Quiet { StatusCode::FORBIDDEN } else { StatusCode::TOO_MANY_REQUESTS };
+            let card = board.as_ref().and_then(|b| board_view::card_name_of(b, &id)).unwrap_or_else(|| id.clone());
+            return reject(status, refusal.say(&card));
+        }
+    }
     // A message waits while the person types there (T-186): `202 {queued}` says it waits.
     if input.from.is_some() || input.queue {
         return match state.typing.message(&live, input.text, input.enter).await {
@@ -1751,6 +1772,8 @@ async fn write_board_view(state: &AppState, me: &Member, headers: &HeaderMap, bo
     }
     let mut merged = board_view::apply(&stored, board, me);
     board_view::stamp_owners(&mut merged, session_owner);
+    // «Mesaj qəbul etmirəm» is the card's owner's to turn on and off (T-187).
+    board_view::keep_quiet(&stored, &mut merged, &me.name);
     if let Err(err) = store_board(path, &merged).await {
         return reject(StatusCode::INTERNAL_SERVER_ERROR, err);
     }

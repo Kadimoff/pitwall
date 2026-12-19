@@ -164,6 +164,11 @@ Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi i�
   - insan səhifəni açanda sual zəngin altında görünür;
   - bir üzv üçün növbədə ən çox 20 sual gözləyə bilər, artığı rədd edilir;
   - boş sual rədd edilir.
+- **Başqa üzvün agentinə hədd və «Mesaj qəbul etmirəm» (D-021, T-187).** Bu qayda həm səhifəli (`/input` `from` ilə), həm səhifəsiz `send_message` üçün eynidir. Sahibin öz agentlərinə aid deyil.
+  - Bir üzvün agentləri başqasının bir terminalına saatda ən çox 30 mesaj yaza bilər. 31-ci mesaj `429` alır, agentə neçə dəqiqə sonra yaza biləcəyi deyilir. Say serverin yaddaşındadır, server yenidən başlayanda sıfırlanır.
+  - Kartın sahibi kartın açar menyusunda «Mesaj qəbul etmirəm» seçə bilər (`orch.quiet: true`). Bu açıq olanda başqa üzvlərin agentləri, root-unkular da daxil, həmin terminala yaza bilmir: `403`, «… takes no messages from other people's agents». Kartda hamıya «mesaj qəbul etmir» nişanı görünür.
+  - `orch.quiet`-i yalnız kartın sahibi dəyişə bilər. Başqası, root da daxil, lövhəni saxlayanda server köhnə dəyəri qaytarır.
+  - İnsanın əl ilə yazısı agent mesajı sayılmır: root-un səhifədən yazması limitə və «quiet»-ə tabe deyil.
 - **İnsan yazarkən mesaj gözləyir (D-021, T-186).** Agentin mesajı (`send_message`, səhifədən də, səhifəsiz də) və səhifənin özünün yazdığı `[Pitwall]` qeydləri insan həmin terminala yazarkən oraya düşmür, növbədə gözləyir:
   - Server hər sessiya üçün insanın son düyməsinin vaxtını və sətrin bağlanıb-bağlanmadığını saxlayır: Enter, Ctrl+C və Ctrl+U sətri bağlayır, Backspace silir. Terminalın özünün göndərdiyi cavablar (fokus, siçan, kursor yeri, rənglər) yazı sayılmır.
   - Mesaj Enter-dən sonra 2 s sükut olanda yazılır (`PITWALL_TYPING_QUIET_MS`). Sətir Enter-siz qalıbsa, 30 s sükutdan sonra (`PITWALL_TYPING_OPEN_MS`). Menyuya bir düymə ilə cavab Enter qoymur, buna görə gözləmənin həddi var. Amma yarımçıq yazını 30 s saxlasan, mesaj onun arxasına yazılar.

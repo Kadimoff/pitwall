@@ -81,6 +81,38 @@ fn set_owner(node: &mut Value, owner: Option<&str>) {
     }
 }
 
+/// Puts back `orch.quiet` on each card that is not `me`'s: only a card's
+/// owner turns «Mesaj qəbul etmirəm» on and off (D-021), root included.
+pub fn keep_quiet(stored: &Value, merged: &mut Value, me: &str) {
+    let before: HashMap<&str, Option<&Value>> = nodes_of(stored)
+        .iter()
+        .filter_map(|n| Some((id_of(n)?, n.get("orch").and_then(|o| o.get("quiet")))))
+        .collect();
+    let Some(nodes) = merged.get_mut("nodes").and_then(Value::as_array_mut) else { return };
+    for node in nodes.iter_mut() {
+        let Some(owner) = owner_of(node).map(str::to_string) else { continue };
+        if owner == me {
+            continue;
+        }
+        let was = id_of(node).and_then(|id| before.get(id).copied().flatten()).cloned();
+        if let Some(orch) = node.get_mut("orch").and_then(Value::as_object_mut) {
+            match was {
+                Some(quiet) => orch.insert("quiet".into(), quiet),
+                None => orch.remove("quiet"),
+            };
+        }
+    }
+}
+
+/// The name of the card with terminal `sid`, as the board shows it.
+pub fn card_name_of(board: &Value, sid: &str) -> Option<String> {
+    nodes_of(board)
+        .iter()
+        .find(|n| session_of(n) == Some(sid))
+        .and_then(|n| n.get("orch").and_then(|o| o.get("name")).and_then(Value::as_str))
+        .map(str::to_string)
+}
+
 /// A terminal card is its session's owner's, whoever put it on the board:
 /// gives each card whose session is known that owner.
 pub fn stamp_owners(board: &mut Value, session_owner: impl Fn(&str) -> Option<String>) {

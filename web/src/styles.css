@@ -9052,6 +9052,42 @@ input[data-bump] {
   white-space: nowrap;
 }
 
+/* «Mesaj qəbul etmirəm» (D-021): the badge everyone sees, the owner's switch in the menu. */
+.card-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--text);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.grants-quiet {
+  height: auto;
+  align-items: flex-start;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line, rgb(255 255 255 / 0.08));
+  border-radius: 0 0 6px 6px;
+}
+
+.grants-quiet > input {
+  margin-top: 2px;
+}
+
+.grants-quiet small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 /* Helper computers (D-020). */
 .members-helper {
   margin-left: 6px;

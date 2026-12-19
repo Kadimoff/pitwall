@@ -1256,3 +1256,75 @@ async fn on_the_team_server_an_agents_approval_waits_for_root_or_an_admin() {
     assert_eq!(done.status, 200, "{}", done.text);
     assert_eq!(done.body["status"], "done");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_members_agents_are_limited_and_a_quiet_card_takes_none_of_their_messages() {
+    let server = start_with_vault().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    server.board(&besir).await;
+    let mut desk = FakeRunner::connect(server.port(), ROOT_TOKEN, "desk", json!([])).await;
+    let (k, k_token) = server.start_on(&mut desk, ROOT_TOKEN, "/home/k4/app").await;
+    let mut laptop = FakeRunner::connect(server.port(), &besir, "laptop", json!([])).await;
+    let (b, b_token) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    let (b2, _) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+
+    // k4 shares his workspace with Bəşir; one orchestrator is wired to all three agents.
+    let (mut board, etag) = server.board(ROOT_TOKEN).await;
+    board["orch"]["tabs"][0]["members"] = json!(["k4", "besir"]);
+    let nodes = board["nodes"].as_array_mut().unwrap();
+    nodes.push(json!({ "id": "hub", "type": "text", "text": "Komanda", "x": 0, "y": 0, "width": 200, "height": 80, "orch": { "kind": "orchestrator", "tab": "ws-k4", "name": "Komanda" } }));
+    nodes.push(card("c-k", "ws-k4", "K4 claude", &k));
+    nodes.push(card("c-b", "ws-k4", "Bəşir claude", &b));
+    nodes.push(card("c-b2", "ws-k4", "Bəşir köməkçi", &b2));
+    let edges = board["edges"].as_array_mut().unwrap();
+    for (id, to) in [("w1", "c-k"), ("w2", "c-b"), ("w3", "c-b2")] {
+        edges.push(json!({ "id": id, "fromNode": "hub", "fromSide": "right", "toNode": to, "toSide": "left", "orch": { "kind": "wire" } }));
+    }
+    assert_eq!(server.save(ROOT_TOKEN, &board, &etag).await.0, 204);
+
+    // Bəşir's agent writes to k4's agent from Bəşir's page: 30 an hour, then 429 (T-187).
+    let input = format!("/api/sessions/{k}/input");
+    for n in 0..30 {
+        let reply = server.send("POST", &input, Some(&besir), Some(json!({ "text": format!("[Bəşir claude]: {n}"), "from": b })), &[]).await;
+        assert_eq!(reply.status, 204, "message {n}: {}", reply.text);
+    }
+    let over = server.send("POST", &input, Some(&besir), Some(json!({ "text": "[Bəşir claude]: 31", "from": b })), &[]).await;
+    assert_eq!(over.status, 429, "{}", over.text);
+    assert!(over.text.contains("«K4 claude»") && over.text.contains("30 messages in the last hour"), "{}", over.text);
+    // Without a page the same count holds.
+    let pageless = server.mcp_tool(&b_token, "send_message", json!({ "to": "K4 claude", "text": "salam" })).await.unwrap_err();
+    assert!(pageless.contains("30 messages in the last hour"), "{pageless}");
+
+    // «Mesaj qəbul etmirəm» is the owner's alone: Bəşir cannot turn it on for k4's card.
+    let (mut b_view, b_etag) = server.board(&besir).await;
+    let quiet_on = |view: &mut Value, id: &str, on: bool| {
+        let node = view["nodes"].as_array_mut().unwrap().iter_mut().find(|n| n["id"] == id).unwrap();
+        node["orch"]["quiet"] = json!(on);
+    };
+    quiet_on(&mut b_view, "c-k", true);
+    quiet_on(&mut b_view, "c-b", true);
+    assert_eq!(server.save(&besir, &b_view, &b_etag).await.0, 204);
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(server.file("board.canvas")).unwrap()).unwrap();
+    let quiet_of = |board: &Value, id: &str| board["nodes"].as_array().unwrap().iter().find(|n| n["id"] == id).unwrap()["orch"].get("quiet").cloned();
+    assert_eq!(quiet_of(&stored, "c-k"), None, "Bəşir may not change k4's card");
+    assert_eq!(quiet_of(&stored, "c-b"), Some(json!(true)), "his own he may");
+    // Nor can root turn Bəşir's off.
+    let (mut root_view, root_etag) = server.board(ROOT_TOKEN).await;
+    quiet_on(&mut root_view, "c-b", false);
+    assert_eq!(server.save(ROOT_TOKEN, &root_view, &root_etag).await.0, 204);
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(server.file("board.canvas")).unwrap()).unwrap();
+    assert_eq!(quiet_of(&stored, "c-b"), Some(json!(true)), "root may not change Bəşir's card");
+
+    // Bəşir's card takes no message from root's agent, with a page or without.
+    let refused = server.send("POST", &format!("/api/sessions/{b}/input"), Some(ROOT_TOKEN), Some(json!({ "text": "[K4 claude]: salam", "from": k })), &[]).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert!(refused.text.contains("«Bəşir claude» takes no messages from other people's agents"), "{}", refused.text);
+    let refused = server.mcp_tool(&k_token, "send_message", json!({ "to": "Bəşir claude", "text": "salam" })).await.unwrap_err();
+    assert!(refused.contains("takes no messages"), "{refused}");
+    // Bəşir's own agent still writes to it.
+    let own = server.send("POST", &format!("/api/sessions/{b}/input"), Some(&besir), Some(json!({ "text": "[Bəşir köməkçi]: hazır", "from": b2 })), &[]).await;
+    assert_eq!(own.status, 204, "{}", own.text);
+    // Root typing by hand is not an agent's message.
+    assert_eq!(server.send("POST", &format!("/api/sessions/{b}/input"), Some(ROOT_TOKEN), Some(json!({ "text": "ls" })), &[]).await.status, 204);
+}

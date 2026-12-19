@@ -304,6 +304,20 @@ try {
   await page.locator('[data-testid="grants-menu"] input[data-name="omer"]').check()
   const cardOrch = (id) => (boardDoc.nodes ?? []).find((n) => n.id === id)?.orch ?? {}
   await until('grant saved', async () => JSON.stringify(cardOrch('t-besir').grants) === '["omer"]')
+  // D-021 (T-187): in the same menu the owner turns other people's agents' messages off; everyone sees it.
+  if ((await besirCard.getByTestId('card-quiet').count()) !== 0) fail('a card takes messages until its owner says no')
+  await page.locator('[data-testid="card-quiet-toggle"] input').check()
+  await until('quiet saved', async () => cardOrch('t-besir').quiet === true)
+  await besirCard.getByTestId('card-quiet').waitFor()
+  await page.screenshot({ path: join(shots, 'card-quiet.png') })
+  await page.locator('[data-testid="card-quiet-toggle"] input').uncheck()
+  await until('quiet off saved', async () => cardOrch('t-besir').quiet === undefined)
+  await until('badge gone', async () => (await besirCard.getByTestId('card-quiet').count()) === 0)
+  cardOrch('t-omer').quiet = true
+  boardVersion += 1
+  await omerCard.getByTestId('card-quiet').waitFor({ timeout: 8000 })
+  delete cardOrch('t-omer').quiet
+  boardVersion += 1
   await besirCard.getByTestId('card-grants').click()
   await besirCard.getByTestId('card-grants-count').waitFor()
   cardOrch('t-omer').grants = ['besir']
@@ -315,6 +329,7 @@ try {
   await omerCard.getByTestId('card-readonly').waitFor({ timeout: 8000 })
   if ((await omerCard.getByTestId('card-lent').count()) !== 0) fail('a taken-back grant still shows')
   console.log('✓ The owner gives and takes back grants from the card; a granted card is writable and says so')
+  console.log('✓ The owner turns «Mesaj qəbul etmirəm» on and off in the card menu; the badge shows on their card and on another’s quiet card')
 
   // 3b. Duplicate own card sends card name and worktree to POST /api/sessions.
   await besirCard.getByTestId('card-duplicate').click({ force: true })

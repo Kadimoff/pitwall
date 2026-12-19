@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal, type IMarker } from '@xterm/xterm'
-import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, GitBranch, History, KeyRound, Laptop, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, GitBranch, History, KeyRound, Laptop, Lock, Maximize2, MessageSquareOff, Minimize2, RotateCcw, Unplug, X, Zap } from 'lucide-react'
 import { agentOf, useCatalog } from '../agents'
 import { api, sessionSocketUrl } from '../api'
 import { MIN_H, MIN_W, type TerminalNode } from '../board'
@@ -676,6 +676,15 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
               <KeyRound size={11} /> {L('icazəli', 'allowed')}
             </span>
           )}
+          {board.me.mode === 'server' && data.quiet && (
+            <span
+              className="card-quiet"
+              title={L('Başqalarının agentləri bu karta mesaj yaza bilmir (sahibi bağlayıb)', 'Other people’s agents may not message this card (its owner turned that off)')}
+              data-testid="card-quiet"
+            >
+              <MessageSquareOff size={11} /> {L('mesaj qəbul etmir', 'no messages')}
+            </span>
+          )}
           {mine && grants.length > 0 && (
             <span className="card-lent" data-testid="card-grants-count" title={grants.map((g) => board.members.find((m) => m.name === g)?.display || g).join(', ')}>
               <KeyRound size={11} /> {grants.length}
@@ -749,6 +758,13 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
                         {L('Diqqət: bu shell-dir. İcazəli adam kompüterində istənilən əmri işlədə bilər.', 'Careful: this is a shell. Whoever you allow can run any command on your computer.')}
                       </span>
                     )}
+                    <label className="grants-row grants-quiet" data-testid="card-quiet-toggle">
+                      <input type="checkbox" checked={!!data.quiet} onChange={(event) => board.setQuiet(id, event.target.checked)} />
+                      <span>
+                        {L('Mesaj qəbul etmirəm', 'Take no messages')}
+                        <small>{L('Başqalarının agentləri (root-unkular da) bu karta yaza bilməz; öz agentlərin yazır.', 'Other people’s agents (root’s too) may not write to it; your own agents still do.')}</small>
+                      </span>
+                    </label>
                     <span className="grants-note">{L('Bağlamaq yalnız sənə qalır.', 'Only you can close it.')}</span>
                   </span>
                 )}

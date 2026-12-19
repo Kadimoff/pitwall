@@ -1417,6 +1417,20 @@ function BoardScreen() {
     [update],
   )
 
+  // The owner turns other people's agents' messages off for their card (D-021); the server keeps anyone else from changing it.
+  const setQuiet = useCallback(
+    (nodeId: string, on: boolean) =>
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          if (n.id !== nodeId || !isTerminal(n)) return n
+          const { quiet: _old, ...rest } = n.data
+          return { ...n, data: on ? { ...rest, quiet: true } : rest } as BoardNode
+        }),
+      })),
+    [update],
+  )
+
   const styleGroup = useCallback(
     (groupId: string, patch: { tint?: string; role?: string }) =>
       update((b) => ({
@@ -2520,6 +2534,7 @@ function BoardScreen() {
       rename,
       setLayer,
       setGrants,
+      setQuiet,
       setNote,
       setCaption,
       setWeb,
@@ -2549,7 +2564,7 @@ function BoardScreen() {
       computers,
       canWrite,
     }),
-    [sessions, sessionsKnown, paused, shape, rename, setLayer, setGrants, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run, me, membersList, computers, canWrite],
+    [sessions, sessionsKnown, paused, shape, rename, setLayer, setGrants, setQuiet, setNote, setCaption, setWeb, openFile, styleGroup, restart, restartAs, duplicate, maximize, maximized, close, ungroup, focus, removeWire, linking, linkingTab, toggleLink, spawnFor, lastAgent, run, me, membersList, computers, canWrite],
   )
 
   // ── workspaces ───────────────────────────────────────────────

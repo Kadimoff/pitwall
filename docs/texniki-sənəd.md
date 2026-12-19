@@ -867,7 +867,7 @@ Bütün `/api/*` marşrutları və `/ws/term` yalnız lövhənin öz səhifəsin
 | `board_status` | Sənin kartın, workspace-dəki kartlar (ad, agent, vəziyyət), kim kimə bağlıdır, hansı agentləri açmaq olar |
 | `spawn_agent {agent, name, prompt?, yolo?}` | Yanında yeni agent kartı açır: sənə bağlı, `name` ilə (rola görə) adlanmış. `prompt` hazır olanda terminala yazılır. |
 | `stop_agent {name}` | Agentin prosesini bitirir və kartı götürür. Öz kartını dayandırmaq olmur. |
-| `send_message {to, text}` | Sənə naqillə bağlı agentin terminalına mesaj yazır və Enter basır. İnsan orada yazırsa, mesaj o susana qədər növbədə gözləyir (T-186) |
+| `send_message {to, text}` | Sənə naqillə bağlı agentin terminalına mesaj yazır və Enter basır. İnsan orada yazırsa, mesaj o susana qədər növbədə gözləyir (T-186). Başqa üzvün agentinə saatda 30 mesaj gedə bilər; sahibi kartda «Mesaj qəbul etmirəm» seçibsə, heç biri getmir (T-187) |
 | `open_web {url, name?}` | Kartının yanında veb plitə açır (məs. `http://localhost:5173`) |
 | `ask_human {question, options}` | Zəngdə sual göstərir (variantlarla və ya boş siyahı ilə sərbəst cavab). Cavab terminala `[insan]: …` kimi gəlir. |
 | `read_terminal {name, lines?}` | Agentin ekranını mətn kimi oxuyur |
