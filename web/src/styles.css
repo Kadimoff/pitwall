@@ -10273,6 +10273,14 @@ input[data-bump] {
   color: var(--warn, #f59e0b);
 }
 
+.runner-behind code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 12px;
+  user-select: all;
+}
+
 .runner-behind a {
   flex: none;
   color: var(--warn, #f59e0b);

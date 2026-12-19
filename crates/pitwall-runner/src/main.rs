@@ -7,7 +7,7 @@ use pitwall_runner::config::{self, Given, Token};
 use pitwall_runner::connect::{self, AgentCli};
 use pitwall_runner::link::{self, Timing};
 use pitwall_runner::terms::Local;
-use pitwall_runner::{bridge, log};
+use pitwall_runner::{bridge, log, update};
 
 /// Runs your Pitwall terminals on this computer, for a Pitwall server.
 ///
@@ -59,6 +59,12 @@ enum Command {
     /// MCP over stdio to $PITWALL_URL with $PITWALL_TOKEN, for CLIs that
     /// cannot read variables in their config (agy starts it)
     Mcp,
+    /// Install the latest release in place of this binary, checked against its SHA256SUMS
+    Update {
+        /// Only say whether there is a newer release
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 fn read_config(path: Option<PathBuf>) -> Result<Option<config::File>, String> {
@@ -75,6 +81,7 @@ fn main() -> ExitCode {
     match cli.command {
         Some(Command::Connect { agent, apply, server, config }) => connect_cli(agent, apply, server, config),
         Some(Command::Mcp) => bridge::main(),
+        Some(Command::Update { check }) => update_cli(check),
         None => run(cli.run),
     }
 }
@@ -153,7 +160,80 @@ fn new_tokens(config: Option<PathBuf>, first: Option<Token>) -> tokio::sync::mps
     rx
 }
 
+/// `pitwall-runner update [--check]` (D-021, T-191).
+fn update_cli(check: bool) -> ExitCode {
+    let current = env!("CARGO_PKG_VERSION");
+    let Some(release) = update::Release::github() else {
+        eprintln!(
+            "pitwall-runner: there is no release file for {}/{}: build it from source (cargo install --path crates/pitwall-runner)",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        return ExitCode::FAILURE;
+    };
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(err) => {
+            eprintln!("pitwall-runner: cannot tell where this binary is: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("pitwall-runner: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let tag = match runtime.block_on(release.latest()) {
+        Ok(tag) => tag,
+        Err(err) => {
+            eprintln!("pitwall-runner: cannot find the latest release: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let latest = update::version_of(&tag);
+    if !update::newer(latest, current) {
+        println!("pitwall-runner {current} is the latest release.");
+        return ExitCode::SUCCESS;
+    }
+    if check {
+        println!("pitwall-runner {current}: {latest} is out. `pitwall-runner update` installs it.");
+        return ExitCode::SUCCESS;
+    }
+    // Asked before the file changes: afterwards the running one's path no longer matches.
+    let running = update::running(&exe);
+    println!("Downloading pitwall-runner {latest} ({})…", release.asset);
+    if let Err(err) = runtime.block_on(release.install(&tag, &exe)) {
+        eprintln!("pitwall-runner: {err}");
+        return ExitCode::FAILURE;
+    }
+    println!("pitwall-runner {latest} is installed at {} (checked against SHA256SUMS).", exe.display());
+    let restart = if cfg!(windows) {
+        "Ctrl+C in its window and start it again, or Stop-ScheduledTask / Start-ScheduledTask 'Pitwall runner'"
+    } else {
+        "systemctl --user restart pitwall-runner, or Ctrl+C in its window and start it again"
+    };
+    match running {
+        Some(pids) if pids.is_empty() => {}
+        Some(pids) => {
+            let pids = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+            println!(
+                "pitwall-runner is running here (pid {pids}): it keeps {current} until it is restarted, and its terminals close when it stops. Restart it once its agents are done: {restart}."
+            );
+        }
+        None => println!(
+            "If pitwall-runner is running, it keeps {current} until it is restarted, and its terminals close when it stops. Restart it once its agents are done: {restart}."
+        ),
+    }
+    ExitCode::SUCCESS
+}
+
 fn run(args: RunArgs) -> ExitCode {
+    // What an update on Windows left: the old exe, free to go now (T-191).
+    if let Ok(exe) = std::env::current_exe() {
+        update::tidy(&exe);
+    }
     let config_path = args.config.clone().or_else(config::default_path);
     let file_token = config_path.as_deref().and_then(|path| config::read_file(path).ok().flatten()).and_then(|file| file.token);
     let settings = read_config(args.config).and_then(|file| {

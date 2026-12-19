@@ -29,7 +29,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The longest response head and the longest chunk-size line.
 const MAX_HEAD: usize = 64 * 1024;
 
-trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 /// Where requests go: the parts of `PITWALL_URL`.
@@ -81,8 +81,8 @@ enum Framing {
 }
 
 /// A response with its body still to read.
-struct Reply {
-    status: u16,
+pub(crate) struct Reply {
+    pub(crate) status: u16,
     headers: Vec<(String, String)>,
     reader: BufReader<Box<dyn Io>>,
     framing: Framing,
@@ -91,12 +91,12 @@ struct Reply {
 }
 
 impl Reply {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
 
     /// The next piece of the body; `None` at its end.
-    async fn chunk(&mut self) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) async fn chunk(&mut self) -> io::Result<Option<Vec<u8>>> {
         if self.done {
             return Ok(None);
         }
@@ -173,7 +173,7 @@ async fn read_line(reader: &mut BufReader<Box<dyn Io>>) -> io::Result<String> {
 }
 
 /// One HTTP/1.1 request on its own connection.
-async fn request(target: &Target, method: &str, headers: &[(&str, String)], body: &[u8]) -> io::Result<Reply> {
+pub(crate) async fn request(target: &Target, method: &str, headers: &[(&str, String)], body: &[u8]) -> io::Result<Reply> {
     let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((target.host.as_str(), target.port)))
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "the server did not answer"))??;

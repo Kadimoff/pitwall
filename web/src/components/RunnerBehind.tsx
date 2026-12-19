@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowUpCircle, X } from 'lucide-react'
 import type { MemberInfo, MeInfo } from '../api'
 import { L } from '../i18n'
-import { behindKey, runnerBehind } from '../versions'
+import { behindKey, runnerBehind, SELF_UPDATE_FROM, updatesItself } from '../versions'
 
 /** Where a member reads how to update a runner. */
 export const UPDATE_DOC_URL = 'https://github.com/Kadimoff/pitwall/blob/main/docs/coolify.md#yenil%C9%99'
@@ -31,6 +31,8 @@ export function RunnerBehind({ me, members }: { me: MeInfo; members: MemberInfo[
     window.localStorage.setItem(CLOSED_KEY, key)
     setClosed(key)
   }
+  // From 0.1.3 a runner updates itself; an older one is updated by hand (T-191).
+  const itself = behind.every(({ runner }) => updatesItself(runner.version))
   const which = behind
     .map(({ runner, why }) => {
       const at = runner.version ? `v${runner.version}` : L('versiya demir', 'says no version')
@@ -44,7 +46,14 @@ export function RunnerBehind({ me, members }: { me: MeInfo; members: MemberInfo[
         {behind.length === 1
           ? L(`Runner-in köhnədir: ${which} · server v${server}.`, `Your runner is behind: ${which} · server v${server}.`)
           : L(`Runner-lərin köhnədir: ${which} · server v${server}.`, `Your runners are behind: ${which} · server v${server}.`)}{' '}
-        {L('Klonlama və kartın dəyişiklikləri işləməyə bilər.', 'Cloning and a card’s changes may not work.')}
+        {L('Klonlama və kartın dəyişiklikləri işləməyə bilər.', 'Cloning and a card’s changes may not work.')}{' '}
+        {itself ? (
+          <>
+            {L('Kompüterində:', 'On your computer:')} <code data-testid="runner-behind-cmd">pitwall-runner update</code>
+          </>
+        ) : (
+          L(`v${SELF_UPDATE_FROM}-dən runner özü yenilənir (pitwall-runner update); bu dəfə əl ilə.`, `From v${SELF_UPDATE_FROM} a runner updates itself (pitwall-runner update); this time by hand.`)
+        )}
       </span>
       <a href={UPDATE_DOC_URL} target="_blank" rel="noreferrer" data-testid="runner-behind-how">
         {L('Necə yeniləmək', 'How to update')}

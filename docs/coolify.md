@@ -354,6 +354,23 @@ Runner-in serverdən köhnədirsə, lövhənin yuxarısında banner çıxır (D-
 
 `runner.toml` və token dəyişmir: yeni binar eyni faylı oxuyur.
 
+**v0.1.3-dən: `pitwall-runner update`** (D-021, T-191). Runner özünü yeniləyir:
+
+```sh
+pitwall-runner update --check   # yeni versiya varmı: «… 0.1.4 is out» və ya «… is the latest release»
+pitwall-runner update           # endirir, yoxlayır, binarı dəyişir
+systemctl --user restart pitwall-runner   # Windows: Stop-ScheduledTask / Start-ScheduledTask 'Pitwall runner'
+```
+
+Əmr belə işləyir:
+- GitHub-dan son release-i tapır: `releases/latest`-in göstərdiyi tag. Versiya səndəkindən yeni deyilsə, heç nə etmir.
+- Öz OS-u üçün faylı (`pitwall-runner-linux-x86_64` və ya `pitwall-runner-windows-x86_64.exe`) və `SHA256SUMS`-u endirir. Faylın SHA-256-sı siyahıdakı ilə uyğun gəlməsə, xəta verir və binar dəyişmir.
+- Yeni faylı işləyən binarın yanına yazır, sonra onun adını dəyişib köhnəsinin yerinə qoyur. Ona görə yolda heç vaxt yarımçıq fayl olmur. Windows işləyən `.exe`-ni dəyişməyə qoymur, amma adını dəyişməyə qoyur: köhnəsi `pitwall-runner.old.exe` olur, runner növbəti dəfə başlayanda onu silir.
+- Runner işləyirsə, əmr bunu deyir (Linux-da pid ilə). İşləyən runner köhnə versiyada qalır, yeni versiya yenidən başlayanda işləyir. Yenidən başlayanda onun terminalları bağlanır, ona görə bunu agentlər işini bitirəndən sonra et.
+- Binar başqasınındırsa (məs. `/usr/local/bin`, root-un), yazmaq olmur və əmr xəta verir. Onda aşağıdakı kimi əl ilə yenilə.
+
+v0.1.2 və əvvəlki runner-də `update` əmri yoxdur. Onları bir dəfə əl ilə yenilə.
+
 Linux:
 
 ```sh

@@ -20,6 +20,7 @@ pub mod connect;
 pub mod fs;
 pub mod link;
 pub mod terms;
+pub mod update;
 pub mod worktree;
 
 /// A line on the runner's stderr. Never give it a token.

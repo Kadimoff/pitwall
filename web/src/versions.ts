@@ -3,6 +3,12 @@ import type { RunnerInfo } from './api'
 /** What a runner must be able to do for today's board (T-167, T-169). */
 export const RUNNER_FEATURES = ['clone', 'changes'] as const
 
+/** The first runner that updates itself: `pitwall-runner update` (T-191). */
+export const SELF_UPDATE_FROM = '0.1.3'
+
+/** Whether runner version `v` has `pitwall-runner update`. */
+export const updatesItself = (v: string | null | undefined) => !!v && compareVersions(v, SELF_UPDATE_FROM) >= 0
+
 /**
  * Compares two versions number by number: `0.1.10` is newer than `0.1.9`.
  * A pre-release (`1.0.0-rc.1`) comes before its release; build metadata

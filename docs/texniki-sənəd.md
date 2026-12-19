@@ -112,6 +112,7 @@ Komanda bir serverdə işləyir, hər üzvün terminalları isə öz kompüterin
 | `pitwall token <agent>` | Agentin tokenini çap edir: `export PITWALL_TOKEN="$(pitwall token codex)"` |
 | `pitwall init [DIR]` | Layihədə tapşırıq alətləri üçün lazım olanları yaradır (S-83). Yaradılanlar: `obsidian/Başla.md`, `Proses/Agent protokolu.md` (ümumi qaydalar), `Şablonlar/Tapşırıq.md`, boş `Tapşırıqlar/` və `Jurnal/` (`.gitkeep` ilə). Olan faylı üstündən yazmır, nəyi yaratdığını və saxladığını deyir, sonra növbəti əmrləri göstərir. Token çap etmir. |
 | `pitwall --version` | Versiya |
+| `pitwall-runner update [--check]` | Runner-i son release-ə yeniləyir (v0.1.3-dən, T-191). Faylı `SHA256SUMS` ilə yoxlayır və binarı atomik dəyişir. `--check` yalnız yeni versiyanın olub-olmadığını deyir. Ətraflı: `docs/coolify.md` «Yenilə». |
 
 - Quraşdırılmış `pitwall` başqa layihədə `obsidian/Tapşırıqlar` tapmasa, tapşırıq alətləri sönülü qalır. Bu halda serve logu və lövhənin tapşırıqlar paneli `pitwall init`-i göstərir. `init`-dən sonra serveri yenidən başlatmaq lazımdır.
 - Şablonlar binarın içindədir: `crates/pitwall-cli/templates/` və repodakı `obsidian/Şablonlar/Tapşırıq.md`. Test şablonlarda bu layihənin qərarlarına (D-0…), «Mərhələ»yə və «Rollar»a keçid olmadığını yoxlayır.

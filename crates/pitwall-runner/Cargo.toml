@@ -19,6 +19,8 @@ clap = { version = "4.6.10", features = ["derive"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 pitwall-proto = { path = "../pitwall-proto" }
 pitwall-pty = { path = "../pitwall-pty" }
+# The SHA-256 of a release file (`update`): the ring rustls already builds.
+ring = "0.17.14"
 # ring, not aws-lc: no cmake, and it builds for Windows with a plain C compiler.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
