@@ -14,6 +14,28 @@ export type ThreadEntry = {
   text: string
   /** For a report: what happened. */
   tone?: 'done' | 'waiting' | 'exited'
+  /** The same report this many times in a row (T-201): «Main finished» ×5 is one line; `at` is the last, `first` the first. */
+  count?: number
+  first?: number
+}
+
+/** The same report again: same card, same words, same tone. */
+const sameReport = (a: ThreadEntry | undefined, b: Pick<ThreadEntry, 'kind' | 'who' | 'text' | 'tone'>) =>
+  !!a && a.kind === 'report' && b.kind === 'report' && a.who === b.who && a.text === b.text && a.tone === b.tone
+
+/**
+ * Runs of the same report as one entry, its count summed, its time the
+ * last (T-201). For a thread saved before reports were joined as they came.
+ */
+export function collapseRepeats(list: readonly ThreadEntry[]): ThreadEntry[] {
+  const out: ThreadEntry[] = []
+  for (const entry of list) {
+    const last = out.at(-1)
+    if (last && sameReport(last, entry)) {
+      out[out.length - 1] = { ...entry, id: last.id, count: (last.count ?? 1) + (entry.count ?? 1), first: last.first ?? last.at }
+    } else out.push(entry)
+  }
+  return out
 }
 
 export const MAX = 500
@@ -53,11 +75,22 @@ export function openThread(project: string): void {
   emit()
 }
 
-/** Adds a line; `at` for one said earlier (a message from while the page was closed). */
-export function addToThread(entry: Omit<ThreadEntry, 'id' | 'at'> & { at?: number }): void {
+/**
+ * Adds a line; `at` for one said earlier (a message from while the page was
+ * closed). The report just said again (an agent that finishes, starts and
+ * finishes) counts up on the last line instead of adding one (T-201).
+ */
+export function addToThread(entry: Omit<ThreadEntry, 'id' | 'at' | 'count' | 'first'> & { at?: number }): void {
   if (!key) return
   const last = entries.at(-1)
-  entries = [...entries, { ...entry, id: (last?.id ?? 0) + 1, at: entry.at ?? Date.now() }].slice(-MAX)
+  const at = entry.at ?? Date.now()
+  if (last && sameReport(last, entry)) {
+    entries = [...entries.slice(0, -1), { ...last, at, count: (last.count ?? 1) + 1, first: last.first ?? last.at }]
+    save()
+    emit()
+    return
+  }
+  entries = [...entries, { ...entry, id: (last?.id ?? 0) + 1, at }].slice(-MAX)
   save()
   emit()
 }
@@ -72,6 +105,9 @@ function subscribe(listener: () => void) {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
+
+/** The thread as it is now, outside React (tests). */
+export const threadNow = (): readonly ThreadEntry[] => entries
 
 export function useThread(): readonly ThreadEntry[] {
   return useSyncExternalStore(subscribe, () => entries)

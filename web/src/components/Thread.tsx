@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { CheckCircle2, ChevronDown, ChevronRight, Clock, CornerDownLeft, Info, MessageSquare, Send, Trash2, X, XCircle } from 'lucide-react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Clock, CornerDownLeft, Info, MessageSquare, Send, SquareTerminal, Trash2, X, XCircle } from 'lucide-react'
 import {
   answerThreadQuestion,
   clearThread,
+  collapseRepeats,
   dismissThreadQuestion,
   groupThread,
   hourBucket,
@@ -20,11 +21,37 @@ import '../thread.css'
 
 type Filter = 'all' | 'command' | 'report'
 
-const FILTERS: { id: Filter; label: string }[] = [
+const FILTERS: { id: Filter; label: string; icon?: ReactNode }[] = [
   { id: 'all', label: L('Hamısı', 'All') },
-  { id: 'command', label: L('Əmrlər', 'Commands') },
-  { id: 'report', label: L('Hesabatlar', 'Reports') },
+  { id: 'command', label: L('Əmrlər', 'Commands'), icon: <SquareTerminal size={12} aria-hidden="true" /> },
+  { id: 'report', label: L('Hesabatlar', 'Reports'), icon: <ClipboardList size={12} aria-hidden="true" /> },
 ]
+
+/** What the person typed: «Sən» (kept in Azerbaijani in old threads) or «You». */
+const isMine = (who: string) => who === 'Sən' || who === 'You'
+
+/** How Main is, as the dot by its name shows it: ready, busy, not running, or in trouble. */
+type Tone = 'on' | 'busy' | 'off' | 'error'
+function moodTone(mood: KittyState): Tone {
+  if (mood === 'sleep') return 'off'
+  if (mood === 'error') return 'error'
+  if (mood === 'thinking' || mood === 'working' || mood === 'debug') return 'busy'
+  return 'on'
+}
+
+/** A steady colour per name, so one agent's avatar is always the same. */
+function hueOf(name: string): number {
+  let hash = 0
+  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
+  return hash % 360
+}
+
+/** «Main finished» under the name «Main» reads «Finished». */
+function withoutName(who: string, text: string): string {
+  if (!text.startsWith(`${who} `)) return text
+  const rest = text.slice(who.length + 1)
+  return rest.charAt(0).toLocaleUpperCase(lang) + rest.slice(1)
+}
 
 const time = (at: number) => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
 
@@ -75,9 +102,10 @@ export function Thread({ project, onPick, header }: { project: string; onPick: (
   const live = useThreadLive()
   const [filter, setFilter] = useState<Filter>('all')
   const listRef = useRef<HTMLOListElement>(null)
-  const shown = filter === 'all' ? entries : entries.filter((e) => e.kind === filter)
+  const shown = collapseRepeats(filter === 'all' ? entries : entries.filter((e) => e.kind === filter))
   const groups = filter === 'all' ? groupThread(entries) : null
   const statusText = live.status || fallbackStatus(mood)
+  const tone = live.questions.length ? 'busy' : moodTone(mood)
 
   // Newest at the bottom, and the panel opens there.
   useLayoutEffect(() => {
@@ -88,10 +116,19 @@ export function Thread({ project, onPick, header }: { project: string; onPick: (
   return (
     <div className="thread" role="dialog" aria-label="Thread" data-testid="thread">
       <div className="thread-hero" data-testid="thread-hero">
-        {mascot && <kitty-2d className="thread-kitty" state={mood} data-testid="thread-kitty" data-state={mood} aria-hidden="true" />}
+        <span className={`thread-hero-avatar is-${tone}`} data-testid="thread-hero-avatar">
+          {mascot ? (
+            <kitty-2d className="thread-kitty" state={mood} data-testid="thread-kitty" data-state={mood} aria-hidden="true" />
+          ) : (
+            <span className="thread-hero-initial" aria-hidden="true">
+              M
+            </span>
+          )}
+        </span>
         <div className="thread-hero-info">
           <span className="thread-hero-name">Main</span>
           <span className="thread-status" data-testid="thread-status">
+            <span className={`thread-status-dot is-${tone}`} data-testid="thread-status-dot" aria-hidden="true" />
             {statusText}
           </span>
         </div>
@@ -113,6 +150,7 @@ export function Thread({ project, onPick, header }: { project: string; onPick: (
               onClick={() => setFilter(f.id)}
               data-testid={`thread-filter-${f.id}`}
             >
+              {f.icon}
               {f.label}
             </button>
           ))}
@@ -182,31 +220,47 @@ function renderWithHours<T extends { id: number; at: number }>(
   return out
 }
 
-function CommandBubble({ entry, onPick }: { entry: ThreadEntry; onPick: (text: string) => void }) {
-  const who = entry.who === 'Sən' ? L('Sən', 'You') : entry.who
+function Avatar({ who }: { who: string }) {
   return (
-    <div className="thread-command" data-testid="thread-command">
-      <span className="thread-who">{who}</span>
-      <button
-        type="button"
-        className="thread-bubble thread-reuse"
-        onClick={() => onPick(entry.text)}
-        title={L('Panelə yaz', 'Put it in the field')}
-      >
+    <span className={`thread-avatar${who === 'Main' ? ' is-main' : ''}`} style={{ '--hue': hueOf(who) } as CSSProperties} aria-hidden="true">
+      {badgeText(who)}
+    </span>
+  )
+}
+
+/** A command: the person's on the right, in their colour; an agent's (spawn, a message) on the left, under its avatar. */
+function CommandBubble({ entry, onPick }: { entry: ThreadEntry; onPick: (text: string) => void }) {
+  const mine = isMine(entry.who)
+  const who = mine ? L('Sən', 'You') : entry.who
+  return (
+    <div className={`thread-command ${mine ? 'is-mine' : 'is-agent'}`} data-testid="thread-command">
+      {!mine && <Avatar who={entry.who} />}
+      <button type="button" className="thread-bubble thread-reuse" onClick={() => onPick(entry.text)} title={L('Sahəyə yaz', 'Put it in the field')}>
+        <span className="thread-bubble-head">
+          <span className="thread-who">{who}</span>
+          <time className="thread-time">{time(entry.at)}</time>
+        </span>
         <span className="thread-text">{entry.text}</span>
-        <CornerDownLeft size={12} />
+        <CornerDownLeft size={12} className="thread-reuse-icon" aria-hidden="true" />
       </button>
-      <time className="thread-time">{time(entry.at)}</time>
     </div>
   )
 }
 
-function ReportGroup({ reports }: { reports: ThreadEntry[] }) {
+function ReportGroup({ reports: all }: { reports: ThreadEntry[] }) {
   const [open, setOpen] = useState(true)
+  const reports = collapseRepeats(all)
   const label = L(
     `${reports.length} hesabat`,
     `${reports.length} ${reports.length === 1 ? 'report' : 'reports'}`,
   )
+  // One report needs no folding.
+  if (reports.length === 1)
+    return (
+      <div className="thread-group" data-testid="thread-group">
+        <ReportRow entry={reports[0]} />
+      </div>
+    )
   return (
     <div className="thread-group" data-testid="thread-group">
       <button
@@ -245,18 +299,26 @@ function ToneIcon({ tone }: { tone?: ThreadEntry['tone'] }) {
 }
 
 function ReportRow({ entry }: { entry: ThreadEntry }) {
+  const count = entry.count ?? 1
   return (
     <div className={`thread-report tone-${entry.tone ?? 'info'}`} data-testid="thread-report">
-      <span className="thread-avatar" aria-hidden="true">
-        {badgeText(entry.who)}
-      </span>
+      <Avatar who={entry.who} />
       <div className="thread-report-body">
         <div className="thread-report-head">
           <span className="thread-agent">{entry.who}</span>
           <ToneIcon tone={entry.tone} />
+          {count > 1 && (
+            <span
+              className="thread-count"
+              title={L(`${count} dəfə, ${time(entry.first ?? entry.at)} – ${time(entry.at)}`, `${count} times, ${time(entry.first ?? entry.at)} – ${time(entry.at)}`)}
+              data-testid="thread-count"
+            >
+              ×{count}
+            </span>
+          )}
           <time className="thread-time">{time(entry.at)}</time>
         </div>
-        <span className="thread-text">{entry.text}</span>
+        <span className="thread-text">{withoutName(entry.who, entry.text)}</span>
       </div>
     </div>
   )
@@ -271,9 +333,7 @@ function QuestionCard({ question }: { question: ThreadQuestion }) {
   return (
     <div className="thread-question" data-testid="thread-question">
       <div className="thread-question-head">
-        <span className="thread-avatar" aria-hidden="true">
-          {badgeText(question.name)}
-        </span>
+        <Avatar who={question.name} />
         <span className="thread-agent">{question.name}</span>
         <Clock size={12} className="thread-tone-icon" aria-label={L('Sual gözləyir', 'Waiting for answer')} />
         <time className="thread-time">{time(question.at)}</time>
