@@ -25,6 +25,7 @@ import {
 } from './board'
 import { liveOf } from './motion'
 import { L } from './i18n'
+import { foldName } from './fold'
 
 /** Room between an orchestrator and its team, and between cards. */
 export const TEAM_GAP = 96
@@ -61,10 +62,10 @@ export function mayTalk(from: TerminalNode, to: TerminalNode, nodes: readonly Bo
   return hubsOf(to.id, nodes, edges).some((h) => mine.has(h.id))
 }
 
-/** A card in `tab` by its name, ignoring case and spaces at the ends. */
+/** A card in `tab` by its name, ignoring case, spaces at the ends and İ/i. */
 export function cardNamed(name: unknown, tab: string, nodes: readonly BoardNode[]): BoardNode | undefined {
-  const wanted = String(name ?? '').trim().toLowerCase()
-  return nodes.find((n) => n.data.tab === tab && n.data.name.trim().toLowerCase() === wanted)
+  const wanted = foldName(name)
+  return nodes.find((n) => n.data.tab === tab && foldName(n.data.name) === wanted)
 }
 
 export type CardState = 'working' | 'waiting for input' | 'ready' | 'ended'

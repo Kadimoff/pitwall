@@ -281,7 +281,10 @@ function typeFor(width: number): number {
   return Math.max(13, Math.min(32, Math.floor(width / (TYPE_COLS * 0.6))))
 }
 
-export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
+/** Below this width the card's head leaves out its kitty, so its buttons stay inside (T-174). */
+const NARROW_HEAD_W = 420
+
+export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNode>) {
   // Re-render when the server's catalog arrives: an agent's look and abilities come from it.
   useCatalog()
   const board = useBoardApi()
@@ -634,12 +637,14 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
       >
         <header className="card-head card-drag">
           <AgentMenu id={id} current={data.agent} info={info} writable={canWrite && !data.theirs} onChanges={() => setChangesOpen(true)} />
-          <PixelKitty
-            state={phaseToKittyState(phase)}
-            size={26}
-            className="card-kitty"
-            title={phaseLabel(phase)}
-          />
+          {(width ?? NARROW_HEAD_W) >= NARROW_HEAD_W && (
+            <PixelKitty
+              state={phaseToKittyState(phase)}
+              size={26}
+              className="card-kitty"
+              title={phaseLabel(phase)}
+            />
+          )}
           {editing ? (
             <input
               className="card-name-input nodrag"
