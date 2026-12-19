@@ -69,6 +69,8 @@ fn valid_sid(sid: &str) -> bool {
 
 /// What a session about to start on a runner will be, once it has.
 pub struct Starting {
+    /// Who it is for: the member who opened it, also on someone else's helper runner (D-020).
+    pub owner: String,
     pub agent: String,
     pub flags: Flags,
     pub cwd: String,
@@ -169,11 +171,13 @@ pub struct Runners {
     root: String,
     /// `agents.yaml`: roles for agents the default roles do not list.
     agents: Option<Agents>,
+    /// Who opened the terminals on helper runners (D-020), kept across restarts.
+    team: Option<Arc<crate::team::Team>>,
     me: Weak<Runners>,
 }
 
 impl Runners {
-    pub fn new(sessions: Arc<Sessions>, tokens: SessionTokens, root: String, agents: Option<Agents>) -> Arc<Self> {
+    pub fn new(sessions: Arc<Sessions>, tokens: SessionTokens, root: String, agents: Option<Agents>, team: Option<Arc<crate::team::Team>>) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             inner: Mutex::default(),
             serial: AtomicU64::new(1),
@@ -182,6 +186,7 @@ impl Runners {
             tokens,
             root,
             agents,
+            team,
             me: me.clone(),
         })
     }
@@ -228,6 +233,11 @@ impl Runners {
                 .max_by_key(|conn| (conn.connected_ms, conn.serial))
                 .cloned(),
         }
+    }
+
+    /// Whether runner `id` is connected now.
+    pub fn is_connected(&self, id: &str) -> bool {
+        lock(&self.inner).conns.contains_key(id)
     }
 
     /// `member`'s connected runners.
@@ -423,6 +433,8 @@ impl Runners {
                 tracing::warn!(runner = %conn.id, sid = %held.sid, "a held session with a bad id or agent; left alone");
                 continue;
             }
+            // On someone else's helper runner it stays the one who opened it (D-020).
+            let owner = self.team.as_ref().and_then(|team| team.lent_to(&held.sid)).unwrap_or_else(|| member.name.clone());
             let start = RemoteStart {
                 id: held.sid.clone(),
                 agent: held.agent.clone(),
@@ -430,7 +442,7 @@ impl Runners {
                 pid: held.pid,
                 size: Size { cols: held.cols, rows: held.rows },
                 started_ms: Some(held.started_ms),
-                remote: Remote::new(member.name.clone(), conn.id.clone(), conn.host.clone(), String::new(), conn.windows(), self.wire()),
+                remote: Remote::new(owner.clone(), conn.id.clone(), conn.host.clone(), String::new(), conn.windows(), self.wire()),
             };
             let live = match self.sessions.insert_remote(start) {
                 Ok(live) => live,
@@ -439,8 +451,8 @@ impl Runners {
                     continue;
                 }
             };
-            let identity = self.identity(&held.agent, &member.name);
-            if !held.token.is_empty() && !self.tokens.restore(&held.token, identity, &member.name, &held.sid) {
+            let identity = self.identity(&held.agent, &owner);
+            if !held.token.is_empty() && !self.tokens.restore(&held.token, identity, &owner, &held.sid) {
                 tracing::warn!(runner = %conn.id, sid = %held.sid, "a held session's token was not taken");
             }
             live.await_replay();
@@ -458,7 +470,7 @@ impl Runners {
         }
     }
 
-    fn on_message(&self, conn: &Conn, member: &Member, message: ToServer) {
+    fn on_message(&self, conn: &Conn, _member: &Member, message: ToServer) {
         match message {
             ToServer::Started { sid, pid } => {
                 let Some(pending) = lock(&conn.starts).remove(&sid) else {
@@ -470,7 +482,7 @@ impl Runners {
                     }
                     return;
                 };
-                let Starting { agent, flags, cwd, size } = pending.starting;
+                let Starting { owner, agent, flags, cwd, size } = pending.starting;
                 let start = RemoteStart {
                     id: sid.clone(),
                     agent,
@@ -478,7 +490,7 @@ impl Runners {
                     pid,
                     size,
                     started_ms: None,
-                    remote: Remote::new(member.name.clone(), conn.id.clone(), conn.host.clone(), cwd, conn.windows(), self.wire()),
+                    remote: Remote::new(owner, conn.id.clone(), conn.host.clone(), cwd, conn.windows(), self.wire()),
                 };
                 match self.sessions.insert_remote(start) {
                     Ok(live) => {

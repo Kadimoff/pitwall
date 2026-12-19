@@ -16,6 +16,7 @@
 //! HTTP: `GET/POST /api/members`, `POST /api/members/{name}/token`,
 //! `POST /api/members/{name}/admin {minutes}`, `DELETE /api/members/{name}`.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -253,7 +254,25 @@ struct TeamFile {
     members: Vec<Stored>,
     #[serde(default)]
     root: RootEntry,
+    /// Helper computers (D-020): runner id → who else may open terminals on
+    /// it, `*` for the whole team.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    helpers: BTreeMap<String, Vec<String>>,
+    /// Terminals opened on someone else's helper runner: session id → who
+    /// opened it and where, so they stay that person's across a restart.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    lent: BTreeMap<String, Lent>,
 }
+
+/// A terminal on a helper runner (D-020).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Lent {
+    pub owner: String,
+    pub runner: String,
+}
+
+/// Everyone, in `helpers`.
+pub const EVERYONE: &str = "*";
 
 impl Stored {
     fn role_at(&self, now: u64) -> Role {
@@ -501,8 +520,69 @@ impl Team {
         self.change(|file| {
             let before = file.members.len();
             file.members.retain(|m| m.name != name);
-            if file.members.len() == before { Err(TeamError::NotFound) } else { Ok(()) }
+            if file.members.len() == before {
+                return Err(TeamError::NotFound);
+            }
+            // Their helper runners close, and they are taken off everyone else's.
+            let own = format!("{name}/");
+            file.helpers.retain(|runner, _| !runner.starts_with(&own));
+            for list in file.helpers.values_mut() {
+                list.retain(|who| who != name);
+            }
+            file.helpers.retain(|_, list| !list.is_empty());
+            file.lent.retain(|_, lent| lent.owner != name && !lent.runner.starts_with(&own));
+            Ok(())
         })
+    }
+
+    /// Who else may open terminals on runner `id` (D-020); empty: only its owner.
+    pub fn helper_for(&self, id: &str) -> Vec<String> {
+        lock(&self.file).helpers.get(id).cloned().unwrap_or_default()
+    }
+
+    /// Whether `name` may open a terminal on someone else's runner `id`.
+    pub fn may_use_runner(&self, id: &str, name: &str) -> bool {
+        lock(&self.file).helpers.get(id).is_some_and(|list| list.iter().any(|who| who == EVERYONE || who == name))
+    }
+
+    /// Opens runner `id` to `who` (names, or `*`); an empty list closes it.
+    pub fn set_helper(&self, id: &str, who: &[String]) -> Result<(), TeamError> {
+        let owner = id.split_once('/').map(|(owner, _)| owner).unwrap_or_default();
+        let mut list: Vec<String> = Vec::new();
+        for name in who {
+            if name != EVERYONE && !is_valid_name(name) {
+                return Err(TeamError::Invalid(format!("'{name}' is not a name")));
+            }
+            if name != owner && !list.contains(name) {
+                list.push(name.clone());
+            }
+        }
+        if list.iter().any(|name| name == EVERYONE) {
+            list = vec![EVERYONE.to_string()];
+        }
+        self.change(|file| {
+            if list.is_empty() {
+                file.helpers.remove(id);
+            } else {
+                file.helpers.insert(id.to_string(), list);
+            }
+            Ok(())
+        })
+    }
+
+    /// Notes that `sid`, on someone else's runner, is `lent`'s owner's; drops
+    /// notes of terminals that are gone (`gone` says which).
+    pub fn lend(&self, sid: &str, lent: Lent, gone: impl Fn(&str, &Lent) -> bool) -> Result<(), TeamError> {
+        self.change(|file| {
+            file.lent.retain(|sid, lent| !gone(sid, lent));
+            file.lent.insert(sid.to_string(), lent);
+            Ok(())
+        })
+    }
+
+    /// Who opened `sid` on someone else's runner, if anyone did.
+    pub fn lent_to(&self, sid: &str) -> Option<String> {
+        lock(&self.file).lent.get(sid).map(|lent| lent.owner.clone())
     }
 
     /// A person's projects (most recently opened first) and the open one (§8).
@@ -716,6 +796,37 @@ mod tests {
             root: "k4".into(),
             root_token: "r".repeat(40),
         }
+    }
+
+    #[test]
+    fn a_runner_opens_to_some_or_all_and_closes_when_its_owner_leaves() {
+        let dir = tempfile::tempdir().unwrap();
+        let team = Team::open(&config(dir.path())).unwrap();
+        team.add("kamil", "Kamil").unwrap();
+        team.add("besir", "Bəşir").unwrap();
+        assert!(!team.may_use_runner("kamil/gpu", "besir"), "closed by default");
+        team.set_helper("kamil/gpu", &["besir".into(), "kamil".into(), "besir".into()]).unwrap();
+        assert_eq!(team.helper_for("kamil/gpu"), ["besir"], "its owner is not listed, nor twice");
+        assert!(team.may_use_runner("kamil/gpu", "besir") && !team.may_use_runner("kamil/gpu", "omer"));
+        team.set_helper("kamil/gpu", &["omer".into(), EVERYONE.into()]).unwrap();
+        assert_eq!(team.helper_for("kamil/gpu"), [EVERYONE]);
+        assert!(team.may_use_runner("kamil/gpu", "omer"));
+        assert!(team.set_helper("kamil/gpu", &["Bad Name".into()]).is_err());
+        team.set_helper("besir/pc", &["kamil".into()]).unwrap();
+
+        // Who opened a terminal on a helper is kept across a restart; ones gone are dropped on the next.
+        team.lend("s1", Lent { owner: "besir".into(), runner: "kamil/gpu".into() }, |_, _| false).unwrap();
+        let again = Team::open(&config(dir.path())).unwrap();
+        assert_eq!(again.lent_to("s1").as_deref(), Some("besir"));
+        again.lend("s2", Lent { owner: "omer".into(), runner: "kamil/gpu".into() }, |sid, _| sid == "s1").unwrap();
+        assert_eq!(again.lent_to("s1"), None);
+
+        // Kamil leaves: his runner closes, and he is off Bəşir's.
+        again.remove("kamil").unwrap();
+        assert!(again.helper_for("kamil/gpu").is_empty());
+        assert!(again.helper_for("besir/pc").is_empty());
+        assert_eq!(again.lent_to("s2"), None);
+        team.set_helper("kamil/gpu", &[]).unwrap();
     }
 
     #[test]

@@ -104,7 +104,7 @@ use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use pitwall_core::{Actor, Meta, Vault, Verdict};
 use pitwall_mcp::{McpConfig, SessionTokens};
 use pitwall_proto::{Answer, ToRunner};
@@ -304,7 +304,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
     let root = team.as_ref().map(|team| team.root().to_string());
     let runners = root.as_ref().map(|root| {
         let listed = mcp.as_ref().map(|mcp| mcp.agents.clone());
-        runners::Runners::new(Arc::clone(&sessions), tokens.clone(), root.clone(), listed)
+        runners::Runners::new(Arc::clone(&sessions), tokens.clone(), root.clone(), listed, team.clone())
     });
     if let Some(mcp) = mcp.as_mut() {
         mcp.board = Some(Arc::new(desk::DeskBoard {
@@ -353,6 +353,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/members/{name}", delete(member_remove))
         .route("/api/members/{name}/token", post(team::renew_token))
         .route("/api/members/{name}/admin", post(team::set_admin))
+        .route("/api/runners/{owner}/{host}/helper", put(runner_helper))
         .route("/api/agents", get(list_agents))
         .route("/api/fs/list", get(fs_list))
         .route("/api/fs/read", get(fs_read))
@@ -677,7 +678,8 @@ fn access(me: &Member, live: &Live, mates: &HashSet<String>) -> Access {
         // A terminal of this server: local mode, where `me` is its one person.
         return if me.is_root() { Access::Write } else { Access::None };
     };
-    if owner == me.name {
+    if owner == me.name || runs_on_computer_of(live, &me.name) {
+        // One's own; or one opened on one's helper computer: it is theirs to stop (D-020).
         Access::Write
     } else if me.is_root() {
         if live.agent == "shell" { Access::See } else { Access::Write }
@@ -686,6 +688,11 @@ fn access(me: &Member, live: &Live, mates: &HashSet<String>) -> Access {
     } else {
         Access::None
     }
+}
+
+/// Whether `live` runs on a runner of `name`'s (a helper computer they lent, D-020).
+fn runs_on_computer_of(live: &Live, name: &str) -> bool {
+    live.remote().is_some_and(|remote| remote.runner.split_once('/').is_some_and(|(member, _)| member == name))
 }
 
 /// Whether the owner of terminal `id` let `me` use it (D-020): a card of
@@ -1055,9 +1062,16 @@ async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Resp
     let (Some(team), Some(runners)) = (&state.team, &state.runners) else {
         return reject(StatusCode::CONFLICT, NO_RUNNER);
     };
-    let Some(conn) = runners.pick(&me.name, new.runner.as_deref()) else {
-        return reject(StatusCode::CONFLICT, NO_RUNNER);
+    // The member's own runner, or a helper runner someone opened to them (D-020).
+    let conn = match runners.pick(&me.name, new.runner.as_deref()) {
+        Some(conn) => conn,
+        None => match new.runner.as_deref().filter(|id| id.contains('/')).and_then(|id| runners.get(id)) {
+            Some(conn) if team.may_use_runner(&conn.id, &me.name) => conn,
+            Some(conn) => return reject(StatusCode::FORBIDDEN, format!("{} sənə açıq deyil: sahibi onu köməkçi etməyib", conn.id)),
+            None => return reject(StatusCode::CONFLICT, NO_RUNNER),
+        },
     };
+    let borrowed = conn.member != me.name;
     let catalog = agents::team_catalog(state.config.board.as_deref()).await;
     let program = match session_program(&catalog, &new.agent, new.yolo, new.resume) {
         Ok(program) => program,
@@ -1068,6 +1082,8 @@ async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Resp
     }
     let cwd = match &new.cwd {
         Some(cwd) => cwd.to_string_lossy().into_owned(),
+        // On a helper computer the member's own project folder is not there: its home is.
+        None if borrowed => conn.home.clone(),
         None => team.projects(&me.name).and_then(|(_, open)| open).unwrap_or_default(),
     };
     if !projects::looks_absolute(&cwd) {
@@ -1107,7 +1123,7 @@ async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Resp
         env,
         worktree,
     };
-    let starting = runners::Starting { agent: new.agent.clone(), flags: Flags { yolo: new.yolo, resumed: new.resume }, cwd, size };
+    let starting = runners::Starting { owner: me.name.clone(), agent: new.agent.clone(), flags: Flags { yolo: new.yolo, resumed: new.resume }, cwd, size };
     let mut answer = match conn.start(message, starting) {
         Ok(answer) => answer,
         Err(err) => {
@@ -1127,7 +1143,14 @@ async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Resp
     };
     match result {
         Ok(Ok(live)) => {
-            tracing::info!(sid = %live.id, agent = %live.agent, runner = %conn.id, "started on a runner");
+            if borrowed {
+                let lent = team::Lent { owner: me.name.clone(), runner: conn.id.clone() };
+                let gone = |sid: &str, lent: &team::Lent| runners.is_connected(&lent.runner) && state.sessions.get(sid).is_none();
+                if let Err(err) = team.lend(&live.id, lent, gone) {
+                    tracing::warn!(%err, sid = %live.id, "who opened a terminal on a helper runner is not kept");
+                }
+            }
+            tracing::info!(sid = %live.id, agent = %live.agent, runner = %conn.id, owner = %me.name, "started on a runner");
             (StatusCode::CREATED, Json(with_tools(state, live.info()))).into_response()
         }
         Ok(Err(error)) => {
@@ -1759,9 +1782,39 @@ async fn members_list(State(state): State<Arc<AppState>>) -> Response {
         let name = member.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
         let on = runners.of_member(&name);
         member["online"] = json!(!on.is_empty());
-        member["runners"] = json!(on);
+        let mut listed = json!(on);
+        if let (Some(team), Some(list)) = (&state.team, listed.as_array_mut()) {
+            for runner in list {
+                let id = runner.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                runner["helper_for"] = json!(team.helper_for(&id));
+            }
+        }
+        member["runners"] = listed;
     }
     Json(members).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct HelperFor {
+    /// Who else may open terminals on it: names, or `*` for the whole team; empty closes it.
+    #[serde(rename = "for")]
+    who: Vec<String>,
+}
+
+/// `PUT /api/runners/{owner}/{host}/helper {for}` (D-020): the runner's owner
+/// (or root) opens their computer to others as a helper, or closes it.
+async fn runner_helper(State(state): State<Arc<AppState>>, me: Member, UrlPath((owner, host)): UrlPath<(String, String)>, Json(body): Json<HelperFor>) -> Response {
+    let Some(team) = &state.team else { return reject(StatusCode::NOT_FOUND, "this server runs in local mode: it has no runners") };
+    if owner != me.name && !me.is_root() {
+        return reject(StatusCode::FORBIDDEN, "only the runner's owner (or root) opens it to others");
+    }
+    if !team::is_valid_name(&owner) || host.is_empty() || host.contains('/') {
+        return reject(StatusCode::BAD_REQUEST, "no such runner");
+    }
+    match team.set_helper(&format!("{owner}/{host}"), &body.who) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => reject(StatusCode::BAD_REQUEST, err.to_string()),
+    }
 }
 
 /// `DELETE /api/members/{name}` (`team.rs`); then their runners are cut

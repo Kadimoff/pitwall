@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal, type IMarker } from '@xterm/xterm'
-import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, History, KeyRound, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, History, KeyRound, Laptop, Lock, Maximize2, Minimize2, RotateCcw, Unplug, X } from 'lucide-react'
 import { agentOf, useCatalog } from '../agents'
 import { api, sessionSocketUrl } from '../api'
 import { MIN_H, MIN_W, type TerminalNode } from '../board'
@@ -176,6 +176,11 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
   // Server mode: the owner lets others type into it (D-020); one they let sees it says so.
   const mine = board.me.mode === 'server' && !!info?.owner && info.owner === board.me.name
   const grants = data.grants ?? []
+  // The computer it runs on, when that says something: someone else's helper, or one of several of the owner's (D-020).
+  const [runnerOwner, runnerHost] = (info?.runner ?? '').split('/')
+  const ownersRunners = board.members.find((m) => m.name === info?.owner)?.runners.length ?? 0
+  const showHost = board.me.mode === 'server' && !!runnerHost && (runnerOwner !== info?.owner || ownersRunners > 1)
+  const hostLabel = runnerOwner !== info?.owner ? `${runnerHost} · ${board.members.find((m) => m.name === runnerOwner)?.display || runnerOwner}` : runnerHost
   const lentToMe = board.me.mode === 'server' && !!info?.owner && info.owner !== board.me.name && grants.includes(board.me.name)
   const known = sessionPhase(data.session, board)
   const gone = known === 'gone'
@@ -498,6 +503,11 @@ export function TerminalCard({ id, data, selected }: NodeProps<TerminalNode>) {
           {board.me.mode === 'server' && ownerDisplay && (
             <span className="card-owner" data-testid="card-owner" title={info?.runner ?? info?.owner}>
               {ownerDisplay}
+            </span>
+          )}
+          {showHost && (
+            <span className="card-host" data-testid="card-host" title={L(`${info?.runner} kompüterində işləyir`, `Runs on ${info?.runner}`)}>
+              <Laptop size={11} /> {hostLabel}
             </span>
           )}
           {lentToMe && (

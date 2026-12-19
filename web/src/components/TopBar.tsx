@@ -432,7 +432,7 @@ export function TopBar(props: Props) {
         <Bell questions={props.questions} onAnswer={props.onAnswer} onDismiss={props.onDismiss} />
         {props.me?.mode === 'server' && (
           <>
-            {(props.me.role === 'root' || props.me.role === 'admin') && props.onMembers && (
+            {props.onMembers && (
               <button
                 type="button"
                 className="icon-button"

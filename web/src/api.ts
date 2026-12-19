@@ -46,6 +46,8 @@ export type RunnerInfo = {
   host: string
   os: string
   agents: string[]
+  /** Who else may open terminals on it (D-020): names, or `*` for the whole team. */
+  helper_for?: string[]
 }
 
 export type MemberInfo = {
@@ -179,6 +181,11 @@ export const api = {
   logout: () => call<void>('POST', '/api/logout'),
   members: () => call<MemberInfo[]>('GET', '/api/members'),
   addMember: (name: string, display: string) => call<CreatedMember>('POST', '/api/members', { name, display }),
+  /** Opens runner `owner/host` to others as a helper computer (D-020); an empty list closes it. */
+  setHelper: (id: string, who: string[]) => {
+    const [owner, host] = id.split('/')
+    return call<void>('PUT', `/api/runners/${encodeURIComponent(owner)}/${encodeURIComponent(host)}/helper`, { for: who })
+  },
   rotateMemberToken: (name: string) => call<CreatedMember>('POST', `/api/members/${encodeURIComponent(name)}/token`),
   setMemberAdmin: (name: string, minutes: number | null) => call<void>('POST', `/api/members/${encodeURIComponent(name)}/admin`, { minutes }),
   deleteMember: (name: string) => call<void>('DELETE', `/api/members/${encodeURIComponent(name)}`),

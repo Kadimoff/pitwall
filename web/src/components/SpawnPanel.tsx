@@ -73,7 +73,17 @@ type Props = {
   onSelect?: () => void
   /** The agent T places (T-081). */
   lastAgent?: AgentId
+  /** Server mode: the computers new cards can open on (D-020), and the chosen one ('' = the latest of one's own). */
+  computers?: Computer[]
+  computer?: string
+  onComputer?: (id: string) => void
 }
+
+/** A computer a card can open on (D-020): one of the person's runners, or a helper lent to them. */
+export type Computer = { id: string; host: string; owner: string; ownerDisplay: string; mine: boolean; agents: string[] }
+
+/** «laptop» for one's own, «gpu · Kamil» for a helper. */
+export const computerLabel = (c: Computer) => (c.mine ? c.host : `${c.host} · ${c.ownerDisplay}`)
 
 /**
  * A narrow rail of tools on the left, so it never hides the board; the full
@@ -82,7 +92,7 @@ type Props = {
 /** Single keys of the board's tools (T-081): shown in their tooltips. */
 export const TOOL_KEYS = { select: 'V', agent: 'T', pen: 'P', eraser: 'E', mission: 'X' } as const
 
-export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, onSelect, lastAgent }: Props) {
+export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, onSelect, lastAgent, computers = [], computer = '', onComputer }: Props) {
   const keyOf = (id: Placeable) => (id === 'pen' ? TOOL_KEYS.pen : id === 'eraser' ? TOOL_KEYS.eraser : id === lastAgent ? TOOL_KEYS.agent : null)
   const withKey = (title: string, id: Placeable) => {
     const key = keyOf(id)
@@ -307,6 +317,19 @@ export function SpawnPanel({ placing, open, onOpen, onPick, onQuick, onImages, o
               <X size={15} />
             </button>
           </div>
+          {computers.length > 0 && onComputer && (
+            <label className="spawn-computer" title={L('Yeni kartlar bu kompüterdə açılır', 'New cards open on this computer')}>
+              <span>{L('Kompüter', 'Computer')}</span>
+              <select value={computers.some((c) => c.id === computer) ? computer : ''} onChange={(event) => onComputer(event.target.value)} data-testid="spawn-computer">
+                <option value="">{L('Öz kompüterim (sonuncu qoşulan)', 'My computer (latest connected)')}</option>
+                {computers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.mine ? computerLabel(c) : `${computerLabel(c)} ${L('(köməkçi)', '(helper)')}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <ul className="spawn-list">{core.map((agent) => row(agentEntry(agent)))}</ul>
           {others.length > 0 && (
             <>

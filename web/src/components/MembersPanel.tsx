@@ -1,9 +1,72 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Copy, ExternalLink, KeyRound, Laptop, RefreshCw, Shield, Trash2, UserPlus, Users, X } from 'lucide-react'
-import { api, describe, type CreatedMember, type MeInfo, type MemberInfo } from '../api'
+import { api, describe, type CreatedMember, type MeInfo, type MemberInfo, type RunnerInfo } from '../api'
 import { L } from '../i18n'
 
 const RELEASES_URL = 'https://github.com/Kadimoff/pitwall/releases/latest'
+
+/** Whether runner `r` is open to `name` as a helper computer (D-020). */
+export function helpsMe(r: RunnerInfo, name: string): boolean {
+  return !!r.helper_for?.some((who) => who === '*' || who === name)
+}
+
+/** The runner's owner (or root) opens it to the whole team or to some, or closes it (D-020). */
+function HelperSwitch({ runner, owner, people, onChanged }: { runner: RunnerInfo; owner: string; people: MemberInfo[]; onChanged: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState('')
+  // What was just chosen shows at once; the next list from the server replaces it.
+  const saved = (runner.helper_for ?? []).join(',')
+  const [chosen, setChosen] = useState<string[] | null>(null)
+  useEffect(() => setChosen(null), [saved])
+  const who = chosen ?? (saved ? saved.split(',') : [])
+  const everyone = who.includes('*')
+  const label = everyone ? L('köməkçi: hamıya', 'helper: everyone') : who.length ? L(`köməkçi: ${who.length} nəfər`, `helper: ${who.length}`) : L('köməkçi et', 'make it a helper')
+  const save = async (next: string[]) => {
+    setError('')
+    setChosen(next)
+    try {
+      await api.setHelper(runner.id, next)
+      onChanged()
+    } catch (err) {
+      setChosen(null)
+      setError(describe(err))
+    }
+  }
+  return (
+    <span className="grants-anchor">
+      <button type="button" className={`members-helper${who.length ? ' is-on' : ''}`} onClick={() => setOpen(!open)} data-testid="runner-helper">
+        {label}
+      </button>
+      {open && (
+        <span className="grants-menu" role="menu" data-testid="helper-menu">
+          <span className="grants-head">{L(`${runner.host} kompüterində kim terminal aça bilər:`, `Who may open terminals on ${runner.host}:`)}</span>
+          <label className="grants-row">
+            <input type="checkbox" checked={everyone} onChange={(event) => void save(event.target.checked ? ['*'] : [])} data-name="*" />
+            <span>{L('Bütün komanda', 'The whole team')}</span>
+          </label>
+          {!everyone &&
+            people
+              .filter((p) => p.name !== owner)
+              .map((p) => (
+                <label key={p.name} className="grants-row">
+                  <input
+                    type="checkbox"
+                    checked={who.includes(p.name)}
+                    onChange={(event) => void save(event.target.checked ? [...who, p.name] : who.filter((w) => w !== p.name))}
+                    data-name={p.name}
+                  />
+                  <span>{p.display || p.name}</span>
+                </label>
+              ))}
+          <span className="grants-warn">
+            {L('Onlar bu kompüterdə öz terminallarını açacaq (GPU və s. üçün). Hər birini sən də görür və bağlaya bilərsən.', 'They open their own terminals on this computer (for a GPU and such). You see each one and can close it.')}
+          </span>
+          {error && <span className="grants-note">{error}</span>}
+        </span>
+      )}
+    </span>
+  )
+}
 
 export function runnerCommand(os: 'linux' | 'windows', token = '<token>'): string {
   // Run from the folder it was downloaded to: PowerShell and a Unix shell do not look in the current folder by themselves (T-158).
@@ -78,6 +141,8 @@ export function MembersPanel({ me, onClose, onChanged }: { me: MeInfo; onClose: 
   }, [onClose])
 
   const isRoot = me.role === 'root'
+  // Adding people and their tokens are root's and admins'; everyone lends their own computers (D-020).
+  const manages = isRoot || me.role === 'admin'
 
   const handleAdd = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -193,6 +258,7 @@ export function MembersPanel({ me, onClose, onChanged }: { me: MeInfo; onClose: 
           </div>
         )}
 
+        {manages && (
         <form className="members-add" onSubmit={(e) => void handleAdd(e)}>
           <input
             value={name}
@@ -213,6 +279,7 @@ export function MembersPanel({ me, onClose, onChanged }: { me: MeInfo; onClose: 
             <UserPlus size={14} /> {L('Əlavə et', 'Add')}
           </button>
         </form>
+        )}
 
         {error && (
           <p className="home-error" data-testid="members-error">
@@ -243,6 +310,12 @@ export function MembersPanel({ me, onClose, onChanged }: { me: MeInfo; onClose: 
                     ? m.runners.map((r) => (
                         <span key={r.id} className="members-runner-tag">
                           <Laptop size={11} /> {r.host} ({r.os})
+                          {(m.name === me.name || isRoot) && (
+                            <HelperSwitch runner={r} owner={m.name} people={list} onChanged={() => void refresh()} />
+                          )}
+                          {m.name !== me.name && !isRoot && helpsMe(r, me.name) && (
+                            <span className="home-badge is-online" data-testid="runner-helps-me">{L('sənə açıq', 'open to you')}</span>
+                          )}
                         </span>
                       ))
                     : L('Qoşulu runner yoxdur', 'No connected runner')}

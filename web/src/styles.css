@@ -8938,3 +8938,63 @@ input[data-bump] {
   line-height: 1.4;
   white-space: nowrap;
 }
+
+/* Helper computers (D-020). */
+.members-helper {
+  margin-left: 6px;
+  padding: 0 7px;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.members-helper.is-on {
+  border-color: color-mix(in srgb, #4cc38a 55%, transparent);
+  background: color-mix(in srgb, #4cc38a 16%, transparent);
+  color: var(--text);
+}
+
+.card-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.spawn-computer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 8px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.spawn-computer select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.members-runner-tag .grants-menu {
+  left: 0;
+  right: auto;
+}

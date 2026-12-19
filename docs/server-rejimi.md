@@ -70,7 +70,8 @@ Yazılış atomikdir (müvəqqəti fayl, sonra `rename`), faylın icazəsi `600`
 
 | Sorğu | Kim | Cavab |
 |---|---|---|
-| `GET /api/members` | hamı | `[{name, display, role, admin_until, online, runners: [{id, host, os, agents}]}]`. Token və hash cavaba düşmür. |
+| `GET /api/members` | hamı | `[{name, display, role, admin_until, online, runners: [{id, host, os, agents, helper_for}]}]`. Token və hash cavaba düşmür. `helper_for`: runner-də kimin terminal aça bildiyi (§6a). |
+| `PUT /api/runners/{owner}/{host}/helper {for}` | runner-in sahibi, root | `for: ["besir"]`, `["*"]` (bütün komanda) və ya `[]` (bağla). `204`. Başqasının runner-i → `403`. |
 | `POST /api/members {name, display}` | root, admin | `201 {name, token}`. Token yalnız bu cavabda görünür. Üzvün öz workspace-i də yaradılır (§5). |
 | `POST /api/members/{name}/token` | root | Yeni token, köhnəsi dərhal işləməz olur. `{name, token}` |
 | `POST /api/members/{name}/admin {minutes}` | root | `minutes: null` adminliyi geri alır. Root-un öz rolu dəyişmir. |
@@ -117,6 +118,25 @@ Yazılış atomikdir (müvəqqəti fayl, sonra `rename`), faylın icazəsi `600`
   - Runner yenidən qoşulanda `Hello.sessions` ilə eyni `sid`-lər yenidən bağlanır.
   - Server bu `sid`-i tanımırsa (yəni restart olub), `Live` yaradır və `Replay` istəyir. Lövhə köhnə `sid`-lə kartı yenidən qoşur.
   - Sessiya id-ləri restart-dan sonra da toqquşmamalıdır. İndiki `{run:x}-{n}` buna uyğundur.
+
+### 6a. Köməkçi kompüterlər (D-020, T-166)
+
+Məsələn, Kamilin GPU-lu kompüteri var və Bəşir modelini orada öyrətmək istəyir. Kamil o kompüterdə adi qaydada `pitwall-runner` işə salır (`--host gpu`). Sonra Üzvlər panelində runner-inin yanındakı «köməkçi et» düyməsindən Bəşiri və ya «Bütün komanda»nı seçir. Panel artıq hamıya açıqdır: üzv əlavə etmək və token vermək yenə root və adminlərə qalır, öz kompüterini açmaq isə hər kəsin öz işidir.
+
+- `team.json`-da `helpers: {"kamil/gpu": ["besir"] | ["*"]}` saxlanılır. Runner qopsa da qeyd qalır, Kamil onu bağlayana qədər.
+- Bəşir «Agent yarat» siyahısının yuxarısındakı «Kompüter» seçimində `gpu · Kamil (köməkçi)`-ni seçir. Yeni kartlar orada açılır (`POST /api/sessions {runner: "kamil/gpu"}`). Seçim brauzerdə yadda qalır; restart olunan kart isə öz kompüterində qalır.
+- **Sahib açan adamdır.** Terminal Bəşirindir: onun rəngində görünür, agentin MCP adı `claude@besir`-dir, tapşırıqları Bəşirin adına götürür. Kartda «gpu · Kamil» nişanı olur.
+- **Kompüterin sahibi də görür, yaza və bağlaya bilər.** Kamil öz kompüterində açılan hər terminalı görür, ona yaza və `DELETE` edə bilər (`Access::Write`), çünki o, onun kompüteridir.
+- Qovluq verilməyibsə terminal köməkçi kompüterin ev qovluğunda açılır: Bəşirin öz layihə yolu orada yoxdur.
+- Server restart olanda runner terminalları geri qaytarır. Kimin açdığı `team.json`-un `lent` hissəsində saxlanılır, ona görə terminal yenə Bəşirin qalır. Bitmiş terminalların qeydi növbəti açılışda silinir.
+- Kamil runner-i bağlayanda (`for: []`) yeni terminal açmaq dərhal `403` olur. Açıq terminallar işləməyə davam edir, Kamil onları özü bağlaya bilər.
+- Üzv silinəndə onun runner-ləri bağlanır, o da başqalarının siyahısından çıxır.
+
+**Tailscale ilə (gələcək).** Runner serverə özü qoşulur (çıxan WebSocket), ona görə köməkçi kompüterə açıq port, statik IP və ya VPN lazım deyil: internet kifayətdir. Tailscale qurulanda iki yol var:
+1. Server yenə public qalır, kompüterlər Tailscale-siz qoşulur. Heç nə dəyişmir.
+2. Server yalnız tailnet-də olur: `pitwall serve --public-url https://pitwall.<tailnet>.ts.net --listen 100.x.y.z:7777` (və ya `tailscale serve`). Runner-lər `--server https://pitwall.<tailnet>.ts.net` ilə qoşulur. Bu halda lövhəni yalnız tailnet-dəki insanlar görür.
+
+Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi işləyir. GPU kompüterində runner-i xidmət kimi işlətmək olar (`systemd --user` və ya Windows Task Scheduler): kompüter açılanda özü qoşulur.
 
 ### Sessiya tokenləri və agent kimliyi (MCP)
 

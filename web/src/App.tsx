@@ -74,6 +74,8 @@ import {
 } from './board'
 import { rebase } from './rebase'
 import { colorOf } from './people'
+import { helpsMe } from './components/MembersPanel'
+import type { Computer } from './components/SpawnPanel'
 import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
 import { assign, glide, liveOf, pulse, useLives } from './motion'
 import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, isHeld, START_MS, take, useHeld } from './held'
@@ -147,6 +149,9 @@ function grantedTo(nodes: readonly BoardNode[], session: string | null, owner: s
   if (!session) return false
   return nodes.some((n) => isTerminal(n) && n.data.session === session && (n.data.owner ?? owner) === owner && !!n.data.grants?.includes(name))
 }
+
+/** Where the computer new cards open on is kept (D-020). */
+const COMPUTER_KEY = 'pitwall.computer'
 
 /** Two tries at putting this page's changes onto a board saved elsewhere (T-162); then the page asks. */
 const MAX_REBASES = 2
@@ -296,6 +301,16 @@ function BoardScreen() {
   // «Yolo»: agents start with their flag for running without asking. Off unless the person turns it on.
   const [yolo, setYolo] = useState(() => stored('orch.yolo', false))
   const yoloRef = useRef(yolo)
+  // Server mode: which computer new cards open on (D-020): one of the person's runners or a helper lent to them; '' = the latest of their own.
+  const [computer, setComputerState] = useState(() => localStorage.getItem(COMPUTER_KEY) ?? '')
+  const computerRef = useRef(computer)
+  const computersRef = useRef<Computer[]>([])
+  const setComputer = useCallback((id: string) => {
+    computerRef.current = id
+    setComputerState(id)
+    if (id) localStorage.setItem(COMPUTER_KEY, id)
+    else localStorage.removeItem(COMPUTER_KEY)
+  }, [])
   yoloRef.current = yolo
   const fit = useMemo(() => fitOptions(), [])
   // Both are read by xyflow on every change: a fresh object, or `fitView` turning
@@ -1033,11 +1048,13 @@ function BoardScreen() {
    * and continuing its last conversation if asked.
    */
   const startAgent = useCallback(
-    async (agent: AgentId, grid: { cols: number; rows: number }, resume = false, yolo = yoloRef.current, name?: string) => {
+    async (agent: AgentId, grid: { cols: number; rows: number }, resume = false, yolo = yoloRef.current, name?: string, on?: string) => {
       const known = agentOf(agent)
       const wantYolo = yolo && known.yolo
       if (yolo && !known.yolo && agent !== 'shell') toast(L(`${known.label} üçün yolo bayrağı yoxdur: adi rejimdə başlayır.`, `${known.label} has no yolo flag: it starts in normal mode.`), 'info')
-      const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume, worktree: agent !== 'shell', name })
+      // A card restarted stays on its computer while that is there; a new one opens on the chosen computer (D-020).
+      const runner = (on && computersRef.current.some((c) => c.id === on) ? on : computerRef.current) || undefined
+      const info = await api.start(agent, grid.cols, grid.rows, { yolo: wantYolo, resume, worktree: agent !== 'shell', name, runner })
       if (wantYolo && !info.yolo) toast(L('Server yolo-nu tanımır: agent adi rejimdə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know yolo: the agent started in normal mode. Restart `pitwall serve`.'))
       if (resume && !info.resumed) toast(L('Server «davam et»-i tanımır: agent yeni söhbətlə başladı. `pitwall serve`-i yenidən başlat.', 'The server does not know «continue»: the agent started a new conversation. Restart `pitwall serve`.'))
       return info
@@ -1246,11 +1263,12 @@ function BoardScreen() {
       const node = boardRef.current.nodes.find((n) => n.id === nodeId)
       if (!node || !isTerminal(node)) return
       const old = node.data.session
+      const was = old ? sessionsRef.current.get(old)?.runner : undefined
       if (old && sessionsRef.current.has(old)) await api.close(old).catch(() => undefined)
       unpause(old)
       const grid = estimateGrid(node.width, node.height)
       try {
-        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', yoloRef.current, node.data.name)
+        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', yoloRef.current, node.data.name, was)
         markFresh(info.id)
         remember(info)
         patchData(nodeId, { session: info.id })
@@ -3500,6 +3518,19 @@ function BoardScreen() {
   // ── derived ──────────────────────────────────────────────────
   const active = board.meta.active
   const activeNodes = board.nodes.filter((n) => n.data.tab === active)
+  // The computers new cards can open on (D-020): the person's runners, then helpers lent to them.
+  const computers = useMemo<Computer[]>(
+    () =>
+      me.mode !== 'server'
+        ? []
+        : membersList.flatMap((m) =>
+            m.runners
+              .filter((r) => m.name === me.name || helpsMe(r, me.name))
+              .map((r) => ({ id: r.id, host: r.host, owner: m.name, ownerDisplay: m.display || m.name, mine: m.name === me.name, agents: r.agents })),
+          ).sort((a, b) => Number(b.mine) - Number(a.mine)),
+    [me.mode, me.name, membersList],
+  )
+  computersRef.current = computers
   // Owners on a team board (D-019, T-161): each person's colour, their nodes framed in it, other people's locked here.
   const team = me.mode === 'server'
   const seesAll = me.role === 'root' || me.role === 'admin'
@@ -3586,7 +3617,7 @@ function BoardScreen() {
       <ThreadWatcher cards={shape.terminals} sessions={sessions} sessionsKnown={sessionsKnown} paused={paused} />
       <div className={`app${placing ? ' is-placing' : ''}${linking ? ' is-linking' : ''}`}>
         {home && <HomeScreen listing={repos} serverMode={me.mode === 'server'} onOpen={openRepo} onClose={closeRepo} onBack={() => setHome(false)} />}
-        {membersOpen && me.mode === 'server' && (me.role === 'root' || me.role === 'admin') && (
+        {membersOpen && me.mode === 'server' && (
           <MembersPanel me={me} onClose={() => setMembersOpen(false)} onChanged={() => void api.members().then(setMembersList, () => {})} />
         )}
         {runnerPrompt !== null && (
@@ -3807,6 +3838,9 @@ function BoardScreen() {
               setGhost(null)
             }}
             lastAgent={lastAgent}
+            computers={computers}
+            computer={computer}
+            onComputer={setComputer}
           />
           <RightToolbar
             onFit={fitAll}

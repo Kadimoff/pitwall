@@ -96,6 +96,17 @@ const server = createServer(async (req, res) => {
       return
     }
     if (path === '/api/members' && req.method === 'GET') return json(200, members)
+    const helper = path.match(/^\/api\/runners\/([^/]+)\/([^/]+)\/helper$/)
+    if (helper && req.method === 'PUT') {
+      const body = await readBody()
+      const runner = members.find((m) => m.name === helper[1])?.runners.find((r) => r.host === helper[2])
+      if (helper[1] !== currentUser.name && currentUser.role !== 'root') return json(403, { error: 'not yours' })
+      if (!runner) return json(400, { error: 'no such runner' })
+      runner.helper_for = body.for
+      res.writeHead(204)
+      res.end()
+      return
+    }
     if (path === '/api/members' && req.method === 'POST') {
       const body = await readBody()
       members.push({ name: body.name, display: body.display, role: 'member', admin_until: null, online: false, runners: [] })
@@ -274,6 +285,40 @@ try {
   if (!startedLog[0].name) fail(`POST /api/sessions missing name: ${JSON.stringify(startedLog[0])}`)
   if (startedLog[0].worktree !== true) fail(`POST /api/sessions expected worktree=true: ${JSON.stringify(startedLog[0])}`)
   console.log(`✓ POST /api/sessions receives card name («${startedLog[0].name}») and worktree=true`)
+
+  // 3e. Helper computers (D-020, T-166): a member lends their own runner; a computer lent to them opens new cards.
+  await page.getByTestId('members-open').click()
+  await page.getByTestId('members-panel').waitFor()
+  if ((await page.getByTestId('member-add-name').count()) !== 0) fail('a member should not add people')
+  const besirRow = page.locator('[data-testid="member-row"][data-member="besir"]')
+  const k4Row = page.locator('[data-testid="member-row"][data-member="k4"]')
+  if ((await k4Row.getByTestId('runner-helper').count()) !== 0) fail('a member cannot lend someone else’s runner')
+  await besirRow.getByTestId('runner-helper').click()
+  await page.locator('[data-testid="helper-menu"] input[data-name="omer"]').check()
+  await until('runner lent to Ömər', async () => JSON.stringify(members[1].runners[0].helper_for) === '["omer"]')
+  await until('switch says so', async () => (await besirRow.getByTestId('runner-helper').innerText()).includes('1'))
+  await page.locator('[data-testid="helper-menu"] input[data-name="*"]').check()
+  await until('runner lent to all', async () => JSON.stringify(members[1].runners[0].helper_for) === '["*"]')
+  members[0].runners[0].helper_for = ['besir']
+  await page.getByTestId('members-close').click()
+  await page.getByTestId('members-open').click()
+  await k4Row.getByTestId('runner-helps-me').waitFor()
+  await page.getByTestId('members-close').click()
+  await page.getByTestId('rail-open').click()
+  const pickComputer = page.getByTestId('spawn-computer')
+  await until('k4’s desk offered', async () => (await pickComputer.locator('option[value="k4/desk"]').count()) === 1)
+  if ((await pickComputer.locator('option').count()) !== 3) fail(`computers offered: ${await pickComputer.locator('option').allInnerTexts()}`)
+  await pickComputer.selectOption('k4/desk')
+  await page.keyboard.press('Escape')
+  await besirCard.getByTestId('card-duplicate').dispatchEvent('click')
+  await until('started on the helper', async () => startedLog.length === 2)
+  if (startedLog[1].runner !== 'k4/desk') fail(`a new card should open on the chosen computer: ${JSON.stringify(startedLog[1])}`)
+  await page.getByTestId('rail-open').click()
+  await pickComputer.selectOption('')
+  await page.keyboard.press('Escape')
+  delete members[0].runners[0].helper_for
+  delete members[1].runners[0].helper_for
+  console.log('✓ A member lends their runner to one or all; a computer lent to them is offered and new cards open there')
 
   // 4. Mission map shows owner and offline status.
   await page.getByTestId('mission-toggle').click()

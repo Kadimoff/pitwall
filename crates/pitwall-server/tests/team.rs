@@ -458,6 +458,22 @@ async fn on_a_shared_workspace_each_person_changes_only_their_own_nodes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_a_runners_owner_or_root_opens_it_as_a_helper() {
+    let server = start().await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+    let path = "/api/runners/besir/gpu/helper";
+    let origin = [("origin", ORIGIN)];
+    assert_eq!(server.send("PUT", path, Some(&besir), Some(json!({ "for": ["*"] })), &origin).await.status, 204);
+    assert_eq!(server.send("PUT", path, Some(&omer), Some(json!({ "for": ["omer"] })), &origin).await.status, 403, "not his computer");
+    assert_eq!(server.send("PUT", path, Some(ROOT_TOKEN), Some(json!({ "for": [] })), &origin).await.status, 204);
+    assert_eq!(server.send("PUT", path, Some(&besir), Some(json!({ "for": ["Not A Name"] })), &origin).await.status, 400);
+    assert_eq!(server.send("PUT", path, Some(&besir), Some(json!({ "nobody": true })), &origin).await.status, 422);
+    let saved = std::fs::read_to_string(server.file("team.json")).unwrap();
+    assert!(!saved.contains("helpers"), "closed again: {saved}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_page_learns_cheaply_whether_its_view_changed() {
     let server = start().await;
     server.board(ROOT_TOKEN).await;
