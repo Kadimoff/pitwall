@@ -1676,11 +1676,18 @@ async fn a_repo_card_reads_each_members_own_clone_through_their_own_runner() {
     let (reply, ()) = tokio::join!(server.get("/api/repo/status?tab=w-n", Some(&besir)), answer);
     assert_eq!(reply.status, 200, "{}", reply.text);
     assert_eq!(reply.body["base"]["behind"], 2);
+    assert_eq!(reply.body["runner"], "besir/laptop", "the card says which computer it read");
+
+    // Asked again within seconds (another tab, another card): the state kept, the runner not asked.
+    let again = server.get("/api/repo/status?tab=w-n", Some(&besir)).await;
+    assert_eq!(again.body, reply.body);
+    assert!(laptop.quiet().await, "the kept state is given without asking the runner");
+    // «Yenilə» reads git again.
     let answer = async {
         let ask = laptop.text().await;
         laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "error", "message": "/home/besir/nervis is not in a git repository" } })).await;
     };
-    let (reply, ()) = tokio::join!(server.get("/api/repo/status?tab=w-n", Some(&besir)), answer);
+    let (reply, ()) = tokio::join!(server.get("/api/repo/status?tab=w-n&fresh=true", Some(&besir)), answer);
     assert_eq!(reply.status, 422, "{}", reply.text);
 
     // The card's files: the same folder, through the runner the page names.
@@ -1694,6 +1701,17 @@ async fn a_repo_card_reads_each_members_own_clone_through_their_own_runner() {
     assert_eq!(reply.status, 200, "{}", reply.text);
     assert_eq!(reply.body["entries"][0]["name"], "main.ts");
     assert!(old.quiet().await, "the runner the page did not name is not asked");
+
+    // Unnamed, the files come from the same runner as the git state: the one with `repo`, not a newer one without it.
+    let mut tablet = FakeRunner::connect_with(server.port(), &besir, "tablet", json!([]), &["clone", "changes"]).await;
+    let answer = async {
+        let ask = laptop.text().await;
+        assert_eq!(ask["ask"]["kind"], "read", "{ask}");
+        laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": { "path": "a", "size": 1, "text": "a", "truncated": false, "binary": false } } })).await;
+    };
+    let (reply, ()) = tokio::join!(server.get("/api/fs/read?path=a&tab=w-n", Some(&besir)), answer);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert!(tablet.quiet().await, "the newer runner without `repo` is not asked");
 
     // Root's folder of the other repo is root's own, whatever besir sent.
     let mut desk = FakeRunner::connect_with(server.port(), ROOT_TOKEN, "desk", json!([]), &["clone", "changes", "repo"]).await;

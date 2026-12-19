@@ -13,8 +13,9 @@
 //! asks a runner about a path of their choosing. Only someone who sees the
 //! workspace asks (its members, root and admins).
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -30,6 +31,26 @@ use crate::runners;
 /// How long a repo card waits for git on the member's computer.
 const WAIT: Duration = Duration::from_secs(20);
 
+/// How long a git state is kept: the cards of one person in several tabs or
+/// pages ask their runner once (T-199).
+pub(crate) const KEEP: Duration = Duration::from_secs(10);
+
+/// Git states by runner and folder, with when they were read.
+#[derive(Default)]
+pub(crate) struct States(Mutex<HashMap<(String, String), (Instant, Value)>>);
+
+impl States {
+    fn fresh(&self, key: &(String, String)) -> Option<Value> {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|_, (at, _)| at.elapsed() < KEEP);
+        kept.get(key).map(|(_, value)| value.clone())
+    }
+
+    fn keep(&self, key: (String, String), value: Value) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(key, (Instant::now(), value));
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct RepoQuery {
     /// The workspace (tab id).
@@ -41,6 +62,30 @@ pub(crate) struct RepoQuery {
     /// Which of the member's runners (`host` or `member/host`); else the latest that has [`pitwall_proto::FEATURE_REPO`].
     #[serde(default)]
     runner: Option<String>,
+    /// Read git again, not the state kept from a few seconds ago («Yenilə»).
+    #[serde(default)]
+    fresh: bool,
+}
+
+/// The runner a repo card's questions go to: the one the page names, else
+/// the member's latest that has [`pitwall_proto::FEATURE_REPO`], else their
+/// latest. Its files and its git state so come from the same computer (T-199).
+fn pick(runners: &runners::Runners, me: &Member, runner: Option<&str>) -> Option<Arc<runners::Conn>> {
+    match runner.filter(|r| !r.is_empty()) {
+        Some(runner) => runners.pick(&me.name, Some(runner)),
+        None => runners.pick_having(&me.name, pitwall_proto::FEATURE_REPO),
+    }
+}
+
+/// A repo card's file question (`Ask::List` or `Ask::Read`), to the runner [`pick`] chooses.
+pub(crate) async fn ask_files(state: &AppState, me: &Member, runner: Option<&str>, ask: Ask) -> Result<Answer, Response> {
+    let runners = state.runners.as_ref().ok_or_else(|| reject(StatusCode::CONFLICT, NO_RUNNER))?;
+    let conn = pick(runners, me, runner).ok_or_else(|| reject(StatusCode::CONFLICT, NO_RUNNER))?;
+    match runners.ask_within(&conn, ask, WAIT).await {
+        Ok(answer) => Ok(answer),
+        Err(runners::AskError::Away) => Err(reject(StatusCode::CONFLICT, NO_RUNNER)),
+        Err(runners::AskError::Timeout) => Err(reject(StatusCode::GATEWAY_TIMEOUT, "the runner did not answer in time")),
+    }
 }
 
 /// Where a repo's folder is not to be had.
@@ -104,19 +149,28 @@ pub(crate) async fn status(State(state): State<Arc<AppState>>, me: Member, Query
         Ok(root) => root,
         Err(refused) => return refused,
     };
-    let conn = match query.runner.as_deref().filter(|r| !r.is_empty()) {
-        Some(runner) => runners.pick(&me.name, Some(runner)),
-        None => runners.pick_having(&me.name, pitwall_proto::FEATURE_REPO),
-    };
-    let Some(conn) = conn else { return reject(StatusCode::CONFLICT, NO_RUNNER) };
+    let Some(conn) = pick(runners, &me, query.runner.as_deref()) else { return reject(StatusCode::CONFLICT, NO_RUNNER) };
     if !conn.features.iter().any(|f| f == pitwall_proto::FEATURE_REPO) {
         return reject(
             StatusCode::CONFLICT,
             format!("{} köhnədir: repo kartının git hissəsi pitwall-runner 0.1.5 tələb edir; `pitwall-runner update` et, sonra runner-i yenidən başlat", conn.id),
         );
     }
+    let key = (conn.id.clone(), root.clone());
+    if !query.fresh
+        && let Some(value) = state.repo_states.fresh(&key)
+    {
+        return Json(value).into_response();
+    }
     match runners.ask_within(&conn, Ask::Repo { root }, WAIT).await {
-        Ok(Answer::Value { value }) => Json(value).into_response(),
+        Ok(Answer::Value { mut value }) => {
+            // Which computer it was read on, for the card to say.
+            if let Some(object) = value.as_object_mut() {
+                object.insert("runner".into(), Value::String(conn.id.clone()));
+            }
+            state.repo_states.keep(key, value.clone());
+            Json(value).into_response()
+        }
         Ok(Answer::Error { message }) => reject(StatusCode::UNPROCESSABLE_ENTITY, message),
         Ok(Answer::Dirs { .. }) => reject(StatusCode::BAD_GATEWAY, "the runner answered something else"),
         Err(runners::AskError::Away) => reject(StatusCode::CONFLICT, NO_RUNNER),

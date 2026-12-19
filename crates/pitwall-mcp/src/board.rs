@@ -106,8 +106,9 @@ pub(crate) struct SpawnAgentArgs {
     /// or when you run without prompts yourself (the main agent does).
     yolo: Option<bool>,
     /// A repo card wired to you, by its name as board_status lists it (e.g. «nervis-api»):
-    /// the agent starts in your folder of that repo. Omit: the one repo wired to you, if
-    /// just one; else the workspace's project folder.
+    /// the agent starts in your folder of that repo. Omit it when one repo is wired to you
+    /// (it starts there) or none is (the workspace's project folder); with several wired,
+    /// name one.
     repo: Option<String>,
 }
 

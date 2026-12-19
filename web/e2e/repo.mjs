@@ -8,6 +8,12 @@
 // tells it the repo and its folder, and spawn_agent starts a worker there.
 // The board keeps the card and the code card's repo.
 //
+// T-199: the card reads git and files on the computer the person picked
+// and says which; it reads again only on screen, less often while nothing
+// changes; «Yenilə» skips the server's kept state; with several repos wired
+// spawn_agent needs one named; tidying the board leaves repo cards where
+// they are.
+//
 //   npm --prefix web run build && node web/e2e/repo.mjs
 
 import { createServer } from 'node:http'
@@ -62,6 +68,7 @@ const status = {
   commits: [{ hash: 'abc1234', subject: 'Login form', author: 'k4', at_ms: ago(5) }],
   commits_own: true,
   repo: 'kadimoff/nervis',
+  runner: 'k4/desk',
   recent: [
     { hash: 'abc1234', subject: 'Login form', author: 'k4', at_ms: ago(5) },
     { hash: 'def5678', subject: 'Header', author: 'omer', at_ms: ago(60) },
@@ -80,6 +87,7 @@ const gh = {
   missing: [],
 }
 const statusAsked = []
+const statusQueries = []
 const fsAsked = []
 const started = []
 const desk = []
@@ -121,6 +129,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/repo/status') {
       statusAsked.push(`${q('tab')}|${q('repo')}`)
+      statusQueries.push({ tab: q('tab'), repo: q('repo'), runner: q('runner'), fresh: q('fresh') })
       if (q('tab') !== 'ws') return refuse(403, 'bu workspace-i görmürsən')
       if (q('repo') === '') return json(200, status)
       if (q('repo') === 'nervis-api') return refuse(409, 'k4/desk köhnədir: repo kartının git hissəsi pitwall-runner 0.1.5 tələb edir; `pitwall-runner update` et')
@@ -128,6 +137,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/fs/list') {
       fsAsked.push(`${q('tab')}|${q('repo')}|${q('path')}`)
+      if (q('tab') && q('runner') !== 'k4/desk') fsAsked.push(`runner:${q('runner')}`)
       const entries = listings[`${q('repo') ?? ''}|${q('path') ?? ''}`]
       if (q('tab') && q('repo') && !entries) return refuse(404, `bu workspace-də «${q('repo')}» üçün qovluğun yoxdur: layihə panelində onu klonla`)
       return json(200, { path: q('path'), entries: entries ?? [], truncated: false })
@@ -196,6 +206,10 @@ const ask = async (tool, args) => {
 
 try {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } })
+  // Time the page's timers can be moved on, to see the card's reads spread out (T-199).
+  await page.clock.install()
+  // The computer new cards open on: the card reads git and files there.
+  await page.addInitScript(() => window.localStorage.setItem('pitwall.computer', 'k4/desk'))
   await page.goto(`http://127.0.0.1:${server.address().port}`)
   await until('the main card', async () => (await page.locator('[data-testid="terminal-card"]').count()) === 1)
 
@@ -212,6 +226,8 @@ try {
   if (sync !== '12') fail(`one ahead, two behind: ${sync}`)
   if (!(await card.getByTestId('repo-dirty').innerText()).includes('1')) fail('one file changed')
   if (!(await card.getByTestId('repo-files').innerText()).includes('src/main.ts')) fail('the changed file is listed')
+  if ((await card.getByTestId('repo-runner').innerText()).trim() !== 'desk') fail('the card says which computer its clone is on')
+  if (statusQueries.at(-1).runner !== 'k4/desk') fail(`git is read on the computer picked: ${JSON.stringify(statusQueries.at(-1))}`)
   const commits = await card.getByTestId('repo-commits').innerText()
   if (!commits.includes('Login form') || !commits.includes('Header')) fail(`its last commits: ${commits}`)
   if ((await card.getByTestId('repo-branch').innerText()).trim() !== 'main') fail('its branch')
@@ -222,6 +238,44 @@ try {
   if (!statusAsked.includes('ws|')) fail(`the status of the project's clone was asked: ${statusAsked}`)
   await page.screenshot({ path: join(shots, 'card.png') })
   step('«Kanvaya qoy» in the project panel: the nervis card shows main, ↑1 ↓2, src/main.ts changed, its commits, a red deploy and 1 PR')
+
+  // 1b. Reads again every 30 s while nothing changes, then every minute, then two; off screen, never; back on screen, at once (T-199).
+  const reads = () => statusQueries.filter((x) => x.tab === 'ws' && x.repo === '').length
+  const r0 = reads()
+  await page.clock.fastForward(30_000)
+  await until('a read after 30 s', async () => reads() === r0 + 1)
+  await page.clock.fastForward(30_000)
+  await sleep(700)
+  if (reads() !== r0 + 1) fail(`nothing changed: the next read waits a minute, not 30 s (${reads() - r0} reads)`)
+  await page.clock.fastForward(31_000)
+  await until('a read after a minute', async () => reads() === r0 + 2)
+  // A spot of empty board to scroll on.
+  const pane = await page.evaluate(() => {
+    for (let y = 120; y < 960; y += 40)
+      for (let x = 80; x < 1520; x += 40) {
+        const el = document.elementFromPoint(x, y)
+        if (el?.classList.contains('react-flow__pane')) return { x, y }
+      }
+    return null
+  })
+  if (!pane) fail('no empty board to scroll on')
+  await page.mouse.move(pane.x, pane.y)
+  for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, 1500)
+  await sleep(400)
+  const away = await card.boundingBox()
+  if (away && away.y + away.height > 0 && away.y < 1000) fail(`the card is still on screen: ${JSON.stringify(away)}`)
+  await page.clock.fastForward(125_000)
+  await sleep(700)
+  await page.clock.fastForward(125_000)
+  await sleep(700)
+  if (reads() !== r0 + 2) fail(`a card off screen reads nothing (${reads() - r0 - 2} more reads)`)
+  for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, -1500)
+  await until('a read as soon as it is back on screen', async () => reads() === r0 + 3)
+  // «Yenilə» reads git again, not the state the server kept.
+  await card.getByTestId('repo-reload').click()
+  await until('a fresh read', async () => statusQueries.at(-1)?.fresh === 'true')
+  if (fsAsked.some((x) => x.startsWith('runner:'))) fail(`files come from the computer picked too: ${fsAsked.filter((x) => x.startsWith('runner:'))}`)
+  step('it reads again after 30 s, then waits a minute while nothing changes; off screen it reads nothing, back on screen at once; «Yenilə» asks fresh; git and files from k4/desk')
 
   // 2. Its files: folders open, a secret stays shut, a file becomes a code card read from that clone.
   await until('the tree', async () => (await card.getByTestId('repo-dir').count()) === 1)
@@ -286,18 +340,63 @@ try {
   const said = await ask('board_status', {})
   if (!said.ok || !said.text.includes('Repo wired to you') || !said.text.includes('«nervis»: git@github.com:Kadimoff/nervis.git, branch main, folder /home/k4/nervis'))
     fail(`board_status: ${JSON.stringify(said)}`)
-  step('a wire from Main to the nervis card is kept; board_status tells Main the repo, its branch and the folder')
+  // And the nervis-api card: two repos wired.
+  const apiCard = page.locator('.react-flow__node').filter({ has: page.locator('[data-testid="repo-card"][data-repo="nervis-api"]') })
+  await drag(page, await centre(main.locator('.react-flow__handle-right').first()), await centre(apiCard.locator('.react-flow__handle-left').first()))
+  const apiId = repoNodes().find((n) => n.orch.repo === 'nervis-api').id
+  await until('the second wire is kept', async () => board.edges.some((e) => e.orch?.kind === 'wire' && e.fromNode === 't-main' && e.toNode === apiId))
+  const both = await ask('board_status', {})
+  if (!both.ok || !both.text.includes('Repos wired to you') || !both.text.includes('«nervis-api»: git@github.com:Kadimoff/nervis-api.git') || !both.text.includes('folder /home/k4/nervis-api'))
+    fail(`board_status with two: ${JSON.stringify(both)}`)
+  step('wires from Main to the nervis and nervis-api cards are kept; board_status tells Main each repo, its branch and its folder')
 
-  // 7. spawn_agent: a repo not wired is refused; the wired one's folder is where the worker starts.
-  const refused = await ask('spawn_agent', { agent: 'claude', name: 'API', repo: 'nervis-api' })
-  if (refused.ok || !refused.text.includes('no repo card «nervis-api» is wired to you')) fail(`refused: ${JSON.stringify(refused)}`)
-  const spawned = await ask('spawn_agent', { agent: 'claude', name: 'Frontend' })
+  // 7. spawn_agent: a repo not wired is refused; with two wired, one must be named; the named one's folder is where the worker starts.
+  const where = () => Object.fromEntries(repoNodes().map((n) => [n.id, `${n.x},${n.y}`]))
+  const placed = where()
+  const refused = await ask('spawn_agent', { agent: 'claude', name: 'Web', repo: 'nervis-web' })
+  if (refused.ok || !refused.text.includes('no repo card «nervis-web» is wired to you') || !refused.text.includes('«nervis-api»')) fail(`refused: ${JSON.stringify(refused)}`)
+  const unnamed = await ask('spawn_agent', { agent: 'claude', name: 'Frontend' })
+  if (unnamed.ok || !unnamed.text.includes('several repo cards are wired to you') || !unnamed.text.includes('pass repo')) fail(`unnamed: ${JSON.stringify(unnamed)}`)
+  if (started.length) fail('nothing starts while the repo is unclear')
+  const spawned = await ask('spawn_agent', { agent: 'claude', name: 'Frontend', repo: 'nervis' })
   if (!spawned.ok || !spawned.text.includes('in «nervis» (/home/k4/nervis)')) fail(`spawned: ${JSON.stringify(spawned)}`)
   const last = started.at(-1)
   if (last?.cwd !== '/home/k4/nervis') fail(`the worker starts in the repo's folder: ${JSON.stringify(last)}`)
   await until('the worker card', async () => (await page.locator('[data-testid="terminal-card"]').count()) === 2)
+  const inApi = await ask('spawn_agent', { agent: 'claude', name: 'API', repo: 'nervis-api' })
+  if (!inApi.ok || started.at(-1)?.cwd !== '/home/k4/nervis-api') fail(`API in nervis-api: ${JSON.stringify(inApi)} ${JSON.stringify(started.at(-1))}`)
+  await until('the second worker card', async () => (await page.locator('[data-testid="terminal-card"]').count()) === 3)
   await page.screenshot({ path: join(shots, 'wired.png') })
-  step('spawn_agent refuses a repo not wired to Main and starts «Frontend» in /home/k4/nervis, the one wired')
+  if (JSON.stringify(where()) !== JSON.stringify(placed)) fail(`laying out Main's team moved repo cards: ${JSON.stringify({ placed, now: where() })}`)
+  step('spawn_agent refuses a repo not wired, and an unnamed one with two wired; «Frontend» starts in /home/k4/nervis, «API» in /home/k4/nervis-api; the team layout leaves the repo cards')
+
+  // 8. «Səliqəyə sal» lays out the team, and leaves the repo cards where they are: one wired to the orchestrator too.
+  await page.getByRole('button', { name: /^(Hamısını göstər|Show everything)$/ }).first().click()
+  await sleep(500)
+  const hubNode = page.locator('.react-flow__node').filter({ has: page.getByTestId('orchestrator') })
+  const webCard = page.locator('.react-flow__node').filter({ has: page.locator('[data-testid="repo-card"][data-repo="nervis-web"]') })
+  await drag(page, await centre(hubNode.locator('.react-flow__handle-right').first()), await centre(webCard.locator('.react-flow__handle-left').first()))
+  const webId = repoNodes().find((n) => n.orch.repo === 'nervis-web').id
+  const hubId = board.nodes.find((n) => n.orch?.kind === 'orchestrator').id
+  await until('the orchestrator wired to nervis-web', async () => board.edges.some((e) => e.orch?.kind === 'wire' && e.fromNode === hubId && e.toNode === webId))
+  // Frontend dragged off its place, for the tidy to have something to do.
+  const frontend = page.locator('.react-flow__node').filter({ has: page.locator('[data-testid="terminal-card"]') }).filter({ hasText: 'Frontend' })
+  const grip = await frontend.locator('.card-head').boundingBox()
+  await page.mouse.move(grip.x + grip.width * 0.4, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + grip.width * 0.4 - 60, grip.y + grip.height / 2 + 90, { steps: 8 })
+  await page.mouse.up()
+  const frontendAt = () => board.nodes.find((n) => n.orch?.name === 'Frontend')
+  const draggedTo = await until('the drag is saved', async () => {
+    const n = frontendAt()
+    return n && n.y !== 40 ? `${n.x},${n.y}` : null
+  })
+  await sleep(900)
+  await page.getByTestId('tidy').click()
+  await until('the tidy puts Frontend back in its column', async () => `${frontendAt().x},${frontendAt().y}` !== draggedTo)
+  await sleep(600)
+  if (JSON.stringify(where()) !== JSON.stringify(placed)) fail(`the tidy moved repo cards: ${JSON.stringify({ placed, now: where() })}`)
+  step('«Səliqəyə sal» lays out the team again, and leaves the repo cards where they were, one of them wired to the orchestrator')
 
   console.log('repo card: all steps passed')
 } finally {

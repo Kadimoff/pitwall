@@ -2752,8 +2752,10 @@ function BoardScreen() {
       },
       pinFile: pinRepoFile,
       openProject: (tabId) => setProjectTab(tabId),
+      // The computer new cards open on, if it is one's own: a helper lent to one has no clone of one's own (T-199).
+      runner: computer && computers.find((c) => c.id === computer)?.mine ? computer : undefined,
     }),
-    [board.meta.tabs, me.name, pinRepoFile],
+    [board.meta.tabs, me.name, pinRepoFile, computer, computers],
   )
   const setTabProject = useCallback(
     (id: string, project: TabProject | null) =>
@@ -3703,6 +3705,8 @@ function BoardScreen() {
             : wiredRepos.length === 1
               ? wiredRepos[0]
               : undefined
+          if (!asked && wiredRepos.length > 1)
+            throw new Refused(`several repo cards are wired to you (${wiredRepos.map((r) => `«${r.name}»`).join(', ')}): pass repo to say which one it starts in`)
           if (asked && !into)
             throw new Refused(
               wiredRepos.length

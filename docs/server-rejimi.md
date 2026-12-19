@@ -203,12 +203,13 @@ Workspace-in hər repo-su (layihə və əlavə repo-lar, §9a, T-190) kanvada ka
 **API**
 | | |
 |---|---|
-| `GET /api/repo/status?tab=&repo=[&runner=]` | klonun git vəziyyəti: `{path, branch, head, base: {name, ahead, behind}, files, files_truncated, commits, recent, repo}`. `recent` son 5 commit-dir |
+| `GET /api/repo/status?tab=&repo=[&runner=][&fresh=true]` | klonun git vəziyyəti: `{path, branch, head, base: {name, ahead, behind}, files, files_truncated, recent, repo, runner}`. `recent` son 5 commit-dir, `runner` oxunduğu kompüterdir |
 | `GET /api/fs/list?path=&tab=&repo=[&runner=]` | həmin klonun qovluğu, «Fayllar» kimi (§6) |
 | `GET /api/fs/read?path=&tab=&repo=[&runner=]` | həmin klonun faylı |
 
 - `repo` boşdursa, tabın layihəsi nəzərdə tutulur. Deyilsə, əlavə repo-nun adıdır.
-- `runner` verilməsə: `status` `repo` imkanı olan son runner-i seçir, `fs` isə son runner-i.
+- **Bir kompüter (T-199).** Kart seçdiyin öz kompüterini (yeni kartların açıldığı kompüter) `runner` kimi göndərir. Köməkçi kompüter göndərilmir, çünki orada sənin klonun yoxdur. `runner` verilməsə, hər üç sorğu `repo` imkanı olan son runner-ini seçir. Belə olanda git və fayllar həmişə eyni kompüterdən gəlir, kart da kompüterin adını göstərir.
+- **Yaddaş.** Server eyni runner və qovluq üçün git vəziyyətini 10 saniyə saxlayır (`repo::KEEP`). Bir adamın bir neçə tabdakı kartları runner-i bir dəfə soruşur. `fresh=true` («Yenilə» düyməsi) yaddaşı keçir.
 
 **Cavablar**
 - Tabı görməyən (üzv deyil) `403` alır. Root və admin hər tabı görür.
@@ -229,14 +230,23 @@ Hər repo üçün tabda bir kart olur: yenidən qoyanda mövcud kart göstərili
 - root üçün son CI işi və açıq PR sayı (`/api/github/repo`, 90 saniyədən bir);
 - fayl ağacı: qovluqlar açılır, sirr kimi görünən fayllar bağlı qalır, fayla klikləyəndə kartın yanında kod kartı açılır. Kod kartı faylı həmin klondan oxuyur (`orch.repo`).
 
-Kart açıq olduqca hər 15 saniyədən bir özünü yeniləyir. Qovluğun yoxdursa, kart «Layihə panelində klonla» deyir. Runner köhnədirsə, git hissəsində serverin «0.1.5 … update» mesajı görünür, fayl ağacı isə işləyir.
+**Yük (T-199).** Kart yalnız ekranda görünəndə və səhifə açıq olanda yenilənir. İlk yenilənmə 30 saniyədən sonradır. Heç nə dəyişmirsə, aralıq hər dəfə ikiqat artır, 2 dəqiqəyə qədər. Dəyişiklik olanda yenidən 30 saniyəyə düşür. Kart ekrandan çıxıb uzun müddətdən sonra qayıdanda dərhal oxunur.
+
+Qovluğun yoxdursa, kart «Layihə panelində klonla» deyir. Runner köhnədirsə, git hissəsində serverin «0.1.5 … update» mesajı görünür, fayl ağacı isə işləyir.
 
 **Xətt.** Agent kartından (məs. Main) və ya orkestratordan repo kartına xətt çəkilir. Repo-dan repo-ya və ya başqa kartlardan xətt çəkilmir. Bağlı agent və onun orkestratorunun komandası repo-nu `board_status`-da görür: «Repo wired to you … «nervis»: git@github.com:Kadimoff/nervis.git, branch main, folder /home/k4/nervis».
 
-**Runner.** `Ask::Repo {root}` (`FEATURE_REPO`, runner 0.1.5). Runner kartın «Dəyişikliklər»-indəki kimi git-i oxuyur (T-171) və cavaba son 5 commit-i (`recent`) əlavə edir. Yalnız mütləq yolu olan mövcud qovluğa baxır.
+**Runner.** `Ask::Repo {root}` (`FEATURE_REPO`, runner 0.1.5). Yalnız mütləq yolu olan mövcud qovluğa baxır. git-i yüngül oxuyur (T-199):
+- `git --no-optional-locks status`: eyni klonda işləyən agentin git-i bizim `index.lock` ilə toqquşmur;
+- untracked qovluq bir sətir kimi gəlir, faylları sadalanmır;
+- sətir sayları və branch faylları yoxdur, ən çoxu 300 fayl qayıdır;
+- upstream-dən ↑ önə və ↓ geri, son 5 commit (`recent`).
+
+**Səliqəyə salma.** Repo kartı komandanın üzvü deyil. «Səliqəyə sal» və komanda düzülüşü onu yerindən tərpətmir, orkestratora bağlı olsa da.
 
 **Main-ə xətt.** `spawn_agent`-in könüllü `repo` arqumenti var: agentə bağlı repo kartının adı. İşçi həmin repo-nun qovluğunda açılır (çağıranın sahibinin klonunda, `folderFor` ilə).
-- `repo` verilməsə və agentə bir repo bağlıdırsa, işçi orada açılır.
+- `repo` verilməsə və agentə bir repo bağlıdırsa, işçi orada açılır. Heç biri bağlı deyilsə, işçi layihə qovluğunda açılır.
+- Bir neçə repo bağlıdırsa, `repo` mütləqdir. Verilməsə, `spawn_agent` rədd edilir və bağlı repo-ları sadalayır (T-199).
 - Bağlı olmayan repo adı rədd edilir və bağlı olanlar sadalanır.
 - Sahibin o repo üçün qovluğu yoxdursa, `spawn_agent` əvvəlcə onu klonlamağı deyir.
 

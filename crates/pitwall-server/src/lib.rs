@@ -174,6 +174,8 @@ struct AppState {
     /// Ends sockets that watch sessions when the server shuts down.
     streams: CancellationToken,
     board_lock: tokio::sync::Mutex<()>,
+    /// Repo cards' git states, kept a few seconds per runner and folder (T-199).
+    repo_states: repo::States,
     /// Commands the server types into consoles again and again (T-054).
     loops: Arc<loops::Loops>,
     /// The repos the board works on, and the open one (T-066).
@@ -366,6 +368,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         agent_env: agent_env::default_path(),
         streams: streams.clone(),
         board_lock: tokio::sync::Mutex::new(()),
+        repo_states: repo::States::default(),
         loops: Arc::default(),
         projects,
         usage: Arc::default(),
@@ -538,7 +541,10 @@ async fn fs_on_runner(state: &AppState, me: &Member, query: &FsQuery, read: bool
     };
     let path = query.path.clone();
     let ask = if read { pitwall_proto::Ask::Read { root, path } } else { pitwall_proto::Ask::List { root, path } };
-    match ask_runner(state, me, query.runner.as_deref(), ask).await {
+    let runner = query.runner.as_deref();
+    // A repo card's files come from the runner its git state comes from (T-199).
+    let answer = if query.tab.is_some() { repo::ask_files(state, me, runner, ask).await } else { ask_runner(state, me, runner, ask).await };
+    match answer {
         Ok(Answer::Value { value }) => Json(value).into_response(),
         Ok(Answer::Error { message }) => reject(StatusCode::BAD_REQUEST, message),
         Ok(Answer::Dirs { .. }) => reject(StatusCode::BAD_GATEWAY, "the runner answered with something else"),

@@ -15,6 +15,7 @@ import {
   FolderOpen,
   GitBranch,
   GitPullRequest,
+  Laptop,
   Lock,
   RotateCw,
   X,
@@ -26,8 +27,12 @@ import { languageOf } from '../code'
 import { ago, GITHUB_POLL_MS, runState } from './GithubPanel'
 import { L } from '../i18n'
 
-/** How often an open repo card reads its clone again. */
-export const REPO_POLL_MS = 15_000
+/** How often a repo card in view reads its clone again; while nothing changes it waits longer, up to {@link REPO_POLL_MAX_MS} (T-199). */
+export const REPO_POLL_MS = 30_000
+export const REPO_POLL_MAX_MS = 120_000
+
+/** The next wait: back to the start after a change, else twice as long, up to the most. */
+export const nextPoll = (wait: number, changed: boolean) => (changed ? REPO_POLL_MS : Math.min(wait * 2, REPO_POLL_MAX_MS))
 
 /** Uncommitted files a card lists before «… daha». */
 const FILES_SHOWN = 8
@@ -40,6 +45,8 @@ export type RepoCardApi = {
   pinFile: (cardId: string, path: string) => void
   /** Opens the project panel, to clone the repo or pick its folder. */
   openProject: (tab: string) => void
+  /** The person's own computer new cards open on, if they picked one: files and git come from it (T-199). */
+  runner?: string
 }
 
 export const RepoCardContext = createContext<RepoCardApi | null>(null)
@@ -86,9 +93,11 @@ const STATUS_MARK: Record<string, string> = { added: 'A', modified: 'M', deleted
  * clone of it, through their own runner. Its branch and how far it is from
  * its upstream, what is changed and not committed, its last commits; for
  * root, the repo's CI and open pull requests from root's `gh`; and the
- * folder's files, a click pinning one as a code card. Read again every
- * {@link REPO_POLL_MS} while the page is in view. Agents and orchestrators
- * are wired to it; the main agent then starts workers in its folder.
+ * folder's files, a click pinning one as a code card. Read again only
+ * while the card is on screen and the page in view: every
+ * {@link REPO_POLL_MS}, less often while nothing changes (T-199). Agents
+ * and orchestrators are wired to it; the main agent then starts workers in
+ * its folder.
  */
 export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
   const board = useBoardApi()
@@ -105,48 +114,98 @@ export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
   const [allFiles, setAllFiles] = useState(false)
   const openRef = useRef(open)
   openRef.current = open
+  const runner = ctx?.runner
+  const cardRef = useRef<HTMLDivElement>(null)
+  // On screen: a card scrolled away or on another workspace asks nothing.
+  const inView = useRef(true)
+  const lastRead = useRef(0)
+  const wait = useRef(REPO_POLL_MS)
+  const seen = useRef('')
 
   useEffect(() => window.localStorage.setItem(OPEN_KEY(id), JSON.stringify([...open])), [id, open])
 
+  /** Reads a folder; what it read, for telling whether anything changed. */
   const loadDir = useCallback(
-    (path: string, quiet = false) => {
+    (path: string, quiet = false): Promise<string> => {
       if (!quiet) setDirs((map) => new Map(map).set(path, { state: 'loading' }))
-      api.fsList(path, { tab: data.tab, repo: data.repo }).then(
-        (value) => setDirs((map) => new Map(map).set(path, { state: 'ready', value })),
-        (error) => setDirs((map) => (quiet && map.get(path)?.state === 'ready' ? map : new Map(map).set(path, { state: 'error', problem: repoProblem(error) }))),
+      return api.fsList(path, { tab: data.tab, repo: data.repo, runner }).then(
+        (value) => {
+          setDirs((map) => new Map(map).set(path, { state: 'ready', value }))
+          return JSON.stringify(value.entries)
+        },
+        (error) => {
+          setDirs((map) => (quiet && map.get(path)?.state === 'ready' ? map : new Map(map).set(path, { state: 'error', problem: repoProblem(error) })))
+          return 'error'
+        },
       )
     },
-    [data.tab, data.repo],
+    [data.tab, data.repo, runner],
   )
 
   const loadStatus = useCallback(
-    (quiet = false) => {
-      if (!server) return
+    (quiet = false, fresh = false): Promise<string> => {
+      if (!server) return Promise.resolve('')
       if (!quiet) setStatus({ state: 'loading' })
-      api.repoStatus({ tab: data.tab, repo: data.repo }).then(
-        (value) => setStatus({ state: 'ready', value }),
-        (error) => setStatus((now) => (quiet && now?.state === 'ready' ? now : { state: 'error', problem: repoProblem(error) })),
+      return api.repoStatus({ tab: data.tab, repo: data.repo, runner }, fresh).then(
+        (value) => {
+          setStatus({ state: 'ready', value })
+          return JSON.stringify([value.branch, value.head, value.base, value.files, value.recent])
+        },
+        (error) => {
+          setStatus((now) => (quiet && now?.state === 'ready' ? now : { state: 'error', problem: repoProblem(error) }))
+          return 'error'
+        },
       )
     },
-    [data.tab, data.repo, server],
+    [data.tab, data.repo, server, runner],
   )
 
+  /** Reads it all again; whether anything changed since the last read. */
   const refresh = useCallback(
-    (quiet: boolean) => {
-      loadStatus(quiet)
-      loadDir('', quiet)
-      for (const path of openRef.current) loadDir(path, quiet)
+    async (quiet: boolean, fresh = false): Promise<boolean> => {
+      lastRead.current = Date.now()
+      const read = await Promise.all([loadStatus(quiet, fresh), loadDir('', quiet), ...[...openRef.current].map((path) => loadDir(path, quiet))])
+      const now = read.join('\u0000')
+      const changed = now !== seen.current
+      seen.current = now
+      return changed
     },
     [loadDir, loadStatus],
   )
 
-  // First read, then again while the page is in view.
+  // First read; then again while on screen and in view, less often while nothing changes.
   useEffect(() => {
-    refresh(false)
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') refresh(true)
-    }, REPO_POLL_MS)
-    return () => window.clearInterval(timer)
+    let gone = false
+    let timer = 0
+    wait.current = REPO_POLL_MS
+    const tick = async () => {
+      if (gone) return
+      if (document.visibilityState === 'visible' && inView.current) wait.current = nextPoll(wait.current, await refresh(true))
+      if (!gone) timer = window.setTimeout(tick, wait.current)
+    }
+    void refresh(false).then(() => {
+      if (!gone) timer = window.setTimeout(tick, wait.current)
+    })
+    return () => {
+      gone = true
+      window.clearTimeout(timer)
+    }
+  }, [refresh])
+
+  // Back on screen after a while away: read at once.
+  useEffect(() => {
+    const card = cardRef.current
+    if (!card || typeof IntersectionObserver === 'undefined') return
+    const watch = new IntersectionObserver(([entry]) => {
+      const was = inView.current
+      inView.current = !!entry?.isIntersecting
+      if (!was && inView.current && Date.now() - lastRead.current > REPO_POLL_MS) {
+        wait.current = REPO_POLL_MS
+        void refresh(true)
+      }
+    })
+    watch.observe(card)
+    return () => watch.disconnect()
   }, [refresh])
 
   // Root: the repo's CI and pull requests, from root's own gh (D-023).
@@ -237,7 +296,7 @@ export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
       <NodeResizer minWidth={300} minHeight={220} handleClassName="card-handle" lineClassName="card-line" isVisible={!data.locked} />
       <Handle type="source" position={Position.Left} id="l" className="port" />
       <Handle type="source" position={Position.Right} id="r" className="port" />
-      <div className={`card repo-card${selected ? ' is-selected' : ''}`} data-testid="repo-card" data-repo={data.repo} data-tab={data.tab}>
+      <div ref={cardRef} className={`card repo-card${selected ? ' is-selected' : ''}`} data-testid="repo-card" data-repo={data.repo} data-tab={data.tab}>
         <header className="card-head card-drag">
           <span className="repo-icon">
             <FolderGit2 size={14} />
@@ -262,7 +321,14 @@ export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
                 <ExternalLink size={13} />
               </a>
             )}
-            <button type="button" className="icon-button" onClick={() => refresh(false)} title={L('Yenidən oxu', 'Read again')} aria-label={L('Yenidən oxu', 'Read again')} data-testid="repo-reload">
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => {
+                wait.current = REPO_POLL_MS
+                void refresh(false, true)
+              }}
+              title={L('Yenidən oxu', 'Read again')} aria-label={L('Yenidən oxu', 'Read again')} data-testid="repo-reload">
               <RotateCw size={13} />
             </button>
             <button
@@ -321,6 +387,12 @@ export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
                   <span className={files.length ? 'repo-dirty' : 'repo-dim'} data-testid="repo-dirty">
                     {files.length ? L(`${files.length}${git.files_truncated ? '+' : ''} dəyişiklik`, `${files.length}${git.files_truncated ? '+' : ''} changed`) : L('təmiz', 'clean')}
                   </span>
+                  {git.runner && (
+                    <span className="repo-dim repo-runner" title={L(`${git.runner} kompüterindəki klon`, `The clone on ${git.runner}`)} data-testid="repo-runner">
+                      <Laptop size={11} />
+                      {git.runner.split('/').pop()}
+                    </span>
+                  )}
                   {git.head && <code className="repo-head">{git.head}</code>}
                 </div>
               )}

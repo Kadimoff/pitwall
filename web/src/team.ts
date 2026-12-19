@@ -61,7 +61,8 @@ export type WiredRepo = { name: string; address: string; branch?: string; folder
 /** Cards and groups wired to an orchestrator; a group stands for its cards. */
 export function membersOf(hubId: string, nodes: readonly BoardNode[], edges: readonly Wire[]): BoardNode[] {
   const ids = edges.filter((e) => isWire(e) && e.source === hubId).map((e) => e.target)
-  return nodes.filter((n) => ids.includes(n.id))
+  // A repo card wired to the hub is what the team works on, not one of it (T-199).
+  return nodes.filter((n) => ids.includes(n.id) && !isRepo(n))
 }
 
 /** The terminal cards in a team, group members included. */
@@ -146,7 +147,7 @@ export function describeBoard(input: {
       '',
       repos.length === 1
         ? 'Repo wired to you: spawn_agent starts your agents in its folder (pass repo to name it).'
-        : 'Repos wired to you: pass spawn_agent the repo to start an agent in its folder.',
+        : 'Repos wired to you: spawn_agent needs repo, the name of the one an agent starts in.',
     )
     for (const r of repos) {
       const where = r.folder ? `folder ${r.folder}` : 'no folder on this computer yet (the person clones it in the project panel)'
@@ -245,7 +246,8 @@ const boxOf = (ids: Iterable<string>, positions: Map<string, { x: number; y: num
 export function tidyTeams(nodes: readonly BoardNode[], edges: readonly Wire[], tab: string): Layout {
   const positions = new Map<string, { x: number; y: number }>()
   const handles = new Map<string, { sourceHandle: string; targetHandle: string }>()
-  const movable = nodes.filter((n) => n.data.tab === tab && !n.parentId && !isNote(n) && !isInk(n) && !isImage(n) && !isCode(n))
+  // Repo cards stay where the person put them (T-199), like notes and code.
+  const movable = nodes.filter((n) => n.data.tab === tab && !n.parentId && !isNote(n) && !isInk(n) && !isImage(n) && !isCode(n) && !isRepo(n))
   if (movable.length === 0) return { positions, handles }
   const left = Math.min(...movable.map((n) => n.position.x))
   const top = Math.min(...movable.map((n) => n.position.y))
