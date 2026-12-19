@@ -1418,3 +1418,92 @@ async fn a_cards_changes_name_the_other_cards_of_its_workspace_that_change_the_s
     assert!(laptop.quiet().await, "no question for the other cards within the cache's time");
     assert!(pc.quiet().await, "a card of another workspace is not asked");
 }
+
+#[tokio::test]
+async fn what_is_done_to_someone_elses_terminal_is_written_down_but_never_what_was_typed() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let server = start_with_vault().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+    server.board(&besir).await;
+    let mut desk = FakeRunner::connect(server.port(), ROOT_TOKEN, "desk", json!([])).await;
+    let (k, _) = server.start_on(&mut desk, ROOT_TOKEN, "/home/k4/app").await;
+    let mut laptop = FakeRunner::connect(server.port(), &besir, "laptop", json!([])).await;
+    let (b, _) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+
+    let (mut board, etag) = server.board(ROOT_TOKEN).await;
+    board["orch"]["tabs"][0]["members"] = json!(["k4", "besir", "omer"]);
+    let nodes = board["nodes"].as_array_mut().unwrap();
+    nodes.push(json!({ "id": "hub", "type": "text", "text": "Komanda", "x": 0, "y": 0, "width": 200, "height": 80, "orch": { "kind": "orchestrator", "tab": "ws-k4", "name": "Komanda" } }));
+    nodes.push(card("c-k", "ws-k4", "K4 claude", &k));
+    nodes.push(card("c-b", "ws-k4", "Bəşir claude", &b));
+    let edges = board["edges"].as_array_mut().unwrap();
+    for (id, to) in [("w1", "c-k"), ("w2", "c-b")] {
+        edges.push(json!({ "id": id, "fromNode": "hub", "fromSide": "right", "toNode": to, "toSide": "left", "orch": { "kind": "wire" } }));
+    }
+    assert_eq!(server.save(ROOT_TOKEN, &board, &etag).await.0, 204);
+
+    let input = |sid: &str| format!("/api/sessions/{sid}/input");
+    // Bəşir in his own terminal: nothing is written down.
+    assert_eq!(server.send("POST", &input(&b), Some(&besir), Some(json!({ "text": "echo mine" })), &[]).await.status, 204);
+    // Root in Bəşir's: how much, not what.
+    assert_eq!(server.send("POST", &input(&b), Some(ROOT_TOKEN), Some(json!({ "text": "gizli-parol-123" })), &[]).await.status, 204);
+    // Bəşir's agent to k4's agent: the message, as its Thread shows it.
+    let said = server.send("POST", &input(&k), Some(&besir), Some(json!({ "text": "[Bəşir claude]: salam", "from": b })), &[]).await;
+    assert_eq!(said.status, 204, "{}", said.text);
+    assert_eq!(server.post(&format!("/api/sessions/{b}/signal"), Some(ROOT_TOKEN), json!({ "signal": "INT" })).await.status, 204);
+
+    // Root's page types three keys and resizes: one entry for the minute.
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = format!("ws://127.0.0.1:{}/ws/term?session={b}", server.port()).into_client_request().unwrap();
+    request.headers_mut().insert("authorization", format!("Bearer {ROOT_TOKEN}").parse().unwrap());
+    let (mut page, _) = tokio_tungstenite::connect_async(request).await.expect("root watches Bəşir's terminal");
+    for key in ["x", "y", "z"] {
+        page.send(Message::binary(key.as_bytes().to_vec())).await.unwrap();
+    }
+    page.send(Message::text(json!({ "type": "resize", "cols": 100, "rows": 30 }).to_string())).await.unwrap();
+
+    // Bəşir lets Ömər type into his card.
+    let (mut view, etag) = server.board(&besir).await;
+    view["nodes"].as_array_mut().unwrap().iter_mut().find(|n| n["id"] == "c-b").unwrap()["orch"]["grants"] = json!(["omer"]);
+    assert_eq!(server.save(&besir, &view, &etag).await.0, 204);
+
+    // Only root and admins read it.
+    assert_eq!(server.get("/api/audit", Some(&besir)).await.status, 403);
+    assert_eq!(server.get("/api/audit", Some(&omer)).await.status, 403);
+    let entries = loop {
+        let log = server.get("/api/audit", Some(ROOT_TOKEN)).await;
+        assert_eq!(log.status, 200, "{}", log.text);
+        let entries = log.body["entries"].as_array().unwrap().clone();
+        if entries.iter().any(|e| e["kind"] == "keys" && e["bytes"] == 3 && e["resizes"] == 1) {
+            break entries;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let of = |kind: &str| entries.iter().filter(|e| e["kind"] == kind).cloned().collect::<Vec<_>>();
+    let input_entries = of("input");
+    assert_eq!(input_entries.len(), 1, "only root's typing, not Bəşir's in his own: {entries:?}");
+    assert_eq!((&input_entries[0]["who"], &input_entries[0]["owner"], &input_entries[0]["bytes"]), (&json!("k4"), &json!("besir"), &json!(15)));
+    assert_eq!(input_entries[0]["card"], "Bəşir claude");
+    let message = &of("message")[0];
+    assert_eq!((&message["who"], &message["owner"], &message["agent"], &message["text"]), (&json!("besir"), &json!("k4"), &json!("Bəşir claude"), &json!("[Bəşir claude]: salam")));
+    assert_eq!(of("signal")[0]["detail"], "INT");
+    let keys = &of("keys")[0];
+    assert_eq!((keys["open"].as_bool(), keys.get("text")), (Some(true), None), "typing is gathered for the minute: {keys}");
+    let grants = &of("grants")[0];
+    assert_eq!((&grants["who"], &grants["owner"], &grants["detail"]), (&json!("besir"), &json!("besir"), &json!(["omer"])));
+
+    // An admin reads it too; a day that is not one is refused.
+    assert_eq!(server.post("/api/members/omer/admin", Some(ROOT_TOKEN), json!({ "minutes": 10 })).await.status, 200);
+    assert_eq!(server.get("/api/audit", Some(&omer)).await.status, 200);
+    assert_eq!(server.get("/api/audit?day=../team", Some(ROOT_TOKEN)).await.status, 400);
+
+    // Root closes Bəşir's terminal; the files never hold what was typed.
+    assert_eq!(server.send("DELETE", &format!("/api/sessions/{b}"), Some(ROOT_TOKEN), None, &[]).await.status, 204);
+    let day = server.get("/api/audit", Some(ROOT_TOKEN)).await.body["day"].as_str().unwrap().to_string();
+    let written = std::fs::read_to_string(server.file(&format!("audit/{day}.jsonl"))).unwrap();
+    assert!(written.contains("\"kind\":\"close\""), "{written}");
+    assert!(!written.contains("gizli-parol") && !written.contains("echo mine"), "{written}");
+}

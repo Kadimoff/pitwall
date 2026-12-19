@@ -77,6 +77,7 @@ Yazılış atomikdir (müvəqqəti fayl, sonra `rename`), faylın icazəsi `600`
 | `POST /api/members/{name}/token` | root | Yeni token, köhnəsi dərhal işləməz olur. `{name, token}` |
 | `POST /api/members/{name}/admin {minutes}` | root | `minutes: null` adminliyi geri alır. Root-un öz rolu dəyişmir. |
 | `DELETE /api/members/{name}` | root | Üzv silinir, runner-i ayrılır, terminalları dayanır. |
+| `GET /api/audit?day=YYYY-MM-DD` | root, admin | O günün (UTC, verilməsə bu gün) audit qeydləri, ən yenisi əvvəldə (ən çox 1000), və faylı olan günlər: `{day, entries, days}`. Üzv → `403`, gün düzgün deyilsə → `400` (§6). |
 
 ## 5. Lövhə: hər üzvün öz workspace-i
 
@@ -182,6 +183,21 @@ Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi i�
   - Qeyddə branch və onun main-dən irəli/geri məsafəsi, commit olunmamış fayllar (ən çox 20) və öz commit-ləri (ən çox 10) olur.
   - Qeyd başlıqsızdır, tapşırıq qeydinin bölmələrini pozmur.
   - Lokal rejimdə, kartsız agentdə, köhnə runner-də və ya cavab gecikəndə nəticə əvvəlki kimi qeydsiz yazılır. Səhifəyə sorğu getmir.
+- **Audit jurnalı (D-021, T-189).** Başqasının terminalına edilən hər yazı `<data>/audit/<YYYY-MM-DD>.jsonl` faylına düşür (UTC günü, hər sətir bir JSON, fayl `600`):
+  - Nə yazılır:
+    - səhifədən yazı və ölçü dəyişməsi (`keys`);
+    - `/input` (`input`);
+    - agentin mesajı, səhifədən də, səhifəsiz də (`message`);
+    - siqnal (`signal`);
+    - terminalı bağlamaq (`close`);
+    - kartın icazələrinin (`grants`) və «Mesaj qəbul etmirəm»-in (`quiet`) dəyişməsi.
+  - Terminalın sahibinin öz terminalındakı işi yazılmır. `grants` və `quiet` isə sahibin öz qərarı olduğu üçün yazılır.
+  - Hər qeyddə bunlar olur: `at_ms`, edən (`who`), terminal, kartın adı, terminalın sahibi (`owner`), növ (`kind`), bayt sayı.
+  - Klaviatura mətni heç vaxt yazılmır, yalnız bayt sayı. Agent mesajının mətni (`text`, ən çox 4000 simvol) yazılır, çünki o, onsuz da Thread-də görünür. `agent` mesajı göndərən kartdır.
+  - Səhifə hər düyməni ayrıca göndərir. Ona görə bir adamın bir terminala yazısı dəqiqəlik pəncərədə bir qeydə yığılır (`bytes`, `resizes`). Yığılan qeyd `/api/audit`-də `open: true` ilə görünür. Fayla pəncərə bitəndə, ən gec 15 s sonra düşür, server dayananda da yazılır.
+  - 30 gündən köhnə fayllar həmin gün ilk qeyd yazılanda silinir.
+  - Üzvlər panelində root və adminlər «Audit» bölməsini açır. Gün seçilir, qeydlər «k4 yazdı · 42 bayt → «Ömər claude» (Ömər)» kimi görünür, agent mesajının altında mətni olur.
+  - Yerli rejimdə jurnal yoxdur (`/api/audit` → `404`).
 
 ## 7. Runner protokolu (`/ws/runner`)
 

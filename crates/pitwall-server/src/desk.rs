@@ -256,6 +256,8 @@ pub struct DeskBoard {
     pub limits: Arc<crate::limit::Limits>,
     /// Other cards' changes, read through a short cache (T-188).
     pub overlaps: Arc<crate::overlap::Overlaps>,
+    /// Server mode: who wrote to someone else's terminal (T-189).
+    pub audit: Option<Arc<crate::audit::Audit>>,
     /// Server mode: root's name, whose pages take the asks of agents
     /// without a member. `None`: local mode, any page takes any ask.
     pub root: Option<String>,
@@ -363,6 +365,12 @@ impl DeskBoard {
                 }
                 let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
                 let line = pageless::message(&me.name, text).ok_or("the message is empty")?;
+                // To someone else's terminal: written down with its text (T-189).
+                if let (Some(log), Some(owner), Some(sender)) = (&self.audit, live.owner(), sender.as_deref())
+                    && owner != sender
+                {
+                    log.record(crate::audit::Entry::new(sender, &live.id, owner, "message").agent(me.name.clone()).card(Some(card.name.clone())).text(&line));
+                }
                 let delivery = self.typing.message(&live, line.clone(), true).await?;
                 tracing::info!(from = %me.name, to = %card.name, ?delivery, "message without a page");
                 // Their Threads show it when their pages open (T-179).
@@ -638,6 +646,7 @@ mod tests {
             typing: Arc::default(),
             limits: Arc::default(),
             overlaps: Arc::default(),
+            audit: None,
             root: Some("k4".into()),
             board: Some(path),
             runners: None,
@@ -650,7 +659,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_question_asked_with_the_page_closed_waits_for_it() {
-        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), overlaps: Arc::default(), root: Some("k4".into()), board: None, runners: None };
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), overlaps: Arc::default(), audit: None, root: Some("k4".into()), board: None, runners: None };
         let asked = desk.call(caller(), "ask_human", json!({ "question": "Hansı branch?", "options": ["main", "dev"] })).await;
         assert_eq!(asked.as_deref(), Ok(LEFT), "the agent hears at once that it waits");
         assert!(desk.call(caller(), "ask_human", json!({ "question": "  " })).await.unwrap_err().contains("empty"));
@@ -735,7 +744,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cards_changes_need_server_mode_and_a_name() {
-        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), overlaps: Arc::default(), root: None, board: None, runners: None };
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), overlaps: Arc::default(), audit: None, root: None, board: None, runners: None };
         let local = desk.call(caller(), "card_changes", json!({ "name": "işçi" })).await.unwrap_err();
         assert!(local.contains("server mode"), "{local}");
         let nameless = desk.call(caller(), "card_changes", json!({ "name": "  " })).await.unwrap_err();

@@ -104,6 +104,39 @@ pub fn keep_quiet(stored: &Value, merged: &mut Value, me: &str) {
     }
 }
 
+/// A change to who may type into a terminal (`grants`) or whether it takes
+/// other people's agents' messages (`quiet`), for the audit log (T-189).
+pub struct AccessChange {
+    pub session: String,
+    pub owner: String,
+    pub card: Option<String>,
+    /// `grants` or `quiet`.
+    pub kind: &'static str,
+    /// The new value.
+    pub now: Value,
+}
+
+/// What a save changed in the cards' `grants` and `quiet`.
+pub fn access_changes(stored: &Value, merged: &Value) -> Vec<AccessChange> {
+    let before: HashMap<&str, &Value> = nodes_of(stored).iter().filter_map(|n| Some((id_of(n)?, n))).collect();
+    let field = |node: Option<&Value>, key: &str| node.and_then(|n| n.get("orch")).and_then(|o| o.get(key)).cloned();
+    let mut out = Vec::new();
+    for node in nodes_of(merged) {
+        let (Some(id), Some(session), Some(owner)) = (id_of(node), session_of(node), owner_of(node)) else { continue };
+        let old = before.get(id).copied();
+        let card = node.get("orch").and_then(|o| o.get("name")).and_then(Value::as_str).map(str::to_string);
+        let grants = |n: Option<&Value>| field(n, "grants").filter(|g| g.as_array().is_some_and(|a| !a.is_empty())).unwrap_or_else(|| json!([]));
+        if grants(old) != grants(Some(node)) {
+            out.push(AccessChange { session: session.into(), owner: owner.into(), card: card.clone(), kind: "grants", now: grants(Some(node)) });
+        }
+        let quiet = |n: Option<&Value>| field(n, "quiet").and_then(|q| q.as_bool()).unwrap_or(false);
+        if quiet(old) != quiet(Some(node)) {
+            out.push(AccessChange { session: session.into(), owner: owner.into(), card, kind: "quiet", now: json!(quiet(Some(node))) });
+        }
+    }
+    out
+}
+
 /// The name of the card with terminal `sid`, as the board shows it.
 pub fn card_name_of(board: &Value, sid: &str) -> Option<String> {
     nodes_of(board)

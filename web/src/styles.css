@@ -8663,6 +8663,12 @@ input[data-bump] {
   overflow-y: auto;
 }
 
+/* The panel scrolls as a whole: the list and the audit log keep their height. */
+.members-list,
+.audit {
+  flex: none;
+}
+
 .members-token-box {
   display: flex;
   flex-direction: column;
@@ -8811,6 +8817,111 @@ input[data-bump] {
   gap: 6px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
+}
+
+.audit {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.audit > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  list-style: none;
+}
+
+.audit > summary::-webkit-details-marker {
+  display: none;
+}
+
+.audit[open] > summary,
+.audit > summary:hover {
+  color: var(--text);
+}
+
+.audit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.audit-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.audit-bar select {
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+
+.audit-note,
+.audit-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.audit-error {
+  margin: 0;
+  color: var(--danger);
+}
+
+.audit-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.audit-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  padding: 4px 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.audit-list li.is-open {
+  opacity: 0.75;
+}
+
+.audit-list time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-who {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.audit-where {
+  color: var(--muted);
+}
+
+.audit-text {
+  flex-basis: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .members-empty {

@@ -70,6 +70,30 @@ export type ChangedFile = {
   removed: number | null
 }
 
+/** One entry of the audit log (D-021, T-189). What a person typed is never in it. */
+export type AuditEntry = {
+  at_ms: number
+  who: string
+  agent?: string
+  terminal: string
+  card?: string
+  owner: string
+  /** keys, input, message, signal, close, grants or quiet. */
+  kind: string
+  bytes?: number
+  resizes?: number
+  text?: string
+  detail?: unknown
+  /** Typing still being gathered into this minute's entry. */
+  open?: boolean
+}
+
+export type AuditLog = {
+  day: string
+  entries: AuditEntry[]
+  days: string[]
+}
+
 /** What a card's terminal changed in its folder, read by its runner (T-171). */
 export type CardChanges = {
   path: string
@@ -225,6 +249,8 @@ export const api = {
   login: (token: string) => call<{ name: string; display: string; role: Role }>('POST', '/api/login', { token }),
   logout: () => call<void>('POST', '/api/logout'),
   members: () => call<MemberInfo[]>('GET', '/api/members'),
+  /** Who wrote to someone else's terminal on `day` (UTC); root and admins (T-189). */
+  audit: (day: string) => call<AuditLog>('GET', `/api/audit?day=${encodeURIComponent(day)}`),
   addMember: (name: string, display: string) => call<CreatedMember>('POST', '/api/members', { name, display }),
   /** The person's runner clones a workspace's repo into `path`, under their home (T-167). */
   clone: (repo: string, path: string, branch?: string, runner?: string) =>

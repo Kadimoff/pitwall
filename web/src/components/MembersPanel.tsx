@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, Copy, ExternalLink, KeyRound, Laptop, RefreshCw, Shield, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { api, describe, type CreatedMember, type MeInfo, type MemberInfo, type RunnerInfo } from '../api'
 import { L } from '../i18n'
+import { AuditLog } from './AuditLog'
 
 const RELEASES_URL = 'https://github.com/Kadimoff/pitwall/releases/latest'
 
@@ -401,6 +402,8 @@ export function MembersPanel({ me, onClose, onChanged }: { me: MeInfo; onClose: 
             </li>
           ))}
         </ul>
+
+        {manages && <AuditLog members={list} />}
 
         <div className="members-foot">
           <div className="members-cmd-label">{L('Runner quraşdırma əmri:', 'Runner command:')}</div>

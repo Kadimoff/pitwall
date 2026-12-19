@@ -72,6 +72,7 @@
 
 mod agent_env;
 mod agents;
+mod audit;
 mod auth;
 mod board_view;
 mod desk;
@@ -194,6 +195,8 @@ struct AppState {
     limits: Arc<limit::Limits>,
     /// Other cards' changes, read through a short cache (D-021, T-188).
     overlaps: Arc<overlap::Overlaps>,
+    /// Server mode: who wrote to someone else's terminal (D-021, T-189).
+    audit: Option<Arc<audit::Audit>>,
 }
 
 /// How long a runner has to start a terminal, unless `PITWALL_START_WAIT_MS` says.
@@ -319,6 +322,10 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
     let typing = Arc::new(typing::Typing::default());
     let limits = Arc::new(limit::Limits::default());
     let overlaps = Arc::new(overlap::Overlaps::default());
+    let audit = team.as_ref().map(|team| audit::Audit::new(team.data_dir(), audit::WINDOW));
+    if let Some(audit) = &audit {
+        audit.keep_flushing(streams.clone());
+    }
     let root = team.as_ref().map(|team| team.root().to_string());
     let runners = root.as_ref().map(|root| {
         let listed = mcp.as_ref().map(|mcp| mcp.agents.clone());
@@ -331,6 +338,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
             typing: Arc::clone(&typing),
             limits: Arc::clone(&limits),
             overlaps: Arc::clone(&overlaps),
+            audit: audit.clone(),
             runners: runners.clone(),
             board: config.board.clone().filter(|_| root.is_some()),
             root,
@@ -366,6 +374,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         typing,
         limits,
         overlaps,
+        audit,
     });
     // Open to all: the login screen needs these.
     let open = Router::new()
@@ -389,6 +398,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/sessions/{id}", delete(close_session))
         .route("/api/sessions/{id}/input", post(session_input))
         .route("/api/sessions/{id}/signal", post(session_signal))
+        .route("/api/audit", get(audit_log))
         .route("/api/sessions/{id}/screen", get(session_screen))
         .route("/api/sessions/{id}/changes", get(session_changes))
         .route("/api/board", get(read_board).put(write_board))
@@ -1040,7 +1050,14 @@ async fn term_ws(
         };
         let streams = state.streams.clone();
         let keys = Arc::clone(&state.typing);
-        return ws.on_upgrade(move |socket| watch(socket, live, streams, (access >= Access::Use).then_some(keys)));
+        // Typing into someone else's terminal is written down (T-189).
+        let watcher = match (&state.audit, live.owner()) {
+            (Some(audit), Some(owner)) if owner != me.name && access >= Access::Use => {
+                Some(Watcher { audit: Arc::clone(audit), who: me.name.clone(), owner: owner.to_string(), card: card_name(&state, &id).await })
+            }
+            _ => None,
+        };
+        return ws.on_upgrade(move |socket| watch(socket, live, streams, (access >= Access::Use).then_some(keys), watcher));
     }
 
     if state.team.is_some() {
@@ -1118,13 +1135,56 @@ fn exit_message(code: Option<u32>) -> Message {
     Message::Text(exit.into())
 }
 
+/// Who watches someone else's terminal and may type into it, for the audit log (T-189).
+struct Watcher {
+    audit: Arc<audit::Audit>,
+    who: String,
+    owner: String,
+    card: Option<String>,
+}
+
+/// The name of terminal `id`'s card on the board, if it has one.
+async fn card_name(state: &AppState, id: &str) -> Option<String> {
+    let board = stored_board(state.config.board.as_deref()?).await.ok()?;
+    board_view::card_name_of(&board, id)
+}
+
+/// Writes down what `me` did to someone else's terminal `live` (T-189); nothing for one's own.
+async fn audit(state: &AppState, me: &Member, live: &Live, make: impl FnOnce(audit::Entry) -> audit::Entry, kind: &str) {
+    let (Some(log), Some(owner)) = (&state.audit, live.owner()) else { return };
+    if owner == me.name {
+        return;
+    }
+    let card = card_name(state, &live.id).await;
+    log.record(make(audit::Entry::new(&me.name, &live.id, owner, kind).card(card)));
+}
+
+/// `GET /api/audit?day=YYYY-MM-DD` (D-021, T-189): that day's entries
+/// (default today, UTC), newest first, and the days there are. Root and admins only.
+#[derive(Debug, Deserialize)]
+struct AuditQuery {
+    day: Option<String>,
+}
+
+async fn audit_log(State(state): State<Arc<AppState>>, me: Member, Query(query): Query<AuditQuery>) -> Response {
+    let Some(log) = &state.audit else { return reject(StatusCode::NOT_FOUND, "the audit log is kept on the team server") };
+    if !me.sees_all() {
+        return reject(StatusCode::FORBIDDEN, "only root and admins read the audit log");
+    }
+    let day = query.day.filter(|d| !d.is_empty()).unwrap_or_else(|| audit::day_of(audit::now_ms()));
+    match log.read(&day) {
+        Ok((entries, days)) => Json(json!({ "day": day, "entries": entries, "days": days })).into_response(),
+        Err(err) => reject(StatusCode::BAD_REQUEST, err),
+    }
+}
+
 /// Shows a session in one socket: its recent output first, then everything
 /// new, until the process ends, the socket closes or the server stops. The
 /// process keeps running when the socket goes. Without `typing` what comes
 /// from the socket (input, resizes) is dropped: the terminal is someone else's.
 /// With it, what the person types is noted there, so messages for the agent
 /// wait until they stop (T-186).
-async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToken, typing: Option<Arc<typing::Typing>>) {
+async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToken, typing: Option<Arc<typing::Typing>>, watcher: Option<Watcher>) {
     let attached = live.attach();
     if !attached.history.is_empty() && socket.send(Message::Binary(attached.history.into())).await.is_err() {
         return;
@@ -1162,6 +1222,9 @@ async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToke
             message = socket.recv() => match message {
                 Some(Ok(Message::Binary(bytes))) if let Some(keys) = &typing => {
                     keys.human(&live.id, &bytes);
+                    if let Some(w) = &watcher {
+                        w.audit.keys(&w.who, &live.id, &w.owner, w.card.clone(), bytes.len(), false);
+                    }
                     // A local process that cannot take input has ended; a
                     // runner that is away may come back: its typing is lost.
                     if let Err(err) = live.write(bytes)
@@ -1172,7 +1235,12 @@ async fn watch(mut socket: WebSocket, live: Arc<Live>, streams: CancellationToke
                     }
                 }
                 Some(Ok(Message::Text(text))) if typing.is_some() => match serde_json::from_str(&text) {
-                    Ok(ClientMessage::Resize { cols, rows }) => live.resize(Size { cols, rows }),
+                    Ok(ClientMessage::Resize { cols, rows }) => {
+                        if let Some(w) = &watcher {
+                            w.audit.keys(&w.who, &live.id, &w.owner, w.card.clone(), 0, true);
+                        }
+                        live.resize(Size { cols, rows })
+                    }
                     Err(err) => tracing::debug!(%err, "ignoring control message"),
                 },
                 Some(Ok(Message::Binary(_) | Message::Text(_))) => {}
@@ -1354,9 +1422,11 @@ async fn list_sessions(State(state): State<Arc<AppState>>, me: Member) -> Json<V
 }
 
 async fn close_session(State(state): State<Arc<AppState>>, me: Member, UrlPath(id): UrlPath<String>) -> Response {
-    if let Err(refused) = session_for(&state, &me, &id, Access::Write).await {
-        return refused;
-    }
+    let live = match session_for(&state, &me, &id, Access::Write).await {
+        Ok((live, _)) => live,
+        Err(refused) => return refused,
+    };
+    audit(&state, &me, &live, |e| e, "close").await;
     if state.sessions.remove(&id) {
         state.tokens.revoke_session(&id);
         state.typing.forget(&id);
@@ -1427,6 +1497,19 @@ async fn session_input(
     }
     // A message waits while the person types there (T-186): `202 {queued}` says it waits.
     if input.from.is_some() || input.queue {
+        // An agent's message to someone else's terminal is written down with its text (T-189);
+        // what the page itself types there (a prompt the person wrote) only by its size.
+        match input.from.as_deref() {
+            Some(from) => {
+                let agent = card_name(&state, from).await.unwrap_or_else(|| from.to_string());
+                let text = input.text.clone();
+                audit(&state, &me, &live, |e| e.agent(agent).text(&text), "message").await;
+            }
+            None => {
+                let written = input.text.len();
+                audit(&state, &me, &live, |e| e.bytes(written), "input").await;
+            }
+        }
         return match state.typing.message(&live, input.text, input.enter).await {
             Ok(typing::Delivery::Typed) => StatusCode::NO_CONTENT.into_response(),
             Ok(typing::Delivery::Queued { place }) => (StatusCode::ACCEPTED, Json(json!({ "queued": place }))).into_response(),
@@ -1439,8 +1522,13 @@ async fn session_input(
     }
     // The person's own typing is never held; it is noted.
     state.typing.human(&id, &bytes);
+    let written = bytes.len();
     match live.write(bytes) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            // Into someone else's terminal: how much, never what (T-189).
+            audit(&state, &me, &live, |e| e.bytes(written), "input").await;
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(err) => reject(StatusCode::CONFLICT, err),
     }
 }
@@ -1571,7 +1659,10 @@ async fn session_signal(
         return reject(StatusCode::BAD_REQUEST, "a terminal on Windows takes INT only, not STOP or CONT");
     }
     match live.signal(signal) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            audit(&state, &me, &live, |e| e.detail(json!(request.signal)), "signal").await;
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(err) => reject(StatusCode::CONFLICT, err),
     }
 }
@@ -1780,6 +1871,13 @@ async fn write_board_view(state: &AppState, me: &Member, headers: &HeaderMap, bo
     board_view::stamp_owners(&mut merged, session_owner);
     // «Mesaj qəbul etmirəm» is the card's owner's to turn on and off (T-187).
     board_view::keep_quiet(&stored, &mut merged, &me.name);
+    // Who may type into a terminal, and whether it takes messages, changed: written down (T-189).
+    if let Some(log) = &state.audit {
+        for change in board_view::access_changes(&stored, &merged) {
+            let entry = audit::Entry::new(&me.name, &change.session, &change.owner, change.kind).card(change.card).detail(change.now);
+            log.record(entry);
+        }
+    }
     if let Err(err) = store_board(path, &merged).await {
         return reject(StatusCode::INTERNAL_SERVER_ERROR, err);
     }

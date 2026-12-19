@@ -28,6 +28,7 @@ let currentUser = null // null => 401 on /api/me
 const SERVER_VERSION = '0.1.2'
 const inputLog = []
 const startedLog = []
+const auditAsked = []
 let openedProject = null
 const members = [
   { name: 'k4', display: 'k4', role: 'root', admin_until: null, online: true, runners: [{ id: 'k4/desk', host: 'desk', os: 'linux', agents: ['claude', 'codex'], version: '0.1.2', features: ['clone', 'changes'] }] },
@@ -101,6 +102,20 @@ const server = createServer(async (req, res) => {
       return
     }
     if (path === '/api/members' && req.method === 'GET') return json(200, members)
+    if (path === '/api/audit') {
+      auditAsked.push(url.searchParams.get('day'))
+      if (currentUser.role === 'member') return json(403, { error: 'only root and admins read the audit log' })
+      const now = Date.now()
+      return json(200, {
+        day: url.searchParams.get('day'),
+        days: [url.searchParams.get('day'), '2026-12-18'],
+        entries: [
+          { at_ms: now - 30_000, who: 'k4', terminal: 's-omer', card: 'Ömər claude', owner: 'omer', kind: 'keys', bytes: 42, resizes: 1, open: true },
+          { at_ms: now - 120_000, who: 'besir', agent: 'Bəşir claude', terminal: 's-k4', card: 'K4 claude', owner: 'k4', kind: 'message', bytes: 22, text: '[Bəşir claude]: salam' },
+          { at_ms: now - 300_000, who: 'k4', terminal: 's-omer', card: 'Ömər claude', owner: 'omer', kind: 'signal', detail: 'INT' },
+        ],
+      })
+    }
     const helper = path.match(/^\/api\/runners\/([^/]+)\/([^/]+)\/helper$/)
     if (helper && req.method === 'PUT') {
       const body = await readBody()
@@ -342,6 +357,7 @@ try {
   await page.getByTestId('members-open').click()
   await page.getByTestId('members-panel').waitFor()
   if ((await page.getByTestId('member-add-name').count()) !== 0) fail('a member should not add people')
+  if ((await page.getByTestId('audit').count()) !== 0) fail('a member has no audit log section')
   const besirRow = page.locator('[data-testid="member-row"][data-member="besir"]')
   const k4Row = page.locator('[data-testid="member-row"][data-member="k4"]')
   if ((await k4Row.getByTestId('runner-helper').count()) !== 0) fail('a member cannot lend someone else’s runner')
@@ -412,6 +428,21 @@ try {
   if (!linuxCmd.startsWith('./pitwall-runner --server ')) fail(`Linux command: ${linuxCmd}`)
   if (!windowsCmd.startsWith('.\\pitwall-runner.exe --server ')) fail(`Windows command: ${windowsCmd}`)
   console.log('✓ Logout, root agent write access, and Members panel add + token + runner commands verified')
+
+  // 6b. Root reads the audit log in the Members panel (D-021, T-189); a member has no such section.
+  await page.getByTestId('audit').locator('summary').click()
+  const auditRows = page.getByTestId('audit-entry')
+  await until('audit entries', async () => (await auditRows.count()) === 3)
+  if (auditAsked.length !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(auditAsked[0] ?? '')) fail(`the log is asked once, for today: ${auditAsked}`)
+  const keysRow = page.locator('[data-testid="audit-entry"][data-kind="keys"]')
+  const keysText = await keysRow.innerText()
+  if (!keysText.includes('42') || !keysText.includes('«Ömər claude»') || !keysText.includes('(Ömər)')) fail(`typing entry: ${keysText}`)
+  const messageText = await page.locator('[data-testid="audit-entry"][data-kind="message"]').innerText()
+  if (!messageText.includes('[Bəşir claude]: salam') || !messageText.includes('Bəşir')) fail(`message entry keeps the agent's text: ${messageText}`)
+  await page.getByTestId('audit-day').selectOption('2026-12-18')
+  await until('the other day asked', async () => auditAsked.at(-1) === '2026-12-18')
+  await page.screenshot({ path: join(shots, 'audit.png') })
+  console.log('✓ Root reads the audit log: typing as bytes into Ömər’s card, an agent’s message with its text, another day on asking')
 
   // 7. Root shares the workspace from the tab menu (T-163).
   await page.getByTestId('members-close').click()

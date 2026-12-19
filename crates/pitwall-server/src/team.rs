@@ -398,6 +398,11 @@ impl Team {
         &self.root
     }
 
+    /// The data folder, where `team.json` is.
+    pub fn data_dir(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new("."))
+    }
+
     fn root_member(&self, file: &TeamFile) -> Member {
         Member { name: self.root.clone(), display: file.root.display.clone(), role: Role::Root, admin_until: None }
     }
