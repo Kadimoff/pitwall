@@ -67,8 +67,21 @@ pub fn tools_for(role: Role) -> &'static [&'static str] {
             "open_web",
             "ask_human",
             "read_terminal",
+            "read_notes",
+            "write_note",
+            "list_notes",
         ],
-        Role::Reviewer => &["review_task", "list_tasks", "get_task", "board_status", "send_message", "read_terminal"],
+        Role::Reviewer => &[
+            "review_task",
+            "list_tasks",
+            "get_task",
+            "board_status",
+            "send_message",
+            "read_terminal",
+            "read_notes",
+            "write_note",
+            "list_notes",
+        ],
         Role::Frontend | Role::Backend => &[
             "claim_task",
             "finish_task",
@@ -77,6 +90,9 @@ pub fn tools_for(role: Role) -> &'static [&'static str] {
             "board_status",
             "send_message",
             "open_web",
+            "read_notes",
+            "write_note",
+            "list_notes",
         ],
     }
 }

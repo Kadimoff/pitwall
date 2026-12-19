@@ -2,7 +2,7 @@
 //! folder.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use pitwall_core::Vault;
@@ -45,7 +45,9 @@ struct Board {
 impl Board {
     async fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let vault = Vault::open(dir.path()).unwrap().with_clock(|| "2026-12-15".into());
+        // As in a project: the tasks in a folder of the vault, the shared notes beside it.
+        std::fs::create_dir(dir.path().join("Tapşırıqlar")).unwrap();
+        let vault = Vault::open(dir.path().join("Tapşırıqlar")).unwrap().with_clock(|| "2026-12-15".into());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let origin = format!("http://127.0.0.1:{port}");
@@ -65,8 +67,12 @@ impl Board {
         }
     }
 
-    fn tasks(&self) -> &Path {
-        self.dir.path()
+    fn tasks(&self) -> PathBuf {
+        self.dir.path().join("Tapşırıqlar")
+    }
+
+    fn notes(&self) -> PathBuf {
+        self.dir.path().join(pitwall_mcp::notes::DIR)
     }
 
     async fn connect(&self, token: &str) -> Client {
@@ -220,20 +226,52 @@ async fn agents_see_only_the_tools_of_their_roles() {
         "board_status",
         "create_task",
         "get_task",
+        "list_notes",
         "list_tasks",
         "open_web",
+        "read_notes",
         "read_terminal",
         "send_message",
         "spawn_agent",
         "stop_agent",
+        "write_note",
     ];
     let mut claude: Vec<&str> = lead.iter().copied().chain(["claim_task", "finish_task", "review_task"]).collect();
     claude.sort_unstable();
+    let mut lead = lead.to_vec();
+    lead.sort_unstable();
     let expect = [
         (CLAUDE, claude),
-        (AGY, vec!["board_status", "claim_task", "finish_task", "get_task", "list_tasks", "open_web", "send_message"]),
-        (PLAN, lead.to_vec()),
-        (REV, vec!["board_status", "get_task", "list_tasks", "read_terminal", "review_task", "send_message"]),
+        (
+            AGY,
+            vec![
+                "board_status",
+                "claim_task",
+                "finish_task",
+                "get_task",
+                "list_notes",
+                "list_tasks",
+                "open_web",
+                "read_notes",
+                "send_message",
+                "write_note",
+            ],
+        ),
+        (PLAN, lead),
+        (
+            REV,
+            vec![
+                "board_status",
+                "get_task",
+                "list_notes",
+                "list_tasks",
+                "read_notes",
+                "read_terminal",
+                "review_task",
+                "send_message",
+                "write_note",
+            ],
+        ),
     ];
     for (token, tools) in expect {
         assert_eq!(board.connect(token).await.tools().await, tools);
@@ -470,4 +508,42 @@ async fn tasks_stay_in_their_workspace() {
     // Named, it may still take A's.
     let named = worker_b.ok("claim_task", json!({"id": a})).await;
     assert!(named.starts_with(&format!("You hold {a}")), "{named}");
+}
+
+#[tokio::test]
+async fn notes_are_added_to_and_stay_in_their_workspace() {
+    let board = Board::start().await;
+    let worker_a = board.connect_in(AGY, Some("a-1")).await;
+    let lead_a = board.connect_in(PLAN, Some("a-1")).await;
+    let worker_b = board.connect_in(AGY, Some("b-1")).await;
+
+    let none = worker_a.ok("read_notes", json!({})).await;
+    assert_eq!(none, "No notes in workspace ws-a-1 yet.");
+    let added = worker_a.ok("write_note", json!({"title": "API qərarları", "text": "POST /api/clone 409 qaytarır."})).await;
+    assert_eq!(added, "Added to «API qərarları» in workspace ws-a-1.");
+    lead_a.ok("write_note", json!({"title": "API qərarları", "text": "Klon 10 dəqiqədən sonra dayanır."})).await;
+    worker_b.ok("write_note", json!({"title": "Gizli", "text": "yalnız B"})).await;
+
+    // Added to, never overwritten: both entries, by their authors.
+    let file = std::fs::read_to_string(board.notes().join("ws-a-1").join("API qərarları.md")).unwrap();
+    assert!(file.starts_with("# API qərarları\n"), "{file}");
+    assert!(file.contains(" · agy\n\nPOST /api/clone 409 qaytarır.\n"), "{file}");
+    assert!(file.contains(" · plan\n\nKlon 10 dəqiqədən sonra dayanır.\n"), "{file}");
+
+    let read = worker_a.ok("read_notes", json!({})).await;
+    assert!(read.contains("POST /api/clone") && read.contains("Klon 10"), "{read}");
+    assert!(!read.contains("yalnız B"), "another workspace's note is not read: {read}");
+    let found = worker_a.ok("read_notes", json!({"query": "klon"})).await;
+    assert!(found.contains("Klon 10") && !found.contains("POST /api/clone"), "{found}");
+    let missing = worker_a.ok("read_notes", json!({"query": "yalnız B"})).await;
+    assert_eq!(missing, "No note in workspace ws-a-1 holds «yalnız B».");
+    assert_eq!(worker_a.ok("list_notes", json!({})).await, "API qərarları (2 entries)");
+    assert_eq!(worker_b.ok("list_notes", json!({})).await, "Gizli (1 entry)");
+
+    // Off the board, or with nothing to write, it says why.
+    let off = board.connect(AGY).await;
+    let refused = off.refused("write_note", json!({"title": "x", "text": "y"})).await;
+    assert!(refused.contains("no card"), "{refused}");
+    let empty = worker_a.refused("write_note", json!({"title": "x", "text": "  "})).await;
+    assert!(empty.contains("an entry is"), "{empty}");
 }

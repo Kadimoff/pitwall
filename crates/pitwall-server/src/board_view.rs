@@ -110,6 +110,27 @@ fn orch_mut(board: &mut Value) -> &mut Map<String, Value> {
     orch.as_object_mut().expect("an object")
 }
 
+/// Whether `me` sees the tab `id`: root and admins every one, a member
+/// those they are in.
+pub fn sees_tab(board: &Value, me: &Member, id: &str) -> bool {
+    tabs_of(board).iter().any(|tab| id_of(tab) == Some(id) && (me.sees_all() || is_in(tab, &me.name)))
+}
+
+/// The tabs `me` does not see: their notes are kept from `me` (T-168).
+pub fn hidden_tabs(board: &Value, me: &Member) -> Vec<String> {
+    tabs_of(board)
+        .iter()
+        .filter(|tab| !me.sees_all() && !is_in(tab, &me.name))
+        .filter_map(id_of)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The tab of the card running terminal `session`.
+pub fn tab_of_session(board: &Value, session: &str) -> Option<String> {
+    nodes_of(board).iter().find(|node| session_of(node) == Some(session)).and_then(tab_of).map(str::to_string)
+}
+
 /// The ids of the tabs `me` sees, in board order.
 fn seen_tabs(board: &Value, me: &Member) -> Vec<String> {
     tabs_of(board)

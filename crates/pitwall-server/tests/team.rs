@@ -40,6 +40,24 @@ async fn start() -> Server {
 }
 
 async fn start_in(data: TempDir) -> Server {
+    start_with(data, false).await
+}
+
+/// With a vault at `data/vault/obsidian` (its tasks in `Tapşırıqlar`), as on the team server.
+async fn start_with_vault() -> Server {
+    start_with(tempfile::tempdir().unwrap(), true).await
+}
+
+async fn start_with(data: TempDir, vault: bool) -> Server {
+    let mcp = vault.then(|| {
+        let tasks = data.path().join("vault/obsidian/Tapşırıqlar");
+        std::fs::create_dir_all(&tasks).unwrap();
+        pitwall_mcp::McpConfig {
+            vault: Arc::new(pitwall_core::Vault::open(&tasks).unwrap()),
+            agents: pitwall_mcp::Agents::parse("agents:\n  claude: {roles: [backend], token: test-token-000000000000000000000000000}\n").unwrap(),
+            board: None,
+        }
+    });
     let web = tempfile::tempdir().unwrap();
     std::fs::write(web.path().join("index.html"), "<!doctype html><title>Pitwall</title>").unwrap();
     let team = Team::open(&TeamConfig {
@@ -54,7 +72,7 @@ async fn start_in(data: TempDir) -> Server {
     let config = Config {
         web_dir: Some(web.path().to_path_buf()),
         default_cwd: data.path().to_path_buf(),
-        mcp: None,
+        mcp,
         board: Some(data.path().join("board.canvas")),
     };
     tokio::spawn(pitwall_server::serve_with(listener, config, Mode::Team(Arc::new(team)), std::future::pending()));
@@ -564,4 +582,67 @@ async fn local_mode_has_no_login() {
     let login = http.post(format!("{base}/api/login")).header("content-type", "application/json").body(r#"{"token":"x"}"#).send().await.unwrap();
     assert_eq!(login.status().as_u16(), 404);
     assert!(!Path::new(&dir.path().join("team.json")).exists());
+}
+
+#[tokio::test]
+async fn a_workspaces_notes_are_its_peoples_and_the_vault_zips_without_the_others() {
+    let server = start_with_vault().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+    server.board(&besir).await;
+    server.board(&omer).await;
+
+    // Bəşir writes on his workspace, twice; the note is added to.
+    for text in ["Klon hazırdır.", "Branch: main."] {
+        let added = server.post("/api/notes", Some(&besir), json!({"workspace": "ws-besir", "title": "Layihə", "text": text})).await;
+        assert_eq!(added.status, 201, "{}", added.text);
+        assert_eq!(added.body["file"], "Layihə.md");
+    }
+    let read = server.get("/api/notes?workspace=ws-besir", Some(&besir)).await;
+    assert_eq!(read.status, 200, "{}", read.text);
+    assert_eq!(read.body["notes"][0]["title"], "Layihə");
+    assert_eq!(read.body["notes"][0]["entries"], 2);
+    assert_eq!(read.body["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(read.body["entries"][0]["author"], "besir");
+    let found = server.get("/api/notes?workspace=ws-besir&query=branch", Some(&besir)).await;
+    assert_eq!(found.body["entries"].as_array().unwrap().len(), 1);
+    let file = server.file("vault/obsidian/Qeydlər/ws-besir/Layihə.md");
+    assert!(std::fs::read_to_string(file).unwrap().contains("Klon hazırdır."));
+
+    // Ömər is not in it: he neither reads nor writes there. Root does; bad ids are refused.
+    assert_eq!(server.get("/api/notes?workspace=ws-besir", Some(&omer)).await.status, 403);
+    let forged = server.post("/api/notes", Some(&omer), json!({"workspace": "ws-besir", "title": "x", "text": "y"})).await;
+    assert_eq!(forged.status, 403);
+    assert_eq!(server.get("/api/notes?workspace=ws-besir", Some(ROOT_TOKEN)).await.status, 200);
+    assert_eq!(server.get("/api/notes?workspace=..%2Fetc", Some(ROOT_TOKEN)).await.status, 400);
+    assert_eq!(server.get("/api/notes?workspace=ws-besir", None).await.status, 401);
+    let empty = server.post("/api/notes", Some(&besir), json!({"workspace": "ws-besir", "title": "x", "text": " "})).await;
+    assert_eq!(empty.status, 400);
+
+    // The vault's notes list and the zip keep Bəşir's notes from Ömər, not from Bəşir or root.
+    let docs = |reply: &Reply| reply.body["notes"].as_array().unwrap().iter().map(|n| n["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let note = "Qeydlər/ws-besir/Layihə.md";
+    assert!(docs(&server.get("/api/docs", Some(&besir)).await).iter().any(|p| p == note));
+    assert!(!docs(&server.get("/api/docs", Some(&omer)).await).iter().any(|p| p == note));
+    let path = format!("/api/docs/note?path={}", "Qeydl%C9%99r/ws-besir/Layih%C9%99.md");
+    assert_eq!(server.get(&path, Some(&besir)).await.status, 200);
+    assert_eq!(server.get(&path, Some(&omer)).await.status, 404);
+
+    let zip = |token: String| {
+        let http = server.http.clone();
+        let url = format!("{}/api/vault.zip", server.base);
+        async move {
+            let response = http.get(url).header("cookie", format!("pitwall={token}")).send().await.unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["content-type"], "application/zip");
+            response.bytes().await.unwrap().to_vec()
+        }
+    };
+    let holds = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+    let mine = zip(besir.clone()).await;
+    assert!(mine.starts_with(b"PK\x03\x04") && holds(&mine, "pitwall-vault/Qeydlər/ws-besir/Layihə.md"));
+    let his = zip(omer.clone()).await;
+    assert!(!holds(&his, "ws-besir") && !holds(&his, "Klon hazırdır."));
+    assert!(holds(&zip(ROOT_TOKEN.to_string()).await, "Klon hazırdır."));
 }

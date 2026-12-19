@@ -13,6 +13,7 @@
 
 mod agents;
 mod board;
+pub mod notes;
 mod session_tokens;
 mod tools;
 

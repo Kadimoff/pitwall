@@ -165,6 +165,10 @@ export type LoopInfo = LoopSpec & {
 /** A Markdown note of the vault (`/api/docs`, T-052). */
 export type DocNote = { path: string; size: number; readonly?: boolean }
 export type DocList = { notes: DocNote[]; truncated?: boolean; off?: boolean }
+/** A workspace's shared note (T-168) and one of its entries. */
+export type NoteInfo = { title: string; file: string; updated_ms: number; entries: number }
+export type NoteEntry = { note: string; at: string; author: string; text: string }
+export type NotesList = { workspace: string; notes: NoteInfo[]; entries: NoteEntry[] }
 export type DocText = { path: string; text: string; version: string; readonly?: boolean }
 
 export type FsEntry = { name: string; dir: boolean; size?: number; secret?: boolean }
@@ -259,6 +263,11 @@ export const api = {
   note: (path: string) => call<DocText>('GET', `/api/docs/note?path=${encodeURIComponent(path)}`),
   /** Saves a note if it is still at `version` (409 otherwise); returns the new version. */
   saveNote: (path: string, text: string, version: string) => call<{ path: string; version: string }>('PUT', '/api/docs/note', { path, text, version }),
+  /** A workspace's shared notes and their latest entries, or those holding `query`. */
+  notes: (workspace: string, query?: string) =>
+    call<NotesList>('GET', `/api/notes?workspace=${encodeURIComponent(workspace)}${query ? `&query=${encodeURIComponent(query)}` : ''}`),
+  /** Adds an entry under my name to a workspace's note, making it if new. */
+  addNote: (workspace: string, title: string, text: string) => call<{ workspace: string; file: string }>('POST', '/api/notes', { workspace, title, text }),
   /** Keeps an image beside the board; returns the path its `file` node gives. */
   uploadImage: async (image: Blob): Promise<{ file: string }> => {
     const response = await fetch('/api/files', { method: 'POST', body: image })

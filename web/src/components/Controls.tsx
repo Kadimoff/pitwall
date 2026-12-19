@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useReactFlow, useViewport } from '@xyflow/react'
-import { BookOpen, BrushCleaning, FolderTree, Keyboard, LayoutGrid, Layers as LayersIcon, ListChecks, Map as MapIcon, Maximize, Minus, Plus, Radar } from 'lucide-react'
+import { BookOpen, BrushCleaning, FolderTree, Keyboard, LayoutGrid, Layers as LayersIcon, ListChecks, Map as MapIcon, Maximize, Minus, NotebookPen, Plus, Radar } from 'lucide-react'
 import { AGENTS, type AgentId } from '../agents'
 import { WaitingBadge } from './MissionMap'
 import { L } from '../i18n'
@@ -48,7 +48,7 @@ const SHORTCUTS: [string, string][] = [
   [L('Oxlar / Shift + oxlar', 'Arrows / Shift + arrows'), L('seçiləni 1 px / 10 px tərpət', 'move the picked 1 px / 10 px')],
 ]
 
-type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs'
+type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes'
 
 export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMinimap, side, onSide, review, tab }: {
   onFit: () => void
@@ -119,6 +119,17 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
         data-testid="docs-toggle"
       >
         <BookOpen size={16} />
+      </button>
+      <button
+        type="button"
+        className={`icon-button${side === 'notes' ? ' is-on' : ''}`}
+        title={L('Qeydlər: workspace-in ortaq qeydləri', 'Shared notes of this workspace')}
+        aria-label={L('Qeydlər', 'Shared notes')}
+        aria-pressed={side === 'notes'}
+        onClick={() => onSide('notes')}
+        data-testid="notes-toggle"
+      >
+        <NotebookPen size={16} />
       </button>
       <button
         type="button"

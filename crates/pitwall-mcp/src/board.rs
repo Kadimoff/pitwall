@@ -38,6 +38,13 @@ pub trait Board: Send + Sync + 'static {
     /// `tool` is the tool's name and `args` its arguments; the answer is the
     /// tool's text, or why it could not be done.
     fn call(&self, caller: BoardCaller, tool: &'static str, args: serde_json::Value) -> BoardFuture<'_>;
+
+    /// The workspace (board tab id) of the caller's card, or why it is not
+    /// known. By default the board's page answers; a server that keeps the
+    /// board can answer without it.
+    fn workspace(&self, caller: BoardCaller) -> BoardFuture<'_> {
+        self.call(caller, "workspace", serde_json::json!({}))
+    }
 }
 
 /// The caller's session from [`SESSION_HEADER`], checked by the auth middleware.
@@ -77,7 +84,7 @@ impl TaskTools {
             agent: agent.name.clone(),
             session,
         };
-        let answer = board.call(caller, "workspace", serde_json::json!({})).await.ok()?;
+        let answer = board.workspace(caller).await.ok()?;
         let id = answer.trim();
         is_workspace_id(id).then(|| id.to_string())
     }

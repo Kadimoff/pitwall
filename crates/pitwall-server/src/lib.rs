@@ -84,6 +84,7 @@ mod speech;
 mod team;
 mod usage;
 mod tree;
+mod vault_zip;
 pub mod web;
 
 pub use auth::presented_token;
@@ -310,6 +311,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         mcp.board = Some(Arc::new(desk::DeskBoard {
             desk: Arc::clone(&desk),
             sessions: Arc::clone(&sessions),
+            board: config.board.clone().filter(|_| root.is_some()),
             root,
         }));
     }
@@ -378,6 +380,8 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/loops/{id}", delete(loop_stop))
         .route("/api/docs", get(docs_list))
         .route("/api/docs/note", get(docs_read).put(docs_write))
+        .route("/api/notes", get(notes_list).post(notes_write))
+        .route("/api/vault.zip", get(vault_zip))
         .route("/api/desk", get(desk_poll))
         .route("/api/desk/{id}", post(desk_answer))
         .layer(middleware::from_fn_with_state(Arc::clone(&state), auth::require_member));
@@ -579,21 +583,50 @@ fn notes_refused(refusal: tree::notes::Refusal, path: &str) -> Response {
     }
 }
 
-async fn docs_list(State(state): State<Arc<AppState>>) -> Response {
+/// The folders of the vault `me` may not see: the shared notes of the
+/// workspaces they are not in (T-168). Root and admins, and local mode, see all.
+async fn hidden_notes(state: &AppState, me: &Member) -> Result<Vec<String>, String> {
+    if state.team.is_none() || me.sees_all() {
+        return Ok(Vec::new());
+    }
+    let Some(path) = state.config.board.as_deref() else { return Ok(Vec::new()) };
+    let board = stored_board(path).await?;
+    Ok(board_view::hidden_tabs(&board, me).into_iter().map(|tab| format!("{}/{tab}", pitwall_mcp::notes::DIR)).collect())
+}
+
+/// Whether the vault path `rel` lies in one of the `hidden` folders.
+fn in_hidden(rel: &str, hidden: &[String]) -> bool {
+    let rel = rel.trim_start_matches("./").replace('\\', "/");
+    hidden.iter().any(|dir| rel == *dir || rel.starts_with(&format!("{dir}/")))
+}
+
+async fn docs_list(State(state): State<Arc<AppState>>, me: Member) -> Response {
     let Some((root, readonly)) = vault_of(&state) else {
         return Json(json!({ "notes": [], "off": true })).into_response();
     };
+    let hidden = match hidden_notes(&state, &me).await {
+        Ok(hidden) => hidden,
+        Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+    };
     match tokio::task::spawn_blocking(move || tree::notes::list(&root, &readonly)).await {
-        Ok(Ok((notes, truncated))) => Json(json!({ "notes": notes, "truncated": truncated })).into_response(),
+        Ok(Ok((mut notes, truncated))) => {
+            notes.retain(|note| !in_hidden(&note.path, &hidden));
+            Json(json!({ "notes": notes, "truncated": truncated })).into_response()
+        }
         Ok(Err(err)) => reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
         Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }
 }
 
-async fn docs_read(State(state): State<Arc<AppState>>, Query(query): Query<FsQuery>) -> Response {
+async fn docs_read(State(state): State<Arc<AppState>>, me: Member, Query(query): Query<FsQuery>) -> Response {
     let Some((root, readonly)) = vault_of(&state) else {
         return reject(StatusCode::NOT_FOUND, "this server has no vault");
     };
+    match hidden_notes(&state, &me).await {
+        Ok(hidden) if in_hidden(&query.path, &hidden) => return reject(StatusCode::NOT_FOUND, format!("{}: not found", query.path)),
+        Ok(_) => {}
+        Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+    }
     let rel = query.path.clone();
     match tokio::task::spawn_blocking(move || tree::notes::read(&root, &rel, &readonly)).await {
         Ok(Ok(note)) => Json(note).into_response(),
@@ -610,14 +643,129 @@ struct NoteWrite {
     version: String,
 }
 
-async fn docs_write(State(state): State<Arc<AppState>>, Json(body): Json<NoteWrite>) -> Response {
+async fn docs_write(State(state): State<Arc<AppState>>, me: Member, Json(body): Json<NoteWrite>) -> Response {
     let Some((root, readonly)) = vault_of(&state) else {
         return reject(StatusCode::NOT_FOUND, "this server has no vault");
     };
+    match hidden_notes(&state, &me).await {
+        Ok(hidden) if in_hidden(&body.path, &hidden) => return reject(StatusCode::NOT_FOUND, format!("{}: not found", body.path)),
+        Ok(_) => {}
+        Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+    }
     let path = body.path.clone();
     match tokio::task::spawn_blocking(move || tree::notes::write(&root, &body.path, &body.text, &body.version, &readonly)).await {
         Ok(Ok(version)) => Json(json!({ "path": path, "version": version })).into_response(),
         Ok(Err(refusal)) => notes_refused(refusal, &path),
+        Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    }
+}
+
+/// The notes of workspace `id` if `me` may see it (`Err`: the refusal).
+async fn notes_for(state: &AppState, me: &Member, id: &str) -> Result<pitwall_mcp::notes::Notes, Response> {
+    let Some(tasks) = state.tasks.as_ref() else {
+        return Err(reject(StatusCode::NOT_FOUND, "this server has no vault"));
+    };
+    let notes = pitwall_mcp::notes::Notes::beside(tasks.dir());
+    if let Err(err) = notes.dir(id) {
+        return Err(reject(StatusCode::BAD_REQUEST, err));
+    }
+    if let (Some(_), Some(path), false) = (state.team.as_ref(), state.config.board.as_deref(), me.sees_all()) {
+        let board = stored_board(path).await.map_err(|err| reject(StatusCode::INTERNAL_SERVER_ERROR, err))?;
+        if !board_view::sees_tab(&board, me, id) {
+            return Err(reject(StatusCode::FORBIDDEN, format!("you are not in workspace {id}")));
+        }
+    }
+    Ok(notes)
+}
+
+#[derive(Debug, Deserialize)]
+struct NotesQuery {
+    workspace: String,
+    query: Option<String>,
+}
+
+/// `GET /api/notes?workspace=`: a workspace's shared notes and their latest entries (T-168).
+async fn notes_list(State(state): State<Arc<AppState>>, me: Member, Query(query): Query<NotesQuery>) -> Response {
+    let notes = match notes_for(&state, &me, &query.workspace).await {
+        Ok(notes) => notes,
+        Err(refused) => return refused,
+    };
+    let id = query.workspace.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let listed = notes.list(&id)?;
+        let entries = notes.entries(&id, query.query.as_deref(), NOTES_SHOWN)?;
+        Ok::<_, String>((listed, entries))
+    })
+    .await;
+    match found {
+        Ok(Ok((listed, entries))) => Json(json!({ "workspace": query.workspace, "notes": listed, "entries": entries })).into_response(),
+        Ok(Err(err)) => reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+        Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    }
+}
+
+/// How many entries the board's notes panel gets.
+const NOTES_SHOWN: usize = 200;
+
+#[derive(Debug, Deserialize)]
+struct NoteAdd {
+    workspace: String,
+    title: String,
+    text: String,
+}
+
+/// `POST /api/notes`: a person adds to a workspace's note, under their name.
+async fn notes_write(State(state): State<Arc<AppState>>, me: Member, Json(body): Json<NoteAdd>) -> Response {
+    let notes = match notes_for(&state, &me, &body.workspace).await {
+        Ok(notes) => notes,
+        Err(refused) => return refused,
+    };
+    let author = if state.team.is_some() { me.name.clone() } else { "insan".to_string() };
+    let NoteAdd { workspace, title, text } = body;
+    let id = workspace.clone();
+    match tokio::task::spawn_blocking(move || notes.write(&id, &author, &title, &text)).await {
+        Ok(Ok(file)) => {
+            tracing::info!(member = %me.name, %workspace, %file, "note written");
+            (StatusCode::CREATED, Json(json!({ "workspace": workspace, "file": file }))).into_response()
+        }
+        Ok(Err(err)) => reject(StatusCode::BAD_REQUEST, err),
+        Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    }
+}
+
+/// `GET /api/vault.zip`: the vault for Obsidian, without the notes of
+/// workspaces the asker is not in (`vault_zip.rs`).
+async fn vault_zip(State(state): State<Arc<AppState>>, me: Member) -> Response {
+    let Some((root, _)) = vault_of(&state) else {
+        return reject(StatusCode::NOT_FOUND, "this server has no vault");
+    };
+    let hidden = match hidden_notes(&state, &me).await {
+        Ok(hidden) => hidden,
+        Err(err) => return reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+    };
+    let made = tokio::task::spawn_blocking(move || {
+        let files = vault_zip::files(&root, &hidden)?;
+        vault_zip::zip(&root, &files, "pitwall-vault")
+    })
+    .await;
+    match made {
+        Ok(Ok(bytes)) => {
+            tracing::info!(member = %me.name, bytes = bytes.len(), "vault zipped");
+            (
+                [
+                    (header::CONTENT_TYPE, "application/zip"),
+                    (header::CONTENT_DISPOSITION, "attachment; filename=\"pitwall-vault.zip\""),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+        Ok(Err(vault_zip::Refusal::TooBig)) => reject(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("the vault is larger than {} files or {} MiB", vault_zip::MAX_FILES, vault_zip::MAX_BYTES >> 20),
+        ),
+        Ok(Err(vault_zip::Refusal::Io(err))) => reject(StatusCode::INTERNAL_SERVER_ERROR, err),
         Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }
 }

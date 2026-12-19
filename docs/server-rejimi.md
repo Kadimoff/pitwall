@@ -206,6 +206,27 @@ Komanda bir repo üzərində işləyir, amma hər kəs öz kompüterində, öz t
 - **Yeni kartlar.** Tabda açılan agent kartı üzvün həmin qovluğunda, öz worktree-sində açılır (`pitwall/<üzv>/<kart>`, §9). Başladıcıda yazılan qovluq bundan üstündür. Köməkçi kompüterdə (§6a) üzvün qovluğu yoxdur, ona görə orada qovluq ötürülmür.
 - **Tabın başlığı.** Layihəsi olan tabda «app 2/3» nişanı görünür: repo-nun adı və neçə nəfərin qovluğunun hazır olduğu. Nişana klik layihə panelini açır.
 
+### 9b. Workspace-in ortaq qeydləri (D-020, T-168)
+
+Bir workspace-də işləyən agentlər bir-birinin nə etdiyini və nə qərar verdiyini qeydlərdən bilir. Qeydlər vault-dadır: `<vault>/Qeydlər/<workspace>/<başlıq>.md`. Bunlar adi Obsidian qeydləridir.
+
+- **Yalnız əlavə.** Hər yazı qeydin sonuna `### <vaxt> · <müəllif>` başlığı və mətn kimi əlavə olunur. Heç kim, nə agent, nə insan, qeyddə olanı dəyişə və ya silə bilmir. Vaxt UTC-dədir (`2026-12-19 06:40 UTC`), səhifə onu yerli saatla göstərir. Mətndə `### ` ilə başlayan sətir yazı sayılmır (`\### ` kimi saxlanır).
+- **MCP alətləri** (bütün rollar):
+  - `write_note {title, text}`: başlıqlı qeydə agentin adı və vaxtla yazı əlavə edir; qeyd yoxdursa yaradır;
+  - `read_notes {query?, limit?}`: ən yeni yazılar əvvəldə gəlir, `query` başlıqda, mətndə və müəllifdə axtarır;
+  - `list_notes`: qeydlər və hər birində neçə yazı olduğu.
+
+  MCP təlimatında (`instructions`) qayda var: «işə başlamazdan əvvəl `read_notes`, bitirəndə `write_note`».
+- **Agentin workspace-i** onun kartının tabıdır. Server rejimində server bunu lövhə faylından terminal sessiyasına görə özü tapır, səhifənin açıq olması lazım deyil. Yerli rejimdə soruşduğu səhifədir. Kartı olmayan agentə səbəbi deyilir. `pitwall mcp` (stdio, lövhəsiz) `umumi` qovluğuna yazır.
+- **Lövhədə.** Sağ alət panelində «Qeydlər» düyməsi aktiv workspace-in qeydlərini açır:
+  - lent 3 saniyədən bir yenilənir;
+  - axtarış və qeyd başlığına görə süzgəc var;
+  - insan yazısını formadan əlavə edir (Ctrl+Enter), müəllif kimi onun adı yazılır.
+
+  API: `GET /api/notes?workspace=&query=` və `POST /api/notes {workspace, title, text}`. Workspace-in üzvü olmayan `403` alır. Root və adminlər hamısını görür.
+- **Gizlilik.** `/api/docs` (Sənədlər paneli) üzvə yalnız onun olduğu workspace-lərin `Qeydlər/<ws>` qovluqlarını göstərir. Başqasının qeydini oxumaq və yazmaq `404` qaytarır.
+- **Vault zip.** `GET /api/vault.zip` vault-u Obsidian üçün zip kimi verir (paneldəki endirmə düyməsi). Ora yalnız bunlar düşür: `.md`, `.canvas`, şəkillər, PDF və `.obsidian/*.json`. Digər gizli fayllar, linklər və başqa fayllar düşmür. Üzvün görmədiyi workspace-lərin qeydləri də çıxarılır. Hədd: 5000 fayl / 64 MiB, artığına `413` qaytarılır.
+
 ## 10. Deploy (T-145)
 
 - `Dockerfile` (multi-stage) əvvəl `npm --prefix web ci && npm run build` edir, sonra `cargo build --release -p pitwall-cli`. Son image: `debian:stable-slim` + `git` + binar.

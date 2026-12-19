@@ -21,16 +21,36 @@ use serde::Deserialize;
 
 use crate::agents::Agent;
 use crate::board::{Board, Session};
+use crate::notes::{GENERAL, Notes};
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct WriteNoteArgs {
+    /// The note's title: a topic others will look for, e.g. «API qərarları», «T-012: login». At most 120 characters.
+    title: String,
+    /// What to add, in Markdown.
+    text: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+struct ReadNotesArgs {
+    /// Only entries of notes whose title or text holds this (any case). Omit for the latest of all.
+    query: Option<String>,
+    /// How many entries, 1 to 100 (default 20).
+    limit: Option<usize>,
+}
 
 const INSTRUCTIONS: &str = "Task board of this project, and the board of terminals you run on. You see only the tools \
 your roles allow. Work on a task: claim_task, write only to its `files`, then finish_task. \
 Lead a team (planner): when the person shares a plan, propose the tasks and the agents for them and get a yes; \
 then create_task, and spawn_agent each worker with prompt «T-0XX-i götür». Decide your workers' questions and \
-permission requests yourself (read_terminal, send_message); ask_human only what the person must decide.";
+permission requests yourself (read_terminal, send_message); ask_human only what the person must decide. \
+Your workspace keeps shared notes the team's agents and people read: read_notes before you start work, and \
+write_note when you finish (what you did, decided or found, and what the others should know).";
 
 #[derive(Clone)]
 pub(crate) struct TaskTools {
     vault: Arc<Vault>,
+    notes: Arc<Notes>,
     pub(crate) board: Option<Arc<dyn Board>>,
     tool_router: ToolRouter<Self>,
 }
@@ -189,10 +209,78 @@ impl TaskTools {
             None => Self::tool_router(),
         };
         Self {
+            notes: Arc::new(Notes::beside(vault.dir())),
             vault,
             board,
             tool_router,
         }
+    }
+
+    /// The workspace whose notes the caller reads and writes: its card's tab;
+    /// without a board (stdio), the general one.
+    async fn notes_workspace(&self, agent: &Agent, session: Option<String>) -> Result<String, String> {
+        let Some(board) = self.board.as_ref() else { return Ok(GENERAL.into()) };
+        let id = board.workspace(crate::BoardCaller { agent: agent.name.clone(), session }).await?;
+        let id = id.trim();
+        if crate::board::is_workspace_id(id) { Ok(id.to_string()) } else { Err(format!("the board named no workspace ({id:?})")) }
+    }
+
+    #[tool(
+        description = "Add to your workspace's shared notes (an Obsidian vault the team's agents and people read): what you did, decided or found, and what the others should know. The note with this title gets a new entry under your name and the time, or is made; nothing is ever overwritten. Write one when you finish a task.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn write_note(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<WriteNoteArgs>) -> ToolResult {
+        let workspace = self.notes_workspace(&agent, session).await?;
+        let notes = Arc::clone(&self.notes);
+        let author = agent.name.clone();
+        let place = workspace.clone();
+        let file = tokio::task::spawn_blocking(move || notes.write(&place, &author, &args.title, &args.text))
+            .await
+            .map_err(|err| format!("internal error: {err}"))??;
+        tracing::info!(agent = %agent.name, %workspace, %file, "note written");
+        Ok(format!("Added to «{}» in workspace {workspace}.", file.trim_end_matches(".md")))
+    }
+
+    #[tool(
+        description = "Read your workspace's shared notes, newest entries first: all of them, or those whose note title or text holds `query`. Read them before you start work, to know what the others did and decided.",
+        annotations(read_only_hint = true)
+    )]
+    async fn read_notes(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<ReadNotesArgs>) -> ToolResult {
+        let workspace = self.notes_workspace(&agent, session).await?;
+        let notes = Arc::clone(&self.notes);
+        let limit = args.limit.unwrap_or(20).clamp(1, 100);
+        let place = workspace.clone();
+        let query = args.query.clone().filter(|q| !q.trim().is_empty());
+        let entries = tokio::task::spawn_blocking(move || notes.entries(&place, args.query.as_deref(), limit))
+            .await
+            .map_err(|err| format!("internal error: {err}"))??;
+        if entries.is_empty() {
+            return Ok(match query {
+                Some(query) => format!("No note in workspace {workspace} holds «{}».", query.trim()),
+                None => format!("No notes in workspace {workspace} yet."),
+            });
+        }
+        Ok(entries
+            .iter()
+            .map(|e| format!("## {} — {} · {}
+{}", e.note, e.at, e.author, e.text))
+            .collect::<Vec<_>>()
+            .join("\n\n"))
+    }
+
+    #[tool(
+        description = "List your workspace's shared notes, the latest changed first: title and how many entries.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_notes(&self, Caller(agent): Caller, Session(session): Session) -> ToolResult {
+        let workspace = self.notes_workspace(&agent, session).await?;
+        let notes = Arc::clone(&self.notes);
+        let place = workspace.clone();
+        let listed = tokio::task::spawn_blocking(move || notes.list(&place)).await.map_err(|err| format!("internal error: {err}"))??;
+        if listed.is_empty() {
+            return Ok(format!("No notes in workspace {workspace} yet."));
+        }
+        Ok(listed.iter().map(|n| format!("{} ({} {})", n.title, n.entries, if n.entries == 1 { "entry" } else { "entries" })).collect::<Vec<_>>().join("\n"))
     }
 
     #[tool(

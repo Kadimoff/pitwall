@@ -192,6 +192,9 @@ pub struct DeskBoard {
     /// Server mode: root's name, whose pages take the asks of agents
     /// without a member. `None`: local mode, any page takes any ask.
     pub root: Option<String>,
+    /// Server mode: the board file, so an agent's workspace is known from
+    /// its card without a page open (T-168).
+    pub board: Option<std::path::PathBuf>,
 }
 
 impl DeskBoard {
@@ -227,6 +230,19 @@ impl Board for DeskBoard {
             Ok(if screen.is_empty() { "(the screen is empty)".into() } else { screen })
         })
     }
+
+    fn workspace(&self, caller: BoardCaller) -> BoardFuture<'_> {
+        Box::pin(async move {
+            if let (Some(path), Some(session)) = (self.board.as_deref(), caller.session.as_deref()) {
+                let board = tokio::fs::read(path).await.ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+                if let Some(tab) = board.as_ref().and_then(|board| crate::board_view::tab_of_session(board, session)) {
+                    return Ok(tab);
+                }
+            }
+            let member = self.member_of(&caller);
+            self.desk.ask_for(member.as_deref(), &caller, "workspace", json!({}), ASK_TIMEOUT).await
+        })
+    }
 }
 
 #[cfg(test)]
@@ -238,6 +254,27 @@ mod tests {
             agent: "claude".into(),
             session: Some("1-1".into()),
         }
+    }
+
+    #[tokio::test]
+    async fn on_the_server_an_agents_workspace_is_its_cards_tab_without_a_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("board.canvas");
+        let board = json!({"nodes": [
+            {"id": "a", "type": "text", "text": "", "orch": {"kind": "terminal", "tab": "ws-besir", "session": "1-1"}},
+            {"id": "b", "type": "text", "text": "", "orch": {"kind": "terminal", "tab": "ws-omer", "session": "2-2"}},
+        ], "edges": []});
+        std::fs::write(&path, board.to_string()).unwrap();
+        let desk = DeskBoard {
+            desk: Arc::new(Desk::default()),
+            sessions: Arc::new(Sessions::default()),
+            root: Some("k4".into()),
+            board: Some(path),
+        };
+        assert_eq!(desk.workspace(caller()).await.as_deref(), Ok("ws-besir"));
+        // A terminal with no card asks the page, and there is none.
+        let stray = BoardCaller { agent: "claude".into(), session: Some("9-9".into()) };
+        assert!(desk.workspace(stray).await.unwrap_err().contains("not open"));
     }
 
     #[tokio::test]
