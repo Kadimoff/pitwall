@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, GitBranch, GitCommitHorizontal, RefreshCw, X } from 'lucide-react'
-import { api, type CardChanges, type ChangedFile } from '../api'
+import { ArrowDown, ArrowUp, GitBranch, GitCommitHorizontal, RefreshCw, TriangleAlert, X } from 'lucide-react'
+import { api, type CardChanges, type ChangedFile, type MemberInfo } from '../api'
 import { L } from '../i18n'
 
 /** How often an open panel asks again. */
@@ -31,7 +31,7 @@ function ago(ms: number): string {
  * its own commits. Read by the terminal's runner with git; it lies over the
  * card's screen and asks again every few seconds while open.
  */
-export function ChangesPanel({ session, onClose }: { session: string; onClose: () => void }) {
+export function ChangesPanel({ session, onClose, members = [] }: { session: string; onClose: () => void; members?: readonly MemberInfo[] }) {
   const [changes, setChanges] = useState<CardChanges | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -72,6 +72,13 @@ export function ChangesPanel({ session, onClose }: { session: string; onClose: (
   }, [onClose])
 
   const base = changes?.base
+  // Who else in the workspace changes a file: «Ömər · Frontend» (T-188).
+  const who = (other: { card: string; owner: string | null }) => {
+    const person = other.owner ? members.find((m) => m.name === other.owner)?.display || other.owner : null
+    return person ? `${person} · ${other.card}` : other.card
+  }
+  const overlaps = changes?.overlaps ?? []
+  const alsoBy = new Map(overlaps.map((o) => [o.path, o.others.map(who).join(', ')]))
   return (
     <section className="changes nodrag nowheel" data-testid="changes" aria-label={L('Dəyişikliklər', 'Changes')}>
       <header className="changes-head">
@@ -111,6 +118,21 @@ export function ChangesPanel({ session, onClose }: { session: string; onClose: (
 
       {changes && (
         <div className="changes-body">
+          {overlaps.length > 0 && (
+            <div className="changes-overlap" data-testid="changes-overlap" role="status">
+              <p className="changes-overlap-head">
+                <TriangleAlert size={13} aria-hidden />
+                {L('Bu fayllara workspace-də başqa kart da toxunur: kim nəyi dəyişir, razılaşın.', 'Other cards of the workspace change these files too: agree who changes what.')}
+              </p>
+              <ul>
+                {overlaps.map((o) => (
+                  <li key={o.path} data-testid="changes-overlap-file" data-path={o.path}>
+                    <code>{o.path}</code> <span>{L(`${o.others.map(who).join(', ')} də dəyişir`, `also changed by ${o.others.map(who).join(', ')}`)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <h4 className="changes-title">
             {L('Commit olunmamış', 'Not committed')}
             <span className="changes-count">{changes.files.length}{changes.files_truncated ? '+' : ''}</span>
@@ -131,6 +153,11 @@ export function ChangesPanel({ session, onClose }: { session: string; onClose: (
                     <span className="changes-path" title={file.path}>
                       {file.path}
                     </span>
+                    {alsoBy.has(file.path) && (
+                      <span className="changes-also" title={L(`${alsoBy.get(file.path)} də dəyişir`, `also changed by ${alsoBy.get(file.path)}`)} data-testid="changes-also">
+                        <TriangleAlert size={11} aria-hidden /> {alsoBy.get(file.path)}
+                      </span>
+                    )}
                     {file.staged && <span className="changes-staged">{L('hazır', 'staged')}</span>}
                     {file.added !== null && file.removed !== null && (
                       <span className="changes-lines">

@@ -983,7 +983,10 @@ async fn whoever_sees_a_card_sees_what_its_terminal_changed() {
     let path = format!("/api/sessions/{sid}/changes");
     let (_, reply) = tokio::join!(answer, server.get(&path, Some(&besir)));
     assert_eq!(reply.status, 200, "{}", reply.text);
-    assert_eq!(reply.body, changes);
+    // With the files other cards of its workspace change too: none here (T-188).
+    let mut passed = changes.clone();
+    passed["overlaps"] = json!([]);
+    assert_eq!(reply.body, passed);
 
     // Root sees every card; what the runner cannot read comes back as its message.
     let answer = async {
@@ -1041,15 +1044,23 @@ async fn an_agent_reads_what_a_card_in_its_workspace_changed() {
         "base": { "name": "main", "ahead": 1, "behind": 0 },
         "files": [{ "path": "src/lib.rs", "status": "modified", "staged": false, "added": 5, "removed": 1 }],
         "files_truncated": false, "commits": [{ "hash": "abc1234", "subject": "Kart: lib", "author": "Bəşir", "at_ms": 1 }], "commits_own": true });
+    // The planner's own card changes src/lib.rs too, committed on its branch (T-188).
+    let planners = json!({ "path": "/home/besir/app", "branch": "pitwall/besir/plan", "head": "def5678", "base": null,
+        "files": [], "files_truncated": false, "commits": [], "commits_own": false, "branch_files": ["src/lib.rs"], "repo": null });
     let answer = async {
         let ask = laptop.text().await;
         assert_eq!(ask["ask"], json!({ "kind": "changes", "sid": worker }), "{ask}");
         laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": changes } })).await;
+        // Then the other agent cards of the workspace are asked.
+        let ask = laptop.text().await;
+        assert_eq!(ask["ask"], json!({ "kind": "changes", "sid": lead }), "{ask}");
+        laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": planners } })).await;
     };
     let (_, said) = tokio::join!(answer, server.mcp_tool(&lead_token, "card_changes", json!({ "name": " işçi 1 " })));
     let said = said.expect("the planner reads its worker's changes");
     assert!(said.starts_with("«işçi 1» · branch pitwall/besir/isci-1 (abc1234) · 1 ahead, 0 behind main"), "{said}");
     assert!(said.contains("  M src/lib.rs  +5 -1") && said.contains("Its commits since main (1):\n  abc1234 Kart: lib (Bəşir)"), "{said}");
+    assert!(said.ends_with("Same files as other cards in this workspace (agree who changes what):\n  src/lib.rs — «Planner» (besir)"), "{said}");
 
     // A card in another workspace is not found, and its runner is not asked.
     let hidden_said = server.mcp_tool(&lead_token, "card_changes", json!({ "name": "Gizli" })).await.unwrap_err();
@@ -1327,4 +1338,83 @@ async fn another_members_agents_are_limited_and_a_quiet_card_takes_none_of_their
     assert_eq!(own.status, 204, "{}", own.text);
     // Root typing by hand is not an agent's message.
     assert_eq!(server.send("POST", &format!("/api/sessions/{b}/input"), Some(ROOT_TOKEN), Some(json!({ "text": "ls" })), &[]).await.status, 204);
+}
+
+
+#[tokio::test]
+async fn a_cards_changes_name_the_other_cards_of_its_workspace_that_change_the_same_files() {
+    let server = start_with_vault().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+    server.board(&besir).await;
+    server.board(&omer).await;
+    let mut laptop = FakeRunner::connect_with(server.port(), &besir, "laptop", json!([]), &["clone", "changes"]).await;
+    let (a, _) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    let (b, _) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    let (e, _) = server.start_on(&mut laptop, &besir, "/home/besir/other").await;
+    let mut pc = FakeRunner::connect_with(server.port(), &omer, "pc", json!([]), &["clone", "changes"]).await;
+    let (d, _) = server.start_on(&mut pc, &omer, "/home/omer/app").await;
+
+    let (mut board, etag) = server.board(&besir).await;
+    let nodes = board["nodes"].as_array_mut().unwrap();
+    nodes.push(card("c-a", "ws-besir", "Backend", &a));
+    nodes.push(card("c-b", "ws-besir", "Frontend", &b));
+    nodes.push(card("c-e", "ws-besir", "Başqa repo", &e));
+    assert_eq!(server.save(&besir, &board, &etag).await.0, 204);
+    let (mut board, etag) = server.board(&omer).await;
+    board["nodes"].as_array_mut().unwrap().push(card("c-d", "ws-omer", "Ömərin kartı", &d));
+    assert_eq!(server.save(&omer, &board, &etag).await.0, 204);
+
+    let value = |files: &[&str], branch: Option<&[&str]>, repo: Option<&str>| {
+        let mut v = json!({ "path": "/x", "branch": "b", "head": "abc1234", "base": null, "files_truncated": false, "commits": [], "commits_own": false,
+            "files": files.iter().map(|p| json!({ "path": p, "status": "modified", "staged": false, "added": 1, "removed": 0 })).collect::<Vec<_>>() });
+        // An older runner says neither `branch_files` nor `repo`.
+        if let Some(branch) = branch {
+            v["branch_files"] = json!(branch);
+            v["repo"] = json!(repo);
+        }
+        v
+    };
+    let own = value(&["src/api.rs", "README.md"], Some(&["src/db.rs"]), Some("kadimoff/nervis"));
+    let theirs = value(&["src/db.rs", "src/api.rs"], None, None);
+    let other_repo = value(&["README.md"], Some(&[]), Some("kadimoff/other"));
+    let answers = |sid: &str| -> Value {
+        if sid == a { own.clone() } else if sid == b { theirs.clone() } else if sid == e { other_repo.clone() } else { panic!("asked about {sid}") }
+    };
+    async fn answer_asks(runner: &mut FakeRunner, n: usize, answers: &impl Fn(&str) -> Value) -> Vec<String> {
+        let mut asked = Vec::new();
+        for _ in 0..n {
+            let ask = runner.text().await;
+            let sid = ask["ask"]["sid"].as_str().unwrap().to_string();
+            runner.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": answers(&sid) } })).await;
+            asked.push(sid);
+        }
+        asked.sort();
+        asked
+    }
+
+    // Bəşir opens Backend's changes: its own runner reads it, then Frontend and «Başqa repo» are asked.
+    let path = format!("/api/sessions/{a}/changes");
+    let (asked, reply) = tokio::join!(answer_asks(&mut laptop, 3, &answers), server.get(&path, Some(&besir)));
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let mut want = vec![a.clone(), b.clone(), e.clone()];
+    want.sort();
+    assert_eq!(asked, want);
+    assert_eq!(
+        reply.body["overlaps"],
+        json!([
+            { "path": "src/api.rs", "others": [{ "card": "Frontend", "owner": "besir" }] },
+            { "path": "src/db.rs", "others": [{ "card": "Frontend", "owner": "besir" }] },
+        ]),
+        "a file not committed and one committed on its branch; README.md is another repo's, Ömər's card another tab's"
+    );
+    assert_eq!(reply.body["branch_files"], json!(["src/db.rs"]));
+
+    // The panel asks again five seconds later: only Backend's own runner question goes, the others come from the cache.
+    let (asked, again) = tokio::join!(answer_asks(&mut laptop, 1, &answers), server.get(&path, Some(&besir)));
+    assert_eq!(asked, std::slice::from_ref(&a));
+    assert_eq!(again.body["overlaps"], reply.body["overlaps"]);
+    assert!(laptop.quiet().await, "no question for the other cards within the cache's time");
+    assert!(pc.quiet().await, "a card of another workspace is not asked");
 }

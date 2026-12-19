@@ -284,6 +284,14 @@ Necə işləyir:
 
 Server kartı lövhə faylında, agentin öz kartının tabında, ada görə tapır. Hərf böyüklüyü və kənar boşluqlar nəzərə alınmır, `İ` və `i` eyni hərf sayılır. Ona görə səhifənin açıq olması lazım deyil, başqa workspace-in kartı isə tapılmır. Runner köhnədirsə, agentə bunu deyir və sahibinin runner-i yeniləməli olduğunu bildirir.
 
+**Eyni faylı dəyişən kartlar (D-021, T-188).** Kartın dəyişikliklərinə eyni tabdakı başqa agent kartlarının da dəyişdiyi fayllar əlavə olunur. Shell kartları sayılmır.
+- Kartın faylları iki yerdən gəlir: commit olunmamış fayllar və kartın əsas branch-dan sonrakı commit-lərinin faylları (`branch_files`, `git diff --name-only base...HEAD`). Yollar repo-nun kökünə görə müqayisə olunur.
+- İki kart eyni layihə sayılır, əgər runner-ləri `origin`-in eyni `owner/name`-ini deyirsə. Biri deyə bilmirsə (köhnə runner, remote yoxdur), yenə eyni layihə sayılır. Runner tam remote ünvanını göndərmir, yalnız `owner/name`-i, çünki ünvanda token ola bilər.
+- Cavabda `overlaps: [{path, others: [{card, owner}]}]` gəlir. Panel yuxarıda xəbərdarlıq göstərir, fayl sətrində də «Ömər · Frontend» yazılır. `card_changes` mətninin sonunda «Same files as other cards in this workspace …» bölməsi olur.
+- Digər kartların dəyişiklikləri 15 s keşdə saxlanır. Panel hər 5 s yenilənəndə runner-lərə yalnız açıq kartın sualı gedir, qalanları keşdən götürülür. Digər kartın runner-inə 5 s vaxt verilir, cavab verməyən kart sayılmır.
+- Başqa tabın kartı sayılmır. Panelə baxan adam tabın üzvü deyilsə (root və adminlər istisna), siyahı boş olur.
+- Köhnə runner `branch_files` və `repo` demir: onun yalnız commit olunmamış faylları sayılır. Yeni sahələr `pitwall-runner` 0.1.3-də gəlir.
+
 ## 10. Deploy (T-145)
 
 - `Dockerfile` (multi-stage) əvvəl `npm --prefix web ci && npm run build` edir, sonra `cargo build --release -p pitwall-cli`. Son image: `debian:stable-slim` + `git` + binar.

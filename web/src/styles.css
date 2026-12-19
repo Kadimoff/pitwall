@@ -9950,6 +9950,58 @@ input[data-bump] {
   font-size: 12px;
 }
 
+.changes-overlap {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  font-size: 12px;
+}
+
+.changes-overlap-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  color: var(--text);
+}
+
+.changes-overlap-head > svg {
+  flex: none;
+  color: var(--warn);
+}
+
+.changes-overlap ul {
+  margin: 0;
+  padding: 0 0 0 19px;
+  list-style: none;
+}
+
+.changes-overlap li {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes-overlap code {
+  color: var(--text);
+}
+
+.changes-also {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--warn);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .changes-staged {
   flex: none;
   padding: 0 5px;

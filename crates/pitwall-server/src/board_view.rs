@@ -53,7 +53,7 @@ fn members_of(tab: &Value) -> Option<Vec<String>> {
     tab.get("members").and_then(Value::as_array).map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
 }
 
-fn is_in(tab: &Value, name: &str) -> bool {
+pub fn is_in(tab: &Value, name: &str) -> bool {
     tab.get("members").and_then(Value::as_array).is_some_and(|list| list.iter().any(|m| m.as_str() == Some(name)))
 }
 

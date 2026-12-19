@@ -80,6 +80,13 @@ export type CardChanges = {
   files_truncated: boolean
   commits: { hash: string; subject: string; author: string; at_ms: number }[]
   commits_own: boolean
+  /** Files its own commits changed since the base (T-188); an older runner says none. */
+  branch_files?: string[]
+  branch_files_truncated?: boolean
+  /** `owner/name` of its origin remote. */
+  repo?: string | null
+  /** Its files that other agent cards of its workspace change too (D-021, T-188). */
+  overlaps?: { path: string; others: { card: string; owner: string | null }[] }[]
 }
 
 export type MemberInfo = {

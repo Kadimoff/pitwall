@@ -11,7 +11,13 @@
 //! - **files**: what is changed and not committed (`git status`), with the
 //!   lines added and removed against `HEAD`;
 //! - **commits**: its own commits since the base (`base..HEAD`), else its
-//!   last ones.
+//!   last ones;
+//! - **branch_files**: the files its own commits changed since it left the
+//!   base (`base...HEAD`), so the board can tell two cards working on the
+//!   same file (D-021, T-188);
+//! - **repo**: `owner/name` from its `origin` remote, to match cards of one
+//!   project on different computers. Only the name: a remote's address may
+//!   hold a token.
 //!
 //! Only the terminal's own folder is read, so there is no path to check.
 
@@ -41,6 +47,11 @@ pub struct Changes {
     pub commits: Vec<Commit>,
     /// `commits` are its own since the base, not just its last ones.
     pub commits_own: bool,
+    /// Files its commits changed since the base (`base...HEAD`), from the top folder.
+    pub branch_files: Vec<String>,
+    pub branch_files_truncated: bool,
+    /// `owner/name` of its `origin` remote, lowercase; `None` without one.
+    pub repo: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -105,7 +116,32 @@ pub fn changes(git: &Git, folder: &Path) -> Result<Changes, String> {
         (Some(_), Some(base)) => (log(git, folder, &[format!("-n{MAX_COMMITS}"), format!("{}..HEAD", base.name)])?, true),
         (Some(_), None) => (log(git, folder, &[format!("-n{RECENT}"), "HEAD".into()])?, false),
     };
-    Ok(Changes { path: top, branch, head, base, files, files_truncated, commits, commits_own })
+    let mut branch_files: Vec<String> = match &base {
+        Some(base) => git
+            .raw(folder, &["diff", "--name-only", "--no-renames", "-z", &format!("{}...HEAD", base.name), "--"])
+            .map(|names| names.split('\0').filter(|name| !name.is_empty()).map(str::to_string).collect())
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let branch_files_truncated = branch_files.len() > MAX_FILES;
+    branch_files.truncate(MAX_FILES);
+    let repo = git.run(folder, &["config", "--get", "remote.origin.url"]).ok().and_then(|url| repo_name(&url));
+    Ok(Changes { path: top, branch, head, base, files, files_truncated, commits, commits_own, branch_files, branch_files_truncated, repo })
+}
+
+/// `owner/name` of a remote's address, lowercase, without `.git`: the same
+/// for `git@github.com:Owner/Name.git`, an ssh alias of it and
+/// `https://user:token@github.com/owner/name`. `None` for a local path.
+pub fn repo_name(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?.1,
+        None => url.split_once(':').filter(|(host, _)| !host.contains('/') && host.len() > 1)?.1,
+    };
+    let mut parts: Vec<&str> = path.trim_end_matches(".git").split('/').filter(|p| !p.is_empty()).collect();
+    let name = parts.pop()?;
+    let owner = parts.pop()?;
+    Some(format!("{owner}/{name}").to_lowercase())
 }
 
 /// The branch `folder` is measured against, and how far it is from it.
@@ -258,6 +294,8 @@ mod tests {
         assert!(changes.commits_own);
         assert_eq!(changes.commits.iter().map(|c| (c.subject.as_str(), c.author.as_str())).collect::<Vec<_>>(), [("Kart: yeni.rs", "Test")]);
         assert!(changes.commits[0].at_ms > 1_700_000_000_000);
+        assert_eq!(changes.branch_files, ["yeni.rs"], "what its own commits changed since main");
+        assert_eq!(changes.repo, None, "no origin remote");
 
         type Row<'a> = (&'a str, &'a str, bool, Option<u64>, Option<u64>);
         let mut files: Vec<Row> = changes.files.iter().map(|f| (f.path.as_str(), f.status, f.staged, f.added, f.removed)).collect();
@@ -272,11 +310,15 @@ mod tests {
             ]
         );
 
-        // The main branch moves on: the card is behind it now.
+        // The main branch moves on: the card is behind it now, and main's file is not the card's.
         write(repo.join("README.md"), "salam\nesas\n");
         sh(&repo, &["commit", "-q", "-am", "esas"]);
-        let base = super::changes(&git(), &card).unwrap().base.unwrap();
+        let after = super::changes(&git(), &card).unwrap();
+        let base = after.base.unwrap();
         assert_eq!((base.ahead, base.behind), (1, 1));
+        assert_eq!(after.branch_files, ["yeni.rs"]);
+        sh(&repo, &["remote", "add", "origin", "https://ci:s3cret@github.com/Kadimoff/Layihe.git"]);
+        assert_eq!(super::changes(&git(), &card).unwrap().repo.as_deref(), Some("kadimoff/layihe"), "the name only, never the token");
 
         // The main worktree itself has no base of its own here: its last commits.
         let main = super::changes(&git(), &repo).unwrap();
@@ -284,6 +326,22 @@ mod tests {
         assert_eq!(main.base, None);
         assert!(!main.commits_own);
         assert_eq!(main.commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["esas", "ilk"]);
+    }
+
+    #[test]
+    fn a_remotes_name_is_the_same_however_it_is_written() {
+        for url in [
+            "git@github.com:Kadimoff/nervis.git",
+            "git@github-kadimoff:Kadimoff/nervis.git",
+            "https://github.com/kadimoff/nervis",
+            "https://user:token@github.com/Kadimoff/nervis.git/",
+            "ssh://git@github.com:22/Kadimoff/nervis.git",
+        ] {
+            assert_eq!(repo_name(url).as_deref(), Some("kadimoff/nervis"), "{url}");
+        }
+        assert_eq!(repo_name("/srv/git/nervis.git"), None, "a local path has no owner");
+        assert_eq!(repo_name("C:\\repos\\nervis"), None);
+        assert_eq!(repo_name(""), None);
     }
 
     #[test]

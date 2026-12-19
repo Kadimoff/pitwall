@@ -873,7 +873,7 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
             {L('Çıxışı gör', 'See the output')}
           </button>
         )}
-        {changesOpen && data.session && <ChangesPanel session={data.session} onClose={() => setChangesOpen(false)} />}
+        {changesOpen && data.session && <ChangesPanel session={data.session} onClose={() => setChangesOpen(false)} members={board.members} />}
         {viewing !== null && <OutputViewer name={data.name} text={viewing} onReply={reply} onClose={() => setViewing(null)} />}
         {board.linking && <LinkCover hub={board.linking} card={id} tab={data.tab} />}
         {(phase === 'exited' || phase === 'gone') && (

@@ -78,6 +78,7 @@ mod desk;
 mod files;
 mod limit;
 mod loops;
+mod overlap;
 mod projects;
 mod pageless;
 mod runners;
@@ -191,6 +192,8 @@ struct AppState {
     typing: Arc<typing::Typing>,
     /// How much other people's agents may write to an agent (D-021, T-187).
     limits: Arc<limit::Limits>,
+    /// Other cards' changes, read through a short cache (D-021, T-188).
+    overlaps: Arc<overlap::Overlaps>,
 }
 
 /// How long a runner has to start a terminal, unless `PITWALL_START_WAIT_MS` says.
@@ -315,6 +318,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
     let tokens = SessionTokens::default();
     let typing = Arc::new(typing::Typing::default());
     let limits = Arc::new(limit::Limits::default());
+    let overlaps = Arc::new(overlap::Overlaps::default());
     let root = team.as_ref().map(|team| team.root().to_string());
     let runners = root.as_ref().map(|root| {
         let listed = mcp.as_ref().map(|mcp| mcp.agents.clone());
@@ -326,6 +330,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
             sessions: Arc::clone(&sessions),
             typing: Arc::clone(&typing),
             limits: Arc::clone(&limits),
+            overlaps: Arc::clone(&overlaps),
             runners: runners.clone(),
             board: config.board.clone().filter(|_| root.is_some()),
             root,
@@ -360,6 +365,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         start_wait: timing.start_wait,
         typing,
         limits,
+        overlaps,
     });
     // Open to all: the login screen needs these.
     let open = Router::new()
@@ -2034,8 +2040,19 @@ async fn session_changes(State(state): State<Arc<AppState>>, me: Member, UrlPath
     if !conn.features.iter().any(|f| f == pitwall_proto::FEATURE_CHANGES) {
         return reject(StatusCode::CONFLICT, format!("{} köhnədir və dəyişiklikləri göstərə bilmir: pitwall-runner-i yenilə", conn.id));
     }
-    match runners.ask_within(&conn, pitwall_proto::Ask::Changes { sid: id }, CHANGES_WAIT).await {
-        Ok(Answer::Value { value }) => Json(value).into_response(),
+    match runners.ask_within(&conn, pitwall_proto::Ask::Changes { sid: id.clone() }, CHANGES_WAIT).await {
+        Ok(Answer::Value { mut value }) => {
+            // The files other cards of its workspace change too (T-188).
+            state.overlaps.note(&id, &value);
+            if let Some(path) = state.config.board.as_deref()
+                && let Ok(board) = stored_board(path).await
+            {
+                let sees = |tab: &Value| me.sees_all() || board_view::is_in(tab, &me.name);
+                let others = state.overlaps.others(runners, &state.sessions, &board, &id, &value, sees).await;
+                value["overlaps"] = overlap::listed(&others);
+            }
+            Json(value).into_response()
+        }
         Ok(Answer::Error { message }) => reject(StatusCode::UNPROCESSABLE_ENTITY, message),
         Ok(Answer::Dirs { .. }) => reject(StatusCode::BAD_GATEWAY, "the runner answered something else"),
         Err(runners::AskError::Away) => reject(StatusCode::CONFLICT, format!("{} qoşulu deyil", conn.id)),

@@ -8,10 +8,14 @@
 //   npm --prefix web run build && node web/e2e/changes.mjs
 
 import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { fail, root, until } from './harness.mjs'
+
+const shots = join(process.env.ORCH_E2E_SHOTS ?? join(tmpdir(), 'orch-e2e-shots'), 'changes')
+mkdirSync(shots, { recursive: true })
 
 const dist = join(root, 'web/dist')
 const MIME = {
@@ -157,6 +161,13 @@ const answers = [
       { hash: 'def5678', subject: 'Kart: testlər', author: 'Bəşir', at_ms: now - 50 * 60_000 },
     ],
     commits_own: true,
+    branch_files: ['src/app.rs', 'src/lib.rs'],
+    repo: 'kadimoff/app',
+    // Ömər's Frontend card changes src/app.rs too, and src/lib.rs that this card committed (D-021, T-188).
+    overlaps: [
+      { path: 'src/app.rs', others: [{ card: 'Frontend', owner: 'omer' }] },
+      { path: 'src/lib.rs', others: [{ card: 'Frontend', owner: 'omer' }] },
+    ],
   },
   {
     path: '/home/besir/app/.pitwall/worktrees/isci',
@@ -201,6 +212,14 @@ try {
   if ((await commits.count()) !== 2 || !(await commits.first().innerText()).includes('Kart: yeni modul')) fail('the card’s own commits')
   if (!(await panel.innerText()).match(/Commits since main|main-dan sonrakı/)) fail('the commits are said to be since main')
   step('own card: badge → «Changes» shows the branch, 2 ahead / 1 behind main, three files with lines and staged, and its own commits')
+  const overlap = panel.getByTestId('changes-overlap')
+  await overlap.waitFor()
+  if ((await panel.getByTestId('changes-overlap-file').count()) !== 2) fail('both shared files are listed, the committed one too')
+  if (!(await overlap.innerText()).includes('Ömər · Frontend')) fail(`the other card and its person: ${await overlap.innerText()}`)
+  if (!(await appRow.getByTestId('changes-also').innerText()).includes('Ömər · Frontend')) fail('the file row says who else changes it')
+  if ((await panel.locator('[data-path="src/new.rs"]').getByTestId('changes-also').count()) !== 0) fail('a file nobody else changes is not marked')
+  await page.screenshot({ path: join(shots, 'overlap.png') })
+  step('files another card of the workspace changes are named: «Ömər · Frontend də dəyişir», on the row and above the list (T-188)')
 
   // 2. It asks again while open; refresh asks at once; Escape closes it.
   await panel.getByTestId('changes-refresh').click()

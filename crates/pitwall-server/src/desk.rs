@@ -254,6 +254,8 @@ pub struct DeskBoard {
     pub typing: Arc<crate::typing::Typing>,
     /// How much other people's agents may write to an agent (T-187).
     pub limits: Arc<crate::limit::Limits>,
+    /// Other cards' changes, read through a short cache (T-188).
+    pub overlaps: Arc<crate::overlap::Overlaps>,
     /// Server mode: root's name, whose pages take the asks of agents
     /// without a member. `None`: local mode, any page takes any ask.
     pub root: Option<String>,
@@ -295,8 +297,14 @@ impl DeskBoard {
         if !conn.features.iter().any(|f| f == pitwall_proto::FEATURE_CHANGES) {
             return Err(format!("«{name}» runs on {}, whose pitwall-runner is too old to tell; its owner should update it", conn.id));
         }
-        match runners.ask_within(&conn, pitwall_proto::Ask::Changes { sid }, crate::CHANGES_WAIT).await {
-            Ok(pitwall_proto::Answer::Value { value }) => Ok(describe_changes(name, &value)),
+        match runners.ask_within(&conn, pitwall_proto::Ask::Changes { sid: sid.clone() }, crate::CHANGES_WAIT).await {
+            Ok(pitwall_proto::Answer::Value { mut value }) => {
+                // The files other cards of this workspace change too (T-188); the caller is in it.
+                self.overlaps.note(&sid, &value);
+                let others = self.overlaps.others(runners, &self.sessions, &board, &sid, &value, |_| true).await;
+                value["overlaps"] = crate::overlap::listed(&others);
+                Ok(describe_changes(name, &value))
+            }
             Ok(pitwall_proto::Answer::Error { message }) => Err(message),
             Ok(pitwall_proto::Answer::Dirs { .. }) => Err("the runner answered something else".into()),
             Err(crate::runners::AskError::Away) => Err(format!("{} is not connected now", conn.id)),
@@ -433,6 +441,28 @@ pub fn describe_changes(name: &str, changes: &Value) -> String {
     for commit in commits {
         let field = |key: &str| commit.get(key).and_then(Value::as_str).unwrap_or("");
         out += &format!("\n  {} {} ({})", field("hash"), field("subject"), field("author"));
+    }
+    // Other cards of the workspace that change the same files (T-188).
+    let overlaps = changes.get("overlaps").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    if !overlaps.is_empty() {
+        out += "\nSame files as other cards in this workspace (agree who changes what):";
+        for overlap in overlaps {
+            let path = overlap.get("path").and_then(Value::as_str).unwrap_or("?");
+            let by: Vec<String> = overlap
+                .get("others")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|other| {
+                    let card = other.get("card").and_then(Value::as_str).unwrap_or("?");
+                    match other.get("owner").and_then(Value::as_str) {
+                        Some(owner) => format!("«{card}» ({owner})"),
+                        None => format!("«{card}»"),
+                    }
+                })
+                .collect();
+            out += &format!("\n  {path} — {}", by.join(", "));
+        }
     }
     out
 }
@@ -607,6 +637,7 @@ mod tests {
             sessions: Arc::new(Sessions::default()),
             typing: Arc::default(),
             limits: Arc::default(),
+            overlaps: Arc::default(),
             root: Some("k4".into()),
             board: Some(path),
             runners: None,
@@ -619,7 +650,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_question_asked_with_the_page_closed_waits_for_it() {
-        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), root: Some("k4".into()), board: None, runners: None };
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), overlaps: Arc::default(), root: Some("k4".into()), board: None, runners: None };
         let asked = desk.call(caller(), "ask_human", json!({ "question": "Hansı branch?", "options": ["main", "dev"] })).await;
         assert_eq!(asked.as_deref(), Ok(LEFT), "the agent hears at once that it waits");
         assert!(desk.call(caller(), "ask_human", json!({ "question": "  " })).await.unwrap_err().contains("empty"));
@@ -704,7 +735,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cards_changes_need_server_mode_and_a_name() {
-        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), root: None, board: None, runners: None };
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), overlaps: Arc::default(), root: None, board: None, runners: None };
         let local = desk.call(caller(), "card_changes", json!({ "name": "işçi" })).await.unwrap_err();
         assert!(local.contains("server mode"), "{local}");
         let nameless = desk.call(caller(), "card_changes", json!({ "name": "  " })).await.unwrap_err();
