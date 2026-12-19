@@ -246,6 +246,24 @@ export type DeskAsk = {
   args: Record<string, unknown>
 }
 
+/** A repo as the GitHub panel shows it (D-023): only these fields leave root's computer. */
+export type GithubRepo = {
+  full_name: string | null
+  private: boolean
+  archived: boolean
+  fork: boolean
+  description: string | null
+  default_branch: string | null
+  pushed_at: string | null
+  html_url: string | null
+}
+export type GithubRepos = { login: string | null; name: string | null; repos: GithubRepo[]; missing: string[] }
+export type GithubCommit = { sha: string; message: string; author: string; date: string | null; html_url: string | null }
+export type GithubPull = { number: number | null; title: string | null; author: string | null; branch: string | null; draft: boolean; updated_at: string | null; html_url: string | null }
+export type GithubRun = { name: string | null; status: string | null; conclusion: string | null; branch: string | null; event: string | null; created_at: string | null; html_url: string | null }
+/** One repo with its last commits, open pull requests and CI runs; `missing`: the lists GitHub did not give. */
+export type GithubRepoDetail = { repo: GithubRepo; commits: GithubCommit[]; pulls: GithubPull[]; runs: GithubRun[]; missing: string[] }
+
 export const api = {
   me: () => call<MeInfo>('GET', '/api/me'),
   login: (token: string) => call<{ name: string; display: string; role: Role }>('POST', '/api/login', { token }),
@@ -254,6 +272,11 @@ export const api = {
   /** Who wrote to someone else's terminal on `day` (UTC); root and admins (T-189). */
   audit: (day: string) => call<AuditLog>('GET', `/api/audit?day=${encodeURIComponent(day)}`),
   addMember: (name: string, display: string) => call<CreatedMember>('POST', '/api/members', { name, display }),
+  /** The GitHub panel (D-023), root's only: the watched repos, root's repos, one repo. */
+  github: () => call<{ watch: string[] }>('GET', '/api/github'),
+  githubWatch: (watch: string[]) => call<{ watch: string[] }>('PUT', '/api/github/watch', { watch }),
+  githubRepos: () => call<GithubRepos>('GET', '/api/github/repos'),
+  githubRepo: (name: string) => call<GithubRepoDetail>('GET', `/api/github/repo?name=${encodeURIComponent(name)}`),
   /** The person's runner clones a workspace's repo into `path`, under their home (T-167). */
   clone: (repo: string, path: string, branch?: string, runner?: string) =>
     call<CloneResult>('POST', '/api/clone', { repo, path, ...(branch ? { branch } : {}), ...(runner ? { runner } : {}) }),

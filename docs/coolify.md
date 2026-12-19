@@ -369,6 +369,13 @@ systemctl --user restart pitwall-runner   # Windows: Stop-ScheduledTask / Start-
 - Runner işləyirsə, əmr bunu deyir (Linux-da pid ilə). İşləyən runner köhnə versiyada qalır, yeni versiya yenidən başlayanda işləyir. Yenidən başlayanda onun terminalları bağlanır, ona görə bunu agentlər işini bitirəndən sonra et.
 - Binar başqasınındırsa (məs. `/usr/local/bin`, root-un), yazmaq olmur və əmr xəta verir. Onda aşağıdakı kimi əl ilə yenilə.
 
+**v0.1.4: GitHub paneli** (D-023, T-195). Root-un runner-i öz kompüterindəki `gh` ilə GitHub panelinə cavab verir. Root-un kompüterində bunlar lazımdır:
+1. `gh` olsun (Arch-da `pacman -S github-cli`, və ya rəsmi release-in `gh` faylı `~/.local/bin`-də);
+2. bir dəfə `gh auth login` edilsin;
+3. runner 0.1.4 olsun: `pitwall-runner update`, sonra runner-i yenidən başlat.
+
+Runner `gh`-ı başlayanda axtarır: `gh`-ı sonradan quraşdırmısansa, runner-i yenidən başlat. Başqa üzvlərə `gh` lazım deyil, panel yalnız root-undur.
+
 v0.1.2 və əvvəlki runner-də `update` əmri yoxdur. Onları bir dəfə əl ilə yenilə.
 
 Linux:

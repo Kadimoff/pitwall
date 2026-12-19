@@ -251,6 +251,18 @@ impl Runners {
         }
     }
 
+    /// `member`'s latest runner that says `feature`, else their latest (to
+    /// say it is too old).
+    pub fn pick_having(&self, member: &str, feature: &str) -> Option<Arc<Conn>> {
+        let inner = lock(&self.inner);
+        let mine = || inner.conns.values().filter(|conn| conn.member == member);
+        mine()
+            .filter(|conn| conn.features.iter().any(|f| f == feature))
+            .max_by_key(|conn| (conn.connected_ms, conn.serial))
+            .or_else(|| mine().max_by_key(|conn| (conn.connected_ms, conn.serial)))
+            .cloned()
+    }
+
     /// `member`'s connected runners.
     pub fn of_member(&self, member: &str) -> Vec<RunnerInfo> {
         lock(&self.inner)

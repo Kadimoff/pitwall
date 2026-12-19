@@ -137,3 +137,11 @@ Burada qəbul edilmiş qərarlar saxlanılır. Qərar dəyişəndə köhnəsi si
 - **Başqasına vermək:** root kartın icazə menyusundan (D-020, `grants`) üzvə həmin terminala yazmağa icazə verir. Üzv root-un terminalına yazır, açar və token onun kompüterinə getmir. İcazəni root istədiyi vaxt geri alır. Hər yazı audit jurnalına düşür (D-021).
 - **GitHub paneli (sonra):** «GitHub qovluğu» qeyd kimi lövhədə görünür: root-un repo-ları, istənilən repo GitHub API ilə əlavə olunur. Bunun üçün root-un GitHub tokeni lazımdır. Harada saxlanacağı panel tapşırığında qərarlaşdırılır, vault-a və koda yazılmır.
 - Tapşırıqlar: T-192 GitHub terminalı (backend, owner claude), T-193 GitHub paneli (todo, insan başlamağı deyəndə).
+
+### D-023 — GitHub paneli: token root-un `gh` girişindədir
+- 2026-12-19 · qəbul (insan, 16:58: «github panelini də başla, token gh ilə olsun»)
+- GitHub tokeni root-un kompüterindəki `gh` girişində qalır (`gh auth login`). Server, səhifə və vault onu heç vaxt görmür. Runner `gh api` ilə yalnız oxuyur. Serverə tokeni yox, cavabın lazım olan sahələrini qaytarır.
+- Server runner-dən yalnız sabit sualları soruşur: «mənim repo-larım» və «bu repo» (son commit-lər, açıq PR-lar, son CI işləri). Sərbəst `gh` əmri yoxdur, yazan (POST/DELETE) sorğu yoxdur.
+- Panel yalnız root-undur (sağ alət paneli → GitHub). İzlənən repo-ların siyahısı serverdə lövhənin yanındakı `github.json`-da saxlanır. Repo `owner/name` kimi əlavə edilir və GitHub API ilə yoxlanır. Repo düyməylə workspace-ə bağlanır: tabın layihəsi boşdursa layihə olur, deyilsə əlavə repo olur (T-190).
+- Runner `gh` tapanda serverə `github` imkanını bildirir. Bu, runner-in yeni release-ini (0.1.4) tələb edir. Tag insanın icazəsi ilə qoyulur.
+- T-193 fayl siyahısı dar olduğu üçün (proto və server testləri yox idi) ləğv edilir, iş T-195 ilə görülür.

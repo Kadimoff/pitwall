@@ -78,6 +78,7 @@ import { rebase } from './rebase'
 import { colorOf } from './people'
 import { helpsMe } from './components/MembersPanel'
 import { ProjectPanel, repoName } from './components/ProjectPanel'
+import { GithubPanel } from './components/GithubPanel'
 import type { Computer, LaunchRepo } from './components/SpawnPanel'
 import type { LaunchChoice as Launch } from './components/Launcher'
 import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
@@ -244,7 +245,7 @@ function fitOptions(): FitViewOptions<BoardNode> {
   }
 }
 
-type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | null
+type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'github' | null
 
 /** The arrow being drawn: from the start node's centre to the pointer. */
 function ArrowDraft({ from, to }: { from: string; to: { x: number; y: number } }) {
@@ -2486,7 +2487,7 @@ function BoardScreen() {
   // The right side holds one panel at a time: the task board, the mission map or the layers.
   const [side, setSide] = useState<Side>(() => {
     const saved = window.localStorage.getItem('orch.side')
-    if (saved === 'tasks' || saved === 'mission' || saved === 'layers' || saved === 'files' || saved === 'docs' || saved === 'notes') return saved
+    if (saved === 'tasks' || saved === 'mission' || saved === 'layers' || saved === 'files' || saved === 'docs' || saved === 'notes' || saved === 'github') return saved
     // Before the side panels shared one key, only the task board was remembered.
     return saved === null && stored('orch.tasksOpen', false) ? 'tasks' : null
   })
@@ -2655,6 +2656,33 @@ function BoardScreen() {
     (id: string, repos: TabRepo[] | null) =>
       update((b) => ({ ...b, meta: { ...b.meta, tabs: b.meta.tabs.map((t) => (t.id === id ? { ...t, repos } : t)) } })),
     [update],
+  )
+  // Root links a repo from the GitHub panel to the open workspace (D-023): its
+  // project if it has none, else one of its other repos (T-190).
+  const canGithub = me.mode !== 'server' || me.role === 'root'
+  const linkRepo = useCallback(
+    (fullName: string) => {
+      const tab = boardRef.current.meta.tabs.find((t) => t.id === boardRef.current.meta.active)
+      if (!tab) return
+      const address = `git@github.com:${fullName}.git`
+      const same = (repo?: string) => !!repo && repo.toLowerCase().replace(/\.git$/, '').endsWith(fullName.toLowerCase())
+      if (same(tab.project?.repo) || (tab.repos ?? []).some((r) => same(r.repo))) {
+        toast(L(`${fullName} artıq «${tab.name}» workspace-inə bağlıdır`, `${fullName} is already linked to «${tab.name}»`), 'info')
+        return
+      }
+      if (!tab.project?.repo) {
+        setTabProject(tab.id, { repo: address })
+        toast(L(`${fullName} «${tab.name}»-in layihəsi oldu: layihə panelində qovluğunu klonla`, `${fullName} is now «${tab.name}»'s project: clone your folder in the project panel`), 'info')
+        return
+      }
+      const taken = new Set((tab.repos ?? []).map((r) => r.name.toLowerCase()))
+      const base = repoName(address).replace(/^\.+/, '').slice(0, 36) || 'repo'
+      let name = base
+      for (let i = 2; taken.has(name.toLowerCase()); i += 1) name = `${base}-${i}`
+      setTabRepos(tab.id, [...(tab.repos ?? []), { name, repo: address }])
+      toast(L(`${fullName} «${tab.name}»-ə əlavə repo kimi bağlandı (${name})`, `${fullName} is linked to «${tab.name}» as another repo (${name})`), 'info')
+    },
+    [setTabProject, setTabRepos, toast],
   )
   const setTabRepoFolder = useCallback(
     (id: string, name: string, path: string | null) =>
@@ -4098,12 +4126,14 @@ function BoardScreen() {
             onSide={toggleSide}
             review={review}
             tab={active}
+            github={canGithub}
           />
           {side === 'mission' && <MissionMap tab={active} onClose={closeSide} />}
           {side === 'layers' && <Layers tab={active} onClose={closeSide} />}
           {side === 'files' && <FilesPanel focus={filesFocus} onPin={pinFile} onClose={closeSide} />}
           {side === 'docs' && <DocsPanel onClose={closeSide} onPush={pushFacts} />}
           {side === 'notes' && <NotesPanel workspace={active} name={activeTab?.name ?? active} onClose={closeSide} />}
+          {side === 'github' && canGithub && <GithubPanel onClose={closeSide} onLink={me.mode === 'server' ? linkRepo : null} workspace={activeTab?.name ?? active} />}
           {tasksOpen && (
             <TasksPanel
               state={tasks}

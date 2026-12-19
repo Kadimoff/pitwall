@@ -77,6 +77,7 @@ mod auth;
 mod board_view;
 mod desk;
 mod files;
+mod github;
 mod limit;
 mod loops;
 mod overlap;
@@ -390,6 +391,10 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/members/{name}/admin", post(team::set_admin))
         .route("/api/runners/{owner}/{host}/helper", put(runner_helper))
         .route("/api/clone", post(clone_on_runner))
+        .route("/api/github", get(github::watched))
+        .route("/api/github/watch", put(github::set_watched))
+        .route("/api/github/repos", get(github::repos))
+        .route("/api/github/repo", get(github::repo))
         .route("/api/agents", get(list_agents))
         .route("/api/fs/list", get(fs_list))
         .route("/api/fs/read", get(fs_read))

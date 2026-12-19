@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useReactFlow, useViewport } from '@xyflow/react'
-import { BookOpen, BrushCleaning, FolderTree, Keyboard, LayoutGrid, Layers as LayersIcon, ListChecks, Map as MapIcon, Maximize, Minus, NotebookPen, Plus, Radar } from 'lucide-react'
+import { BookOpen, BrushCleaning, FolderTree, GitBranch, Keyboard, LayoutGrid, Layers as LayersIcon, ListChecks, Map as MapIcon, Maximize, Minus, NotebookPen, Plus, Radar } from 'lucide-react'
 import { AGENTS, type AgentId } from '../agents'
 import { WaitingBadge } from './MissionMap'
 import { L } from '../i18n'
@@ -48,9 +48,9 @@ const SHORTCUTS: [string, string][] = [
   [L('Oxlar / Shift + oxlar', 'Arrows / Shift + arrows'), L('seçiləni 1 px / 10 px tərpət', 'move the picked 1 px / 10 px')],
 ]
 
-type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes'
+type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'github'
 
-export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMinimap, side, onSide, review, tab }: {
+export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMinimap, side, onSide, review, tab, github = false }: {
   onFit: () => void
   onTidy: () => void
   /** Says what «Lövhəni təmizlə» would take; false: nothing to take. */
@@ -66,6 +66,8 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
   review: number
   /** The workspace whose waiting consoles the mission map's badge counts. */
   tab: string
+  /** Root's GitHub panel (D-023): shown to root only. */
+  github?: boolean
 }) {
   const [help, setHelp] = useState(false)
   // The first click on «Lövhəni təmizlə» only arms it, for a few seconds.
@@ -131,6 +133,19 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
       >
         <NotebookPen size={16} />
       </button>
+      {github && (
+        <button
+          type="button"
+          className={`icon-button${side === 'github' ? ' is-on' : ''}`}
+          title={L('GitHub: repo-ların, CI, PR-lar (sənin gh girişinlə)', 'GitHub: your repos, CI, pull requests (through your gh login)')}
+          aria-label="GitHub"
+          aria-pressed={side === 'github'}
+          onClick={() => onSide('github')}
+          data-testid="github-toggle"
+        >
+          <GitBranch size={16} />
+        </button>
+      )}
       <button
         type="button"
         className={`icon-button${side === 'tasks' ? ' is-on' : ''}`}

@@ -1560,3 +1560,67 @@ async fn only_root_opens_a_github_terminal_and_only_on_roots_own_computer() {
     assert_eq!(server.wait_for(ROOT_TOKEN, &sid, |s| s["id"] == sid.as_str()).await["github"], true);
     assert!(server.session(ROOT_TOKEN, &other).await.get("github").is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_github_panel_is_roots_and_asks_roots_runner_that_has_gh() {
+    let server = start_with_vault().await;
+    server.board(ROOT_TOKEN).await;
+    let besir = server.add("besir", "Bəşir").await;
+    let omer = server.add("omer", "Ömər").await;
+    assert_eq!(server.post("/api/members/omer/admin", Some(ROOT_TOKEN), json!({ "minutes": 10 })).await.status, 200);
+    let origin = [("origin", ORIGIN)];
+
+    // Only root: a member and an admin are refused, and none of it reaches a runner.
+    let mut laptop = FakeRunner::connect_with(server.port(), &besir, "laptop", json!([]), &["clone", "changes", "github"]).await;
+    for who in [&besir, &omer] {
+        assert_eq!(server.get("/api/github", Some(who)).await.status, 403);
+        assert_eq!(server.get("/api/github/repos", Some(who)).await.status, 403);
+        assert_eq!(server.get("/api/github/repo?name=a/b", Some(who)).await.status, 403);
+        assert_eq!(server.send("PUT", "/api/github/watch", Some(who), Some(json!({ "watch": [] })), &origin).await.status, 403);
+    }
+    assert!(laptop.quiet().await, "a member's runner is never asked");
+
+    // No runner of root's: 409. A runner without gh (or too old): 409 that says what to do.
+    assert_eq!(server.get("/api/github", Some(ROOT_TOKEN)).await.body, json!({ "watch": [] }));
+    assert_eq!(server.get("/api/github/repos", Some(ROOT_TOKEN)).await.status, 409);
+    let old = FakeRunner::connect_with(server.port(), ROOT_TOKEN, "old", json!([]), &["clone", "changes"]).await;
+    let refused = server.get("/api/github/repos", Some(ROOT_TOKEN)).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert!(refused.text.contains("gh") && refused.text.contains("k4/old"), "{}", refused.text);
+
+    // Root's runner with gh is picked over the newer one without it; the answer passes through.
+    let mut desk = FakeRunner::connect_with(server.port(), ROOT_TOKEN, "desk", json!([]), &["clone", "changes", "github"]).await;
+    let mut newest = FakeRunner::connect_with(server.port(), ROOT_TOKEN, "newest", json!([]), &["clone", "changes"]).await;
+    let list = json!({ "login": "Kadimoff", "name": null, "repos": [{ "full_name": "Kadimoff/pitwall", "private": true }], "missing": [] });
+    let answer = async {
+        let ask = desk.text().await;
+        assert_eq!(ask["ask"], json!({ "kind": "github", "query": { "q": "repos" } }), "{ask}");
+        desk.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": list } })).await;
+    };
+    let (reply, ()) = tokio::join!(server.get("/api/github/repos", Some(ROOT_TOKEN)), answer);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(reply.body["login"], "Kadimoff");
+    assert!(newest.quiet().await, "the runner without gh is not asked");
+
+    // One repo: its name is checked before anything is asked; gh's own reason comes back.
+    assert_eq!(server.get("/api/github/repo?name=a/b/../../user", Some(ROOT_TOKEN)).await.status, 400);
+    assert_eq!(server.get("/api/github/repo", Some(ROOT_TOKEN)).await.status, 400);
+    let answer = async {
+        let ask = desk.text().await;
+        assert_eq!(ask["ask"], json!({ "kind": "github", "query": { "q": "repo", "repo": "Kadimoff/missing" } }), "{ask}");
+        desk.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "error", "message": "GitHub bunu tapmadı: repo yoxdur və ya girişin ona çatmır" } })).await;
+    };
+    let (reply, ()) = tokio::join!(server.get("/api/github/repo?name=Kadimoff/missing", Some(ROOT_TOKEN)), answer);
+    assert_eq!(reply.status, 422, "{}", reply.text);
+    assert!(reply.text.contains("tapmadı"), "{}", reply.text);
+
+    // The watched list: checked, without repeats, kept beside the board.
+    let bad = server.send("PUT", "/api/github/watch", Some(ROOT_TOKEN), Some(json!({ "watch": ["not a repo"] })), &origin).await;
+    assert_eq!(bad.status, 400);
+    let saved = server.send("PUT", "/api/github/watch", Some(ROOT_TOKEN), Some(json!({ "watch": ["Kadimoff/pitwall", "kadimoff/PITWALL", "Kadimoff/nervis"] })), &origin).await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    assert_eq!(saved.body, json!({ "watch": ["Kadimoff/pitwall", "Kadimoff/nervis"] }));
+    let again = server.again().await;
+    assert_eq!(again.get("/api/github", Some(ROOT_TOKEN)).await.body, json!({ "watch": ["Kadimoff/pitwall", "Kadimoff/nervis"] }));
+    drop((old, laptop));
+}

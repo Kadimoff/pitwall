@@ -15,6 +15,8 @@
 //! The runner keeps its terminals when the socket drops (a deploy restarts the
 //! server): it dials again and lists them in [`ToServer::Hello`].
 
+pub mod github;
+
 use serde::{Deserialize, Serialize};
 
 /// Protocol version; a runner says it in [`ToServer::Hello`]. The server
@@ -100,6 +102,10 @@ pub enum Ask {
     /// [`FEATURE_CHANGES`] in its hello. Answered with [`Answer::Value`]
     /// `{path, branch, head, base, files, files_truncated, commits}`.
     Changes { sid: String },
+    /// The GitHub panel (D-023): `gh api` on root's computer, with root's
+    /// own `gh` login. A runner that has `gh` says [`FEATURE_GITHUB`] in its
+    /// hello. Answered with [`Answer::Value`] as [`github::answer`] shapes it.
+    Github { query: github::Query },
 }
 
 /// In [`ToServer::Hello`]`.features`: the runner answers [`Ask::Clone`].
@@ -107,6 +113,9 @@ pub const FEATURE_CLONE: &str = "clone";
 
 /// In [`ToServer::Hello`]`.features`: the runner answers [`Ask::Changes`].
 pub const FEATURE_CHANGES: &str = "changes";
+
+/// In [`ToServer::Hello`]`.features`: the runner has `gh` and answers [`Ask::Github`].
+pub const FEATURE_GITHUB: &str = "github";
 
 /// Whether `repo` is a repository address the runner clones: `https://`,
 /// `http://`, `ssh://`, `git://` or `file://` URLs, `user@host:path`, or an

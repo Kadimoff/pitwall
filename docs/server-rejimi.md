@@ -153,6 +153,45 @@ GitHub-a çıxış root-undur. Push edən və Coolify-ı (o `main`-dən qurur) i
 - Lokal rejimdə (`pitwall serve --local`) adam elə root-dur: qutu görünür və kart sadəcə işarələnir.
 - Root-un repo-larını göstərən GitHub paneli sonrakı addımdır (T-193).
 
+### 6c. GitHub paneli (D-023, T-195)
+
+Sağ alət panelindəki **GitHub** düyməsi yalnız root-a görünür. Panelin tərkibi:
+- `@login` (kim girib);
+- izlənən repo-lar: hər birində son CI işinin nişanı (yaşıl, qırmızı, sarı), açıq PR sayı, son push vaxtı;
+- açılan repo-da son 3 CI işi, açıq PR-lar (müəllif, branch) və son 5 commit;
+- `owner/name` ilə və ya GitHub linki yapışdırmaqla repo əlavə etmək;
+- «Bütün repo-larım» siyahısı və onun filtri.
+
+Açıq panel açılmış repo-lara 90 saniyədən bir yenidən baxır, qalanları «Yenilə» düyməsi yeniləyir.
+
+**Token harada qalır.** Məlumat root-un öz kompüterindəki `gh`-dan gəlir, root-un öz `gh auth login` girişi ilə. Server tokeni heç vaxt görmür. Server rejimində root-un runner-i cavab verir, lokal rejimdə server `gh`-ı özü işlədir.
+- Runner `gh` tapanda hello-da `github` imkanını bildirir (`FEATURE_GITHUB`, runner 0.1.4).
+- Server yalnız iki sabit sual verir: `Ask::Github {query: repos | repo {repo}}`. Runner yalnız `gh api --method GET` ilə sabit yolları çağırır: `user`, `user/repos`, `repos/{r}`, `repos/{r}/commits`, `repos/{r}/pulls`, `repos/{r}/actions/runs`.
+- Repo adı əvvəlcə yoxlanır (`owner/name`). Cavabdan yalnız panelin göstərdiyi sahələr seçilir: e-poçt, icazələr, `clone_url` kimi sahələr kompüterdən çıxmır. Linklər yalnız `https://github.com/…` olur.
+- `gh` xətası adama nə etməli olduğunu deyir: giriş yoxdur → `gh auth login`; repo tapılmadı; sorğu həddi doldu.
+
+**API**
+| | |
+|---|---|
+| `GET /api/github` | `{watch}`: izlənən repo-lar |
+| `PUT /api/github/watch {watch}` | sıra ilə saxlayır, təkrarsız (böyük-kiçik hərf fərq etmir), ən çox 30 |
+| `GET /api/github/repos[?runner=]` | `{login, name, repos, missing}` |
+| `GET /api/github/repo?name=owner/name[&runner=]` | `{repo, commits, pulls, runs, missing}`. Panel repo əlavə etməzdən əvvəl də bununla yoxlayır |
+
+- Hamısı yalnız root üçündür: üzv və admin `403` alır.
+- Root-un runner-i yoxdursa və ya runner-də `gh` imkanı yoxdursa, cavab `409` olur: nə etməli olduğunu deyir (gh quraşdır, runner-i yenilə). `gh`-ın öz xətası `422`, səhv repo adı `400`-dür.
+- Runner seçilməyibsə, root-un `gh`-lı runner-lərindən sonuncu qoşulan seçilir.
+- İzlənənlər lövhənin yanındakı `github.json`-da saxlanır.
+
+**Workspace-ə bağla.** Repo-nun yanındakı zəncir düyməsi onu açıq workspace-ə `git@github.com:owner/name.git` kimi bağlayır:
+- tabın layihəsi boşdursa, repo layihə olur (§9a);
+- deyilsə, əlavə repo olur (T-190);
+- artıq bağlıdırsa, heç nə edilmir.
+
+Sonra hər kəs layihə panelində öz qovluğunu klonlayır.
+
+**Quraşdırma.** Root-un kompüterində `gh` olmalıdır (Arch-da `pacman -S github-cli`, və ya rəsmi release-in `gh` faylı `~/.local/bin`-də). Bir dəfə `gh auth login` edilir, sonra runner yenidən başladılır ki, `github` imkanını bildirsin.
+
 ### Sessiya tokenləri və agent kimliyi (MCP)
 
 - Hər uzaq sessiyaya ayrıca token verilir: `pitwall_s_<32 bayt hex>`. Server bu xəritəni yaddaşda saxlayır: token → `{member, agent, sid, roles}`. Sessiya bitəndə (`Stop`) token silinir.
