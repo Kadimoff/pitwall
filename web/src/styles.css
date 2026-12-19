@@ -9612,7 +9612,8 @@ input[data-bump] {
 
 .project-repo input,
 .project-mine input,
-.project-mine select {
+.project-mine select,
+.project-other-mine input {
   height: 32px;
   padding: 0 10px;
   border: 1px solid var(--line);
@@ -9621,6 +9622,60 @@ input[data-bump] {
   color: var(--text);
   font: inherit;
   font-size: 13px;
+}
+
+/* The panel scrolls as a whole: its lists keep their height. */
+.project-panel .home-list {
+  flex: none;
+}
+
+.project-others {
+  margin-bottom: 10px;
+}
+
+.project-other {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.project-other-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-other-head .home-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-other-mine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.project-other-mine input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.project-add {
+  grid-template-columns: 1fr 110px 130px auto;
+}
+
+.project-add .home-error {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 .project-sub {

@@ -26,6 +26,9 @@ export const GROUP_HEAD = 34
 /** A workspace's shared repo (D-020, T-167). */
 export type TabProject = { repo: string; branch?: string }
 
+/** Another repo of a workspace (T-190): its name there, and where each person has it (name → folder). */
+export type TabRepo = TabProject & { name: string; folders?: Record<string, string> }
+
 export type Tab = {
   id: string
   name: string
@@ -35,6 +38,8 @@ export type Tab = {
   project?: TabProject | null
   /** Server mode: where each person has that repo on their own computer (name → folder). */
   folders?: Record<string, string>
+  /** Server mode: its other repos (T-190); `null` clears them on the next save. */
+  repos?: TabRepo[] | null
 }
 
 export type Meta = {
@@ -71,6 +76,8 @@ export type TerminalData = Common & {
   grants?: string[]
   /** Server mode: «Mesaj qəbul etmirəm»: other people's agents may not message it (`orch.quiet`, D-021); only the owner changes it. */
   quiet?: boolean
+  /** Server mode: the workspace's other repo it works in (`orch.repo`, T-190); none: its project. */
+  repo?: string
 }
 export type OrchestratorData = Common & { kind: 'orchestrator' }
 export type GroupData = Common & {
@@ -311,6 +318,25 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
 const num = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback)
 const str = (value: unknown, fallback: string) => (typeof value === 'string' && value.trim() ? value : fallback)
 
+/** `{name: folder}` with string folders only. */
+function folderMap(value: unknown): Record<string, string> | undefined {
+  return isObject(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : undefined
+}
+
+/** One of a workspace's other repos (T-190), or none if it is not one. */
+function parseRepo(value: unknown): TabRepo[] {
+  if (!isObject(value) || typeof value.name !== 'string' || !value.name || typeof value.repo !== 'string' || !value.repo) return []
+  const folders = folderMap(value.folders)
+  return [
+    {
+      name: value.name,
+      repo: value.repo,
+      ...(typeof value.branch === 'string' && value.branch ? { branch: value.branch } : {}),
+      ...(folders && Object.keys(folders).length ? { folders } : {}),
+    },
+  ]
+}
+
 function parseViewport(value: unknown): Viewport | undefined {
   if (!isObject(value)) return undefined
   const { x, y, zoom } = value
@@ -331,7 +357,8 @@ export function fromCanvas(raw: unknown): Board {
     ? orch.tabs.filter(isObject).map((tab, i) => {
         const members = Array.isArray(tab.members) ? tab.members.filter((m): m is string => typeof m === 'string') : undefined
         const project = isObject(tab.project) && typeof tab.project.repo === 'string' && tab.project.repo ? { repo: tab.project.repo, ...(typeof tab.project.branch === 'string' && tab.project.branch ? { branch: tab.project.branch } : {}) } : undefined
-        const folders = isObject(tab.folders) ? Object.fromEntries(Object.entries(tab.folders).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : undefined
+        const folders = folderMap(tab.folders)
+        const repos = Array.isArray(tab.repos) ? tab.repos.flatMap(parseRepo) : undefined
         return {
           id: str(tab.id, `w${i + 1}`),
           name: str(tab.name, `Workspace ${i + 1}`),
@@ -339,6 +366,7 @@ export function fromCanvas(raw: unknown): Board {
           ...(members ? { members } : {}),
           ...(project ? { project } : {}),
           ...(folders && Object.keys(folders).length ? { folders } : {}),
+          ...(repos?.length ? { repos } : {}),
         }
       })
     : []
@@ -384,6 +412,7 @@ export function fromCanvas(raw: unknown): Board {
           ...(data.main === true ? { main: true } : {}),
           ...(Array.isArray(data.grants) && data.grants.length ? { grants: data.grants.filter((g): g is string => typeof g === 'string') } : {}),
           ...(data.quiet === true ? { quiet: true } : {}),
+          ...(typeof data.repo === 'string' && data.repo ? { repo: data.repo } : {}),
           ...layerOf(data),
         },
       })
@@ -638,6 +667,7 @@ export function toCanvas(board: Board): Json {
         ...(node.data.main ? { main: true } : {}),
         ...(node.data.grants?.length ? { grants: node.data.grants } : {}),
         ...(node.data.quiet ? { quiet: true } : {}),
+        ...(node.data.repo ? { repo: node.data.repo } : {}),
         group: node.parentId ?? null,
         ...layerOf(node.data),
       },
@@ -670,6 +700,7 @@ export function toCanvas(board: Board): Json {
         ...(tab.members ? { members: tab.members } : {}),
         ...(tab.project !== undefined ? { project: tab.project } : {}),
         ...(tab.folders ? { folders: tab.folders } : {}),
+        ...(tab.repos !== undefined ? { repos: tab.repos } : {}),
         ...(tab.viewport && {
           viewport: {
             x: round(tab.viewport.x),

@@ -257,6 +257,14 @@ Komanda bir repo üzərində işləyir, amma hər kəs öz kompüterində, öz t
 - **Runner versiyası** (T-180). Server runner-in versiyasını User-Agent-dən (`pitwall-runner/0.1.2`) götürür. Yalnız qısa dəyər saxlanılır: hərf, rəqəm, `.`, `-`, `+`, ən çox 32 simvol. `/api/members` runner siyahısında bu `version` kimi qaytarılır, Üzvlər paneli onu kompüterin yanında göstərir (`v0.1.2`). Beləcə release-dən sonra kimin yenilədiyi görünür. Versiya deməyən köhnə runner üçün `version: null` olur.
 - **Yeni kartlar.** Tabda açılan agent kartı üzvün həmin qovluğunda, öz worktree-sində açılır (`pitwall/<üzv>/<kart>`, §9). Başladıcıda yazılan qovluq bundan üstündür. Köməkçi kompüterdə (§6a) üzvün qovluğu yoxdur, ona görə orada qovluq ötürülmür.
 - **Tabın başlığı.** Layihəsi olan tabda «app 2/3» nişanı görünür: repo-nun adı və neçə nəfərin qovluğunun hazır olduğu. Nişana klik layihə panelini açır.
+- **Digər repo-lar (D-021, T-190).** Bir workspace-də bir neçə repo ola bilər, məsələn sayt və onun API-si. Onların agentləri bir tabda olur və tellə danışır.
+  - `orch.tabs[].repos = [{name, repo, branch?, folders?}]`. Əsas layihə (`project`, `folders`) əvvəlki kimi qalır, `repos`-u bilməyən köhnə səhifə onu silmir.
+  - `name` tabda repo-nun adıdır: ən çox 40 hərf, rəqəm, `-`, `_` və `.`, nöqtə ilə başlamır, tabda təkdir (hərf böyüklüyü nəzərə alınmır). Tabda ən çox 10 repo olur.
+  - `repo` və `branch` layihə kimi yoxlanır (`valid_repo`, `valid_branch`). Düzgün olmayan ünvan repo-nun köhnə dəyərini saxlayır, yeni repo isə qəbul edilmir.
+  - Hər repo-nun öz `folders`-i var: hər kəs yalnız öz qovluğunu dəyişir, server başqalarınınkını saxlayır. Repo silinəndə onun qovluqları da silinir.
+  - `repos`-u yalnız onu göndərən yadda saxlama dəyişir: `[]` və ya `null` hamısını silir.
+  - Layihə panelində «Digər repo-lar» bölməsi var. Orada repo əlavə olunur (ad ünvandan təklif edilir), silinir, hər biri üçün qovluq seçilir və «Klonla» işləyir (eyni `POST /api/clone`).
+  - Başladıcıda tabın repo-ları olanda «Repo» seçimi çıxır. Kart seçilən repo-nun qovluğunda, öz worktree-sində açılır və repo-nun adını `orch.repo`-da saxlayır. Ona görə yenidən başlayanda da həmin qovluqda açılır. Qovluğu olmayan repo üçün başladıcı kartı açmır və layihə panelində klonlamağı deyir.
 
 ### 9b. Workspace-in ortaq qeydləri (D-020, T-168)
 

@@ -365,12 +365,12 @@ pub fn apply(stored: &Value, incoming: Value, me: &Member) -> Value {
     out
 }
 
-/// Owners (D-019) on what a save made of the board: a new node is its
-/// maker's, whatever it was sent with; a node keeps the owner it had. A
 /// A workspace's shared project (D-020, T-167): `orch.tabs[].project`
 /// (`{repo, branch?}`) changes only when a save says so (`null` clears it),
 /// so a page that does not know it leaves it as it is; in
 /// `orch.tabs[].folders` (`{name: folder}`) each person sets only their own.
+/// Its other repos (T-190), `orch.tabs[].repos` (`[{name, repo, branch?,
+/// folders?}]`), are kept the same way, each with its own `folders`.
 fn keep_projects(stored: &Value, mut out: Value, me: &Member) -> Value {
     let before: HashMap<&str, &Value> = tabs_of(stored).iter().filter_map(|t| Some((id_of(t)?, t))).collect();
     let Some(tabs) = out.get_mut("orch").and_then(|o| o.get_mut("tabs")).and_then(Value::as_array_mut) else {
@@ -389,22 +389,74 @@ fn keep_projects(stored: &Value, mut out: Value, me: &Member) -> Value {
             Some(project) => object.insert("project".into(), project),
             None => object.remove("project"),
         };
-        let mut folders: serde_json::Map<String, Value> = old.and_then(|t| t.get("folders")).and_then(Value::as_object).cloned().unwrap_or_default();
-        folders.retain(|name, folder| name != &me.name && clean_folder(folder).is_some());
-        let mine = match object.get("folders") {
-            None => old.and_then(|t| t.get("folders")).and_then(|f| f.get(&me.name)).and_then(clean_folder),
-            Some(sent) => sent.get(&me.name).and_then(clean_folder),
-        };
-        if let Some(mine) = mine {
-            folders.insert(me.name.clone(), json!(mine));
-        }
+        let folders = merge_folders(old.and_then(|t| t.get("folders")), object.get("folders"), &me.name);
         if folders.is_empty() {
             object.remove("folders");
         } else {
             object.insert("folders".into(), Value::Object(folders));
         }
+        let old_repos = old.and_then(|t| t.get("repos")).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let repos = match object.get("repos") {
+            None => old_repos.to_vec(),
+            Some(Value::Null) => Vec::new(),
+            Some(sent) => clean_repos(sent, old_repos, &me.name),
+        };
+        if repos.is_empty() {
+            object.remove("repos");
+        } else {
+            object.insert("repos".into(), Value::Array(repos));
+        }
     }
     out
+}
+
+/// `{name: folder}` after `me`'s save: the others' as they were, `me`'s as
+/// sent (as it was when the save says nothing of folders).
+fn merge_folders(old: Option<&Value>, sent: Option<&Value>, me: &str) -> Map<String, Value> {
+    let mut folders = old.and_then(Value::as_object).cloned().unwrap_or_default();
+    folders.retain(|name, folder| name != me && clean_folder(folder).is_some());
+    let mine = match sent {
+        None => old.and_then(|f| f.get(me)).and_then(clean_folder),
+        Some(sent) => sent.get(me).and_then(clean_folder),
+    };
+    if let Some(mine) = mine {
+        folders.insert(me.to_string(), json!(mine));
+    }
+    folders
+}
+
+/// The most repos a workspace has besides its project (T-190).
+const MAX_REPOS: usize = 10;
+
+/// A workspace's other repos as `me` saved them (T-190): each with a name
+/// of its own, an address and branch git takes (one that is not keeps what
+/// it had), and the folders, of which `me` sets only their own.
+fn clean_repos(sent: &Value, old: &[Value], me: &str) -> Vec<Value> {
+    let Some(sent) = sent.as_array() else { return old.to_vec() };
+    let name_of = |repo: &Value| repo.get("name").and_then(Value::as_str).map(str::trim).map(str::to_string);
+    let mut out: Vec<Value> = Vec::new();
+    for entry in sent {
+        let Some(name) = name_of(entry).filter(|name| is_repo_name(name)) else { continue };
+        if out.len() == MAX_REPOS || out.iter().any(|repo| name_of(repo).is_some_and(|n| n.eq_ignore_ascii_case(&name))) {
+            continue;
+        }
+        let before = old.iter().find(|repo| name_of(repo).as_deref() == Some(name.as_str()));
+        let Some(Value::Object(project)) = clean_project(entry).or_else(|| before.and_then(clean_project)) else { continue };
+        let mut repo = Map::new();
+        repo.insert("name".into(), json!(name));
+        repo.extend(project);
+        let folders = merge_folders(before.and_then(|r| r.get("folders")), entry.get("folders"), me);
+        if !folders.is_empty() {
+            repo.insert("folders".into(), Value::Object(folders));
+        }
+        out.push(Value::Object(repo));
+    }
+    out
+}
+
+/// A repo's name in a workspace: `nervis-api`, at most 40 letters, digits, `-`, `_` and `.`.
+fn is_repo_name(name: &str) -> bool {
+    (1..=40).contains(&name.len()) && !name.starts_with('.') && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 /// `{repo, branch?}` with a repo address and a branch name git takes, or nothing.
@@ -428,6 +480,8 @@ fn clean_folder(folder: &Value) -> Option<String> {
     (absolute && folder.len() <= 500 && !folder.chars().any(char::is_control)).then(|| folder.to_string())
 }
 
+/// Owners (D-019) on what a save made of the board: a new node is its
+/// maker's, whatever it was sent with; a node keeps the owner it had. A
 /// member's save leaves other people's nodes as they were, and the wires
 /// between two of them: changed back, removed ones put back (while their
 /// tab is there), added ones dropped.
@@ -691,6 +745,60 @@ mod tests {
                 ]
             }
         })
+    }
+
+    #[test]
+    fn a_tabs_other_repos_are_kept_and_each_person_sets_only_their_own_folder_in_them() {
+        let besir = person("besir", Role::Member);
+        let omer = person("omer", Role::Member);
+        let mut stored = board();
+        let tab = |board: &Value| tabs_of(board).iter().find(|t| id_of(t) == Some("ws-besir")).cloned().unwrap();
+        let set = |board: &mut Value, key: &str, value: Value| {
+            let tabs = board["orch"]["tabs"].as_array_mut().unwrap();
+            let tab = tabs.iter_mut().find(|t| id_of(t) == Some("ws-besir")).unwrap();
+            tab.as_object_mut().unwrap().insert(key.into(), value);
+        };
+        set(&mut stored, "members", json!(["besir", "omer"]));
+        set(&mut stored, "project", json!({ "repo": "git@github.com:team/nervis.git" }));
+
+        // Bəşir adds the API's repo with his folder; Ömər's folder, a bad name, a bad address and a twin are not taken.
+        let mut sent = view(&stored, &besir);
+        set(&mut sent, "repos", json!([
+            { "name": "nervis-api", "repo": "https://github.com/team/nervis-api.git", "branch": "dev",
+              "folders": { "besir": "/home/besir/nervis-api", "omer": "/tmp/evil" } },
+            { "name": "../x", "repo": "git@github.com:team/x.git" },
+            { "name": "bad", "repo": "ext::sh -c x" },
+            { "name": "NERVIS-API", "repo": "git@github.com:team/other.git" },
+        ]));
+        let stored = apply(&stored, sent, &besir);
+        assert_eq!(tab(&stored)["repos"], json!([{ "name": "nervis-api", "repo": "https://github.com/team/nervis-api.git", "branch": "dev", "folders": { "besir": "/home/besir/nervis-api" } }]));
+        assert_eq!(tab(&stored)["project"]["repo"], "git@github.com:team/nervis.git", "the project is as it was");
+
+        // Ömər sets his folder; a page from before T-190 leaves the repos as they are.
+        let mut sent = view(&stored, &omer);
+        let mut repos = tab(&sent)["repos"].clone();
+        repos[0]["folders"] = json!({ "omer": "C:\\code\\nervis-api", "besir": "/tmp/evil" });
+        set(&mut sent, "repos", repos);
+        let stored = apply(&stored, sent, &omer);
+        assert_eq!(tab(&stored)["repos"][0]["folders"], json!({ "besir": "/home/besir/nervis-api", "omer": "C:\\code\\nervis-api" }));
+        let mut old_page = view(&stored, &besir);
+        old_page["orch"]["tabs"].as_array_mut().unwrap().iter_mut().for_each(|t| {
+            t.as_object_mut().unwrap().remove("repos");
+        });
+        let stored = apply(&stored, old_page, &besir);
+        assert_eq!(tab(&stored)["repos"][0]["folders"]["omer"], "C:\\code\\nervis-api");
+
+        // A bad address keeps what the repo had; removing it takes its folders too.
+        let mut sent = view(&stored, &besir);
+        let mut repos = tab(&sent)["repos"].clone();
+        repos[0]["repo"] = json!("--upload-pack=x");
+        set(&mut sent, "repos", repos);
+        let stored = apply(&stored, sent, &besir);
+        assert_eq!(tab(&stored)["repos"][0]["repo"], "https://github.com/team/nervis-api.git");
+        let mut sent = view(&stored, &besir);
+        set(&mut sent, "repos", json!([]));
+        let stored = apply(&stored, sent, &besir);
+        assert!(tab(&stored).get("repos").is_none());
     }
 
     #[test]

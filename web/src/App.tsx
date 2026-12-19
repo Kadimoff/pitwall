@@ -70,6 +70,7 @@ import {
   type Rect,
   type OrchestratorNode,
   type TabProject,
+  type TabRepo,
   type TerminalNode,
   type Wire,
 } from './board'
@@ -77,7 +78,7 @@ import { rebase } from './rebase'
 import { colorOf } from './people'
 import { helpsMe } from './components/MembersPanel'
 import { ProjectPanel, repoName } from './components/ProjectPanel'
-import type { Computer, Launch } from './components/SpawnPanel'
+import type { Computer, Launch, LaunchRepo } from './components/SpawnPanel'
 import { BoardApiContext, markBorn, markFresh, phaseLabel, sessionPhase, withLive, type BoardApi, type Phase, type Shape, type Wiring } from './boardApi'
 import { assign, glide, liveOf, pulse, useLives } from './motion'
 import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, isHeld, START_MS, take, useHeld } from './held'
@@ -1080,12 +1081,14 @@ function BoardScreen() {
 
   /**
    * Where a new card on workspace `tabId` opens (T-167): the person's folder
-   * for its shared project, unless it opens on someone else's computer.
+   * for its shared project, or for its other repo `repo` (T-190), unless it
+   * opens on someone else's computer.
    */
   const folderFor = useCallback(
-    (tabId: string, runner?: string) => {
+    (tabId: string, runner?: string, repo?: string) => {
       if (me.mode !== 'server') return undefined
-      const folder = boardRef.current.meta.tabs.find((t) => t.id === tabId)?.folders?.[me.name]
+      const tab = boardRef.current.meta.tabs.find((t) => t.id === tabId)
+      const folder = repo ? tab?.repos?.find((r) => r.name === repo)?.folders?.[me.name] : tab?.folders?.[me.name]
       if (!folder) return undefined
       const on = runner || computerRef.current
       if (on && !computersRef.current.find((c) => c.id === on)?.mine) return undefined
@@ -1098,7 +1101,7 @@ function BoardScreen() {
     async (
       agent: AgentId,
       at?: { x: number; y: number },
-      opts: { tab?: string; name?: string; lead?: string; yolo?: boolean; quiet?: boolean; runner?: string; cwd?: string; worktree?: boolean } = {},
+      opts: { tab?: string; name?: string; lead?: string; yolo?: boolean; quiet?: boolean; runner?: string; cwd?: string; worktree?: boolean; repo?: string } = {},
     ): Promise<TerminalNode | null> => {
       if (!opts.lead) setLastAgent(agent)
       const tab = opts.tab ?? boardRef.current.meta.active
@@ -1110,7 +1113,7 @@ function BoardScreen() {
           : nextName(currentAtStart.nodes, opts.name ?? agent)
       let info: SessionInfo
       try {
-        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current, cardName, opts.runner, { cwd: opts.cwd || folderFor(tab, opts.runner), worktree: opts.worktree })
+        info = await startAgent(agent, grid, false, opts.yolo ?? yoloRef.current, cardName, opts.runner, { cwd: opts.cwd || folderFor(tab, opts.runner, opts.repo), worktree: opts.worktree })
       } catch (error) {
         // The board tools want the reason, not a toast.
         if (opts.quiet) throw error
@@ -1136,6 +1139,7 @@ function BoardScreen() {
           name: cardName,
           session: info.id,
           ...(opts.lead ? { lead: opts.lead } : {}),
+          ...(opts.repo ? { repo: opts.repo } : {}),
         },
       }
       update((b) => ({ ...b, nodes: [...b.nodes, node] }))
@@ -1280,7 +1284,7 @@ function BoardScreen() {
       for (let i = 0; i < count; i += 1) {
         const name = base ? (count > 1 ? `${base} ${i + 1}` : base) : undefined
         const spot = at ? { x: at.x + i * (CARD_W + 24), y: at.y } : undefined
-        const made = await spawn(l.agent, spot, { name, yolo: l.yolo, runner: l.runner || undefined, cwd: l.cwd, worktree: l.worktree })
+        const made = await spawn(l.agent, spot, { name, yolo: l.yolo, runner: l.runner || undefined, cwd: l.cwd, worktree: l.worktree, repo: l.repo || undefined })
         if (!made) break
         last = made
       }
@@ -1344,7 +1348,7 @@ function BoardScreen() {
       unpause(old)
       const grid = estimateGrid(node.width, node.height)
       try {
-        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', opts.yolo ?? yoloRef.current, node.data.name, was, { cwd: folderFor(node.data.tab, was) })
+        const info = await startAgent(node.data.agent, grid, resume && node.data.agent !== 'shell', opts.yolo ?? yoloRef.current, node.data.name, was, { cwd: folderFor(node.data.tab, was, node.data.repo) })
         markFresh(info.id)
         remember(info)
         patchData(nodeId, { session: info.id })
@@ -2520,6 +2524,13 @@ function BoardScreen() {
     [me.mode, me.name, membersList],
   )
   computersRef.current = computers
+  // The repos a new card can work in (T-190): the workspace's project, then its others; whether one's folder is set.
+  const openTab = board.meta.tabs.find((t) => t.id === board.meta.active)
+  const launchRepos = useMemo<LaunchRepo[]>(() => {
+    if (me.mode !== 'server' || !openTab?.repos?.length) return []
+    const main = { name: '', label: openTab.project ? repoName(openTab.project.repo) : L('əsas qovluq', 'main folder'), ready: !openTab.project || !!openTab.folders?.[me.name] }
+    return [main, ...openTab.repos.map((r) => ({ name: r.name, label: r.name, ready: !!r.folders?.[me.name] }))]
+  }, [me.mode, me.name, openTab])
   // Folders the launcher offers (T-164): the open project first, then recent ones.
   const folders = useMemo(() => {
     const list = [repos?.current?.path, ...(repos?.projects ?? []).map((p) => p.path)].filter((p): p is string => !!p)
@@ -2614,6 +2625,33 @@ function BoardScreen() {
     (id: string, project: TabProject | null) =>
       update((b) => ({ ...b, meta: { ...b.meta, tabs: b.meta.tabs.map((t) => (t.id === id ? { ...t, project } : t)) } })),
     [update],
+  )
+  // Its other repos (T-190), and each person's folder for one of them.
+  const setTabRepos = useCallback(
+    (id: string, repos: TabRepo[] | null) =>
+      update((b) => ({ ...b, meta: { ...b.meta, tabs: b.meta.tabs.map((t) => (t.id === id ? { ...t, repos } : t)) } })),
+    [update],
+  )
+  const setTabRepoFolder = useCallback(
+    (id: string, name: string, path: string | null) =>
+      update((b) => ({
+        ...b,
+        meta: {
+          ...b.meta,
+          tabs: b.meta.tabs.map((t) => {
+            if (t.id !== id) return t
+            const repos = (t.repos ?? []).map((r) => {
+              if (r.name !== name) return r
+              const folders = { ...(r.folders ?? {}) }
+              if (path) folders[me.name] = path
+              else delete folders[me.name]
+              return { ...r, folders }
+            })
+            return { ...t, repos }
+          }),
+        },
+      })),
+    [update, me.name],
   )
   const setTabFolder = useCallback(
     (id: string, path: string | null) =>
@@ -3788,6 +3826,8 @@ function BoardScreen() {
             members={membersList}
             onProject={(project) => setTabProject(projectTab, project)}
             onFolder={(path) => setTabFolder(projectTab, path)}
+            onRepos={(repos) => setTabRepos(projectTab, repos)}
+            onRepoFolder={(name, path) => setTabRepoFolder(projectTab, name, path)}
             onClose={() => setProjectTab(null)}
           />
         )}
@@ -4018,6 +4058,7 @@ function BoardScreen() {
             onComputer={setComputer}
             onLaunch={launch}
             folders={folders}
+            repos={launchRepos}
             serverMode={me.mode === 'server'}
             yolo={yolo}
           />

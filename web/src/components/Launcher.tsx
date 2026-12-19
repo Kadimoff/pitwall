@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Laptop, MousePointerClick, Play, X } from 'lucide-react'
+import { FolderGit2, Laptop, MousePointerClick, Play, X } from 'lucide-react'
 import type { Agent, AgentId } from '../agents'
 import { L } from '../i18n'
-import type { Computer, Launch } from './SpawnPanel'
+import type { Computer, Launch, LaunchRepo } from './SpawnPanel'
 
 /** The most cards one launch opens. */
 export const LAUNCH_MAX = 8
@@ -18,6 +18,8 @@ type Props = {
   /** The computer new cards open on by default ('' = the latest of one's own). */
   computer: string
   folders: readonly string[]
+  /** The workspace's repos (T-190): the project first (name ''), then its others. */
+  repos: readonly LaunchRepo[]
   serverMode: boolean
   yolo: boolean
   onLaunch: (launch: Launch, how: 'now' | 'place') => void
@@ -46,11 +48,12 @@ export function missingReason(agent: Agent, serverMode: boolean, computers: read
  * every agent with all the choices a card starts with: how many, on which
  * computer, in which folder, yolo, a worktree, a name.
  */
-export function Launcher({ agent, top, left, catalog, computers, computer, folders, serverMode, yolo, onLaunch, onClose, onHover, onPin }: Props) {
+export function Launcher({ agent, top, left, catalog, computers, computer, folders, repos, serverMode, yolo, onLaunch, onClose, onHover, onPin }: Props) {
   const [picked, setPicked] = useState<AgentId>(agent)
   const [count, setCount] = useState(1)
   const [runner, setRunner] = useState(computers.some((c) => c.id === computer) ? computer : '')
   const [cwd, setCwd] = useState('')
+  const [repo, setRepo] = useState('')
   const [name, setName] = useState('')
   const [wantYolo, setWantYolo] = useState(yolo)
   const [worktree, setWorktree] = useState(true)
@@ -81,12 +84,15 @@ export function Launcher({ agent, top, left, catalog, computers, computer, folde
   }, [onClose])
 
   const current = catalog.find((a) => a.id === picked) ?? catalog[0]
-  const reason = current ? missingReason(current, serverMode, computers, runner) : null
+  // A repo whose folder one has not set opens nowhere: the project panel clones it (T-190).
+  const chosenRepo = repos.find((r) => r.name === repo)
+  const noFolder = !cwd.trim() && chosenRepo && !chosenRepo.ready ? L(`«${chosenRepo.label}» üçün qovluğun yoxdur: layihə panelində klonla`, `you have no folder for «${chosenRepo.label}»: clone it in the project panel`) : null
+  const reason = (current ? missingReason(current, serverMode, computers, runner) : null) ?? noFolder
   const canYolo = !!current?.yolo
   const canWorktree = serverMode && picked !== 'shell'
   const go = (how: 'now' | 'place') => {
     if (!current || reason) return
-    onLaunch({ agent: picked, count, runner, cwd: cwd.trim(), name: name.trim(), yolo: canYolo && wantYolo, worktree: canWorktree ? worktree : picked !== 'shell' }, how)
+    onLaunch({ agent: picked, count, runner, cwd: cwd.trim(), name: name.trim(), yolo: canYolo && wantYolo, worktree: canWorktree ? worktree : picked !== 'shell', ...(repo ? { repo } : {}) }, how)
     onClose()
   }
 
@@ -165,6 +171,21 @@ export function Launcher({ agent, top, left, catalog, computers, computer, folde
             {computers.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.mine ? c.host : `${c.host} · ${c.ownerDisplay} ${L('(köməkçi)', '(helper)')}`}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {repos.length > 1 && (
+        <label className="launcher-row">
+          <span className="launcher-label">
+            <FolderGit2 size={12} /> Repo
+          </span>
+          <select value={repo} onChange={(event) => setRepo(event.target.value)} data-testid="launcher-repo">
+            {repos.map((r) => (
+              <option key={r.name} value={r.name}>
+                {r.ready ? r.label : L(`${r.label} (qovluq yoxdur)`, `${r.label} (no folder)`)}
               </option>
             ))}
           </select>

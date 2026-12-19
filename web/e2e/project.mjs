@@ -7,10 +7,14 @@
 //   npm --prefix web run build && node web/e2e/project.mjs
 
 import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { fail, root, until } from './harness.mjs'
+
+const shots = join(process.env.ORCH_E2E_SHOTS ?? join(tmpdir(), 'orch-e2e-shots'), 'project')
+mkdirSync(shots, { recursive: true })
 
 const dist = join(root, 'web/dist')
 const MIME = {
@@ -185,6 +189,8 @@ try {
 
   // 3. New cards on the tab open in that folder, each in its own worktree.
   await page.getByTestId('spawn-claude').click({ button: 'right' })
+  await page.getByTestId('launcher-now').waitFor()
+  if ((await page.getByTestId('launcher-repo').count()) !== 0) fail('a workspace with only its project offers no repo choice')
   await page.getByTestId('launcher-now').click()
   await until('started', async () => started.length === 1)
   if (started[0].cwd !== '/home/besir/app' || started[0].worktree !== true) fail(`a new card: ${JSON.stringify(started[0])}`)
@@ -201,6 +207,54 @@ try {
   await until('started elsewhere', async () => started.length === 3)
   if (started[2].cwd !== '/home/besir/other') fail(`an own folder: ${JSON.stringify(started[2])}`)
   step('a new claude card opens in /home/besir/app in its own worktree; on k4’s gpu without it; a folder typed in the launcher wins')
+
+  // 3b. Another repo on the same workspace (T-190): added, cloned, and picked in the launcher.
+  await page.getByTestId('tab-project').click()
+  await panel.getByTestId('repo-add-address').fill('git@github.com:team/app-api.git')
+  if ((await panel.getByTestId('repo-add-name').getAttribute('placeholder')) !== 'app-api') fail('the name comes from the address')
+  await panel.getByTestId('repo-add').click()
+  await until('repo saved', async () => teamTab()?.repos?.[0]?.name === 'app-api' && teamTab()?.repos?.[0]?.repo === 'git@github.com:team/app-api.git')
+  if (teamTab()?.project?.repo !== 'git@github.com:team/app.git') fail('the project stays as it was')
+  await panel.getByTestId('repo-add-address').fill('git@github.com:other/app-api.git')
+  await panel.getByTestId('repo-add').click()
+  await panel.getByTestId('repo-add-error').waitFor()
+  if (teamTab().repos.length !== 1) fail('a second «app-api» is not added')
+  await panel.getByTestId('repo-add-address').fill('https://github.com/team/docs.git')
+  await panel.getByTestId('repo-add-name').fill('docs')
+  await panel.getByTestId('repo-add').click()
+  await until('two repos', async () => teamTab()?.repos?.length === 2)
+  const api = panel.locator('[data-testid="repo"][data-name="app-api"]')
+  await until('repo folder suggested', async () => (await api.getByTestId('repo-folder').inputValue()) === '/home/besir/app-api')
+  await api.getByTestId('repo-clone').click()
+  await until('repo cloned', async () => (await api.getByTestId('repo-note').innerText()).includes('/home/besir/app-api'))
+  if (clones.at(-1).repo !== 'git@github.com:team/app-api.git' || clones.at(-1).path !== '/home/besir/app-api') fail(`repo clone asked: ${JSON.stringify(clones.at(-1))}`)
+  await until('repo folder kept', async () => teamTab()?.repos?.[0]?.folders?.besir === '/home/besir/app-api')
+  if (teamTab()?.folders?.besir !== '/home/besir/app') fail('the project’s folder stays as it was')
+  if (!(await api.getByTestId('repo-ready').innerText()).includes('1/3')) fail(`who has it: ${await api.getByTestId('repo-ready').innerText()}`)
+  await page.screenshot({ path: join(shots, 'repos.png') })
+  await panel.getByTestId('project-close').click()
+
+  await page.getByTestId('spawn-claude').click({ button: 'right' })
+  const repoPick = page.getByTestId('launcher-repo')
+  await repoPick.waitFor()
+  if ((await repoPick.locator('option').count()) !== 3) fail(`the project and two repos: ${await repoPick.locator('option').allInnerTexts()}`)
+  await repoPick.selectOption('docs')
+  await page.getByTestId('launcher-reason').waitFor()
+  if (!(await page.getByTestId('launcher-now').isDisabled())) fail('a repo without one’s folder opens nowhere')
+  await repoPick.selectOption('app-api')
+  await page.getByTestId('launcher-now').click()
+  await until('started in the API', async () => started.length === 4)
+  if (started[3].cwd !== '/home/besir/app-api' || started[3].worktree !== true) fail(`a card in the API repo: ${JSON.stringify(started[3])}`)
+  await until('card keeps its repo', async () => board.nodes.some((n) => n.orch?.session === 's-new-4' && n.orch?.repo === 'app-api'))
+  step('another repo is added (name from the address, no twin), cloned to /home/besir/app-api; the launcher opens a card there, one without a folder is refused')
+
+  // 3c. Removing a repo takes it off the workspace.
+  await page.getByTestId('tab-project').click()
+  await panel.locator('[data-testid="repo"][data-name="docs"]').getByTestId('repo-remove').click()
+  await panel.locator('[data-testid="repo"][data-name="app-api"]').getByTestId('repo-remove').click()
+  await until('repos removed', async () => !teamTab()?.repos?.length)
+  await panel.getByTestId('project-close').click()
+  step('removing both repos leaves the workspace with its project only')
 
   // 4. Forget the folder and remove the project.
   await page.getByTestId('tab-project').click()

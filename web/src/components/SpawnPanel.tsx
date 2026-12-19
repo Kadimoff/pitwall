@@ -82,13 +82,19 @@ type Props = {
   onLaunch?: (launch: Launch, how: 'now' | 'place') => void
   /** Folders the launcher offers. */
   folders?: string[]
+  /** The workspace's repos a card can open in (T-190); none when it has only its project. */
+  repos?: LaunchRepo[]
   serverMode?: boolean
   /** Whether new agents start in yolo by default. */
   yolo?: boolean
 }
 
 /** What the launcher opens (T-164): `count` cards of `agent`; '' and false mean the defaults. */
-export type Launch = { agent: AgentId; count: number; runner: string; cwd: string; name: string; yolo: boolean; worktree: boolean }
+/** `repo`: one of the workspace's other repos to open in (T-190); empty: its project. */
+export type Launch = { agent: AgentId; count: number; runner: string; cwd: string; name: string; yolo: boolean; worktree: boolean; repo?: string }
+
+/** A repo the launcher offers (T-190): `name` empty for the workspace's project; `ready` once one's folder for it is set. */
+export type LaunchRepo = { name: string; label: string; ready: boolean }
 
 /** How long the pointer rests on a logo before the launcher opens, and how long it stays after it leaves. */
 const HOVER_OPEN_MS = 380
@@ -121,6 +127,7 @@ export function SpawnPanel({
   onComputer,
   onLaunch,
   folders = [],
+  repos = [],
   serverMode = false,
   yolo = false,
 }: Props) {
@@ -398,6 +405,7 @@ export function SpawnPanel({
           computers={computers}
           computer={computer}
           folders={folders}
+          repos={repos}
           serverMode={serverMode}
           yolo={yolo}
           onLaunch={onLaunch}

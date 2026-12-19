@@ -102,6 +102,7 @@ Komanda bir serverdə işləyir, hər üzvün terminalları isə öz kompüterin
   - Hər agent kartı öz git worktree-sində işləyir: `<repo>/.pitwall/worktrees/<kart>`, branch `pitwall/<üzv>/<kart>`. Üzvün öz checkout-u dəyişmir.
   - Tapşırıqlarda agent `claude@besir` kimi görünür. `claim_task` eyni faylları paralel götürməyə icazə vermir.
 - **Qovluq seçici.** «Layihələr»də yol əl ilə yazılmır: qovluqlar üzvün öz kompüterindən, runner vasitəsilə göstərilir.
+- **Bir tabda bir neçə repo (D-021, T-190).** Workspace-in əsas layihəsindən başqa «Digər repo-lar» da ola bilər, məsələn sayt və API. Hər birini hər kəs layihə panelində öz qovluğuna klonlayır. Başladıcıda «Repo» seçilir, kart həmin repo-nun qovluğunda, öz worktree-sində açılır. Ətraflı: `docs/server-rejimi.md` §9a.
 - **Audit jurnalı (D-021, T-189).** Başqasının terminalına kim, nə vaxt, nə etdi `/data/audit/<gün>.jsonl`-da qalır. Bura yazı, `/input`, agent mesajı, siqnal, bağlamaq, icazə və «Mesaj qəbul etmirəm» dəyişməsi düşür. Klaviatura mətni yazılmır, yalnız bayt sayı. Agent mesajının mətni yazılır. Səhifədən yazı dəqiqədə bir qeydə yığılır. Fayllar 30 gün qalır. Root və adminlər «Üzvlər» panelinin «Audit» bölməsində oxuyur (`GET /api/audit?day=`).
 
 ### Digər əmrlər
