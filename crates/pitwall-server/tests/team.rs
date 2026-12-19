@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use pitwall_server::{Config, Mode, Team, TeamConfig};
 use serde_json::{Value, json};
@@ -16,7 +17,9 @@ const ORIGIN: &str = "https://pitwall.example.com";
 struct Server {
     base: String,
     http: reqwest::Client,
-    data: TempDir,
+    /// Shared by a server started again on the same folder (a restart).
+    data: Arc<TempDir>,
+    vault: bool,
     _web: TempDir,
 }
 
@@ -40,15 +43,15 @@ async fn start() -> Server {
 }
 
 async fn start_in(data: TempDir) -> Server {
-    start_with(data, false).await
+    start_with(Arc::new(data), false).await
 }
 
 /// With a vault at `data/vault/obsidian` (its tasks in `Tapşırıqlar`), as on the team server.
 async fn start_with_vault() -> Server {
-    start_with(tempfile::tempdir().unwrap(), true).await
+    start_with(Arc::new(tempfile::tempdir().unwrap()), true).await
 }
 
-async fn start_with(data: TempDir, vault: bool) -> Server {
+async fn start_with(data: Arc<TempDir>, vault: bool) -> Server {
     let mcp = vault.then(|| {
         let tasks = data.path().join("vault/obsidian/Tapşırıqlar");
         std::fs::create_dir_all(&tasks).unwrap();
@@ -76,7 +79,7 @@ async fn start_with(data: TempDir, vault: bool) -> Server {
         board: Some(data.path().join("board.canvas")),
     };
     tokio::spawn(pitwall_server::serve_with(listener, config, Mode::Team(Arc::new(team)), std::future::pending()));
-    Server { base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new(), data, _web: web }
+    Server { base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new(), data, vault, _web: web }
 }
 
 impl Server {
@@ -131,6 +134,158 @@ impl Server {
 
     fn file(&self, name: &str) -> PathBuf {
         self.data.path().join(name)
+    }
+
+    /// A new server on the same folder, as after a restart: it knows only what is on disk.
+    async fn again(&self) -> Server {
+        start_with(Arc::clone(&self.data), self.vault).await
+    }
+
+    fn port(&self) -> u16 {
+        self.base.rsplit(':').next().unwrap().parse().unwrap()
+    }
+
+    /// Session `id` as `token`'s person sees it, or null.
+    async fn session(&self, token: &str, id: &str) -> Value {
+        let reply = self.get("/api/sessions", Some(token)).await;
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        reply.body.as_array().unwrap().iter().find(|s| s["id"] == id).cloned().unwrap_or(Value::Null)
+    }
+
+    /// Waits until session `id`, as `token`'s person sees it, passes `check`.
+    async fn wait_for(&self, token: &str, id: &str, check: impl Fn(&Value) -> bool) -> Value {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let session = self.session(token, id).await;
+            if check(&session) {
+                return session;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "session {id} never got there: {session}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// The status `/mcp` answers an `initialize` with `token`.
+    async fn mcp_status(&self, token: &str) -> u16 {
+        let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } } });
+        let response = self
+            .http
+            .post(format!("{}/mcp", self.base))
+            .bearer_auth(token)
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream")
+            .body(initialize.to_string())
+            .send()
+            .await
+            .unwrap();
+        response.status().as_u16()
+    }
+
+    /// Waits until `/mcp` answers `token` with `status`.
+    async fn mcp_until(&self, token: &str, status: u16) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while self.mcp_status(token).await != status {
+            assert!(tokio::time::Instant::now() < deadline, "/mcp never answered {status}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// `token`'s person starts claude in `cwd` on `runner`, which answers
+    /// `Started`: the session id and its MCP token.
+    async fn start_on(&self, runner: &mut FakeRunner, token: &str, cwd: &str) -> (String, String) {
+        let body = json!({ "agent": "claude", "cwd": cwd });
+        let (start, reply) = tokio::join!(runner.take_start(), self.post("/api/sessions", Some(token), body));
+        assert_eq!(reply.status, 201, "{}", reply.text);
+        let env = start["env"].as_array().unwrap();
+        let mcp = env.iter().find(|pair| pair[0] == "PITWALL_TOKEN").and_then(|pair| pair[1].as_str()).unwrap();
+        (start["sid"].as_str().unwrap().to_string(), mcp.to_string())
+    }
+}
+
+/// How long anything with a runner may take before the test fails.
+const WAIT: Duration = Duration::from_secs(5);
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A `pitwall-runner` over a real WebSocket, as small as these tests need.
+struct FakeRunner {
+    ws: Ws,
+}
+
+/// A terminal a runner says it holds as it connects.
+fn held(sid: &str, token: &str) -> Value {
+    json!({ "sid": sid, "agent": "claude", "pid": 77, "cols": 80, "rows": 24, "started_ms": 1_000, "exited": false, "code": null, "token": token })
+}
+
+impl FakeRunner {
+    /// Dials `/ws/runner` with `token`: the socket, or the HTTP status it was refused with.
+    async fn dial(port: u16, token: &str) -> Result<Ws, u16> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://127.0.0.1:{port}/ws/runner").into_client_request().unwrap();
+        request.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
+        match tokio_tungstenite::connect_async(request).await {
+            Ok((ws, _)) => Ok(ws),
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => Err(response.status().as_u16()),
+            Err(err) => panic!("not an HTTP refusal: {err}"),
+        }
+    }
+
+    /// A runner on `host` with `token`, holding `sessions`, said hello and was welcomed.
+    async fn connect(port: u16, token: &str, host: &str, sessions: Value) -> FakeRunner {
+        let ws = Self::dial(port, token).await.expect("the runner is let in");
+        let mut runner = FakeRunner { ws };
+        let hello = json!({ "t": "hello", "proto": 1, "host": host, "os": "linux", "home": "/home/me", "agents": ["claude"], "sessions": sessions });
+        runner.say(hello).await;
+        let welcome = runner.text().await;
+        assert_eq!(welcome["t"], "welcome", "{welcome}");
+        runner
+    }
+
+    async fn say(&mut self, message: Value) {
+        use futures_util::SinkExt;
+        self.ws.send(tokio_tungstenite::tungstenite::Message::text(message.to_string())).await.unwrap();
+    }
+
+    /// The next message; `None` once the server closed the socket.
+    async fn next(&mut self) -> Option<Value> {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+        loop {
+            match tokio::time::timeout(WAIT, self.ws.next()).await.expect("the server said nothing") {
+                Some(Ok(Message::Text(text))) => return Some(serde_json::from_str(&text).unwrap()),
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+                Some(Ok(_)) => {}
+            }
+        }
+    }
+
+    async fn text(&mut self) -> Value {
+        self.next().await.expect("a message, not the end")
+    }
+
+    /// True if no message comes for a moment.
+    async fn quiet(&mut self) -> bool {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+        loop {
+            match tokio::time::timeout(Duration::from_millis(300), self.ws.next()).await {
+                Err(_) => return true,
+                Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
+                Ok(other) => {
+                    eprintln!("heard: {other:?}");
+                    return false;
+                }
+            }
+        }
+    }
+
+    /// Takes the `Start` the server sends, and answers `Started`.
+    async fn take_start(&mut self) -> Value {
+        let start = self.text().await;
+        assert_eq!(start["t"], "start", "{start}");
+        self.say(json!({ "t": "started", "sid": start["sid"], "pid": 4242 })).await;
+        start
     }
 }
 
@@ -645,4 +800,74 @@ async fn a_workspaces_notes_are_its_peoples_and_the_vault_zips_without_the_other
     let his = zip(omer.clone()).await;
     assert!(!holds(&his, "ws-besir") && !holds(&his, "Klon hazırdır."));
     assert!(holds(&zip(ROOT_TOKEN.to_string()).await, "Klon hazırdır."));
+}
+
+#[tokio::test]
+async fn after_a_restart_only_the_runner_a_terminal_runs_on_takes_it_back() {
+    let first = start_with_vault().await;
+    first.board(ROOT_TOKEN).await;
+    let besir = first.add("besir", "Bəşir").await;
+    let omer = first.add("omer", "Ömər").await;
+    let mut laptop = FakeRunner::connect(first.port(), &besir, "laptop", json!([])).await;
+    let (sid, token) = first.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(first.file("team.json")).unwrap()).unwrap();
+    assert_eq!(kept["sessions"][&sid], json!({ "owner": "besir", "runner": "besir/laptop" }), "{kept}");
+
+    // The server restarts. Ömər's runner lists Bəşir's terminal first: it is not his.
+    let server = first.again().await;
+    let mut pc = FakeRunner::connect(server.port(), &omer, "pc", json!([held(&sid, &token), held("abc-1", "")])).await;
+    // Only the terminal from before terminals were noted is taken in, as his; nothing of Bəşir's.
+    assert_eq!(pc.text().await, json!({ "t": "replay", "sid": "abc-1" }));
+    assert!(pc.quiet().await, "no replay of Bəşir's terminal");
+    assert_eq!(server.session(ROOT_TOKEN, &sid).await, Value::Null);
+    assert_eq!(server.session(&omer, "abc-1").await["owner"], "omer");
+    assert_eq!(server.mcp_status(&token).await, 401, "its token was not taken by the wrong runner");
+
+    // Bəşir's runner takes it back, with its token.
+    let mut laptop = FakeRunner::connect(server.port(), &besir, "laptop", json!([held(&sid, &token)])).await;
+    assert_eq!(laptop.text().await, json!({ "t": "replay", "sid": sid }));
+    let session = server.session(&besir, &sid).await;
+    assert_eq!((session["owner"].as_str(), session["runner"].as_str()), (Some("besir"), Some("besir/laptop")));
+    assert_eq!(server.mcp_status(&token).await, 200);
+
+    // The terminal ends: its token ends at once, though the card is still there.
+    laptop.say(json!({ "t": "exit", "sid": sid, "code": 0 })).await;
+    server.mcp_until(&token, 401).await;
+    assert_eq!(server.session(&besir, &sid).await["id"], sid.as_str());
+
+    // Another restart: the terminal taken in from before is noted now, so Bəşir's runner cannot take it.
+    let third = server.again().await;
+    let mut laptop = FakeRunner::connect(third.port(), &besir, "laptop", json!([held("abc-1", "")])).await;
+    assert!(laptop.quiet().await, "Ömər's terminal is not replayed to Bəşir's runner");
+    assert_eq!(third.session(ROOT_TOKEN, "abc-1").await, Value::Null);
+    // Closing the card drops its note.
+    let pc = FakeRunner::connect(third.port(), &omer, "pc", json!([held("abc-1", "")])).await;
+    third.wait_for(&omer, "abc-1", |s| s["owner"] == "omer").await;
+    assert_eq!(third.send("DELETE", "/api/sessions/abc-1", Some(&omer), None, &[]).await.status, 204);
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(third.file("team.json")).unwrap()).unwrap();
+    assert!(kept["sessions"].get("abc-1").is_none(), "{kept}");
+    drop(pc);
+}
+
+#[tokio::test]
+async fn a_renewed_token_cuts_the_runner_off_and_its_terminals_wait_for_the_new_one() {
+    let server = start_with_vault().await;
+    server.board(ROOT_TOKEN).await;
+    let old = server.add("besir", "Bəşir").await;
+    let mut laptop = FakeRunner::connect(server.port(), &old, "laptop", json!([])).await;
+    let (sid, token) = server.start_on(&mut laptop, &old, "/home/besir/app").await;
+
+    let renewed = server.post("/api/members/besir/token", Some(ROOT_TOKEN), json!({})).await;
+    assert_eq!(renewed.status, 200, "{}", renewed.text);
+    let new = renewed.body["token"].as_str().unwrap().to_string();
+    assert_eq!(laptop.next().await, None, "the runner with the old token is cut off now");
+    assert_eq!(FakeRunner::dial(server.port(), &old).await.err(), Some(401), "and is not let back in");
+    let away = server.wait_for(&new, &sid, |s| s["online"] == false).await;
+    assert_eq!(away["exit_code"], Value::Null, "the terminal is waiting, not ended");
+
+    // With the new token the runner takes its terminal back; its MCP token still works.
+    let mut laptop = FakeRunner::connect(server.port(), &new, "laptop", json!([held(&sid, &token)])).await;
+    server.wait_for(&new, &sid, |s| s["online"] == true).await;
+    assert!(laptop.quiet().await, "a terminal the server knows is not replayed");
+    assert_eq!(server.mcp_status(&token).await, 200);
 }

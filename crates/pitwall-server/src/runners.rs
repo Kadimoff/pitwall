@@ -239,11 +239,6 @@ impl Runners {
         }
     }
 
-    /// Whether runner `id` is connected now.
-    pub fn is_connected(&self, id: &str) -> bool {
-        lock(&self.inner).conns.contains_key(id)
-    }
-
     /// `member`'s connected runners.
     pub fn of_member(&self, member: &str) -> Vec<RunnerInfo> {
         lock(&self.inner)
@@ -265,11 +260,45 @@ impl Runners {
     /// Ends `member`'s connections (they left the team); their token no
     /// longer lets the runner back in.
     pub fn detach_member(&self, member: &str) {
-        let mut inner = lock(&self.inner);
-        inner.stops.retain(|runner, _| !runner.starts_with(&format!("{member}/")));
-        for conn in inner.conns.values().filter(|conn| conn.member == member) {
+        lock(&self.inner).stops.retain(|runner, _| !runner.starts_with(&format!("{member}/")));
+        self.cut_off(member);
+    }
+
+    /// Closes `member`'s runner connections (their token was renewed) without
+    /// stopping a terminal: a runner comes back only with the new token, and
+    /// takes its terminals back then. How many were closed.
+    pub fn cut_off(&self, member: &str) -> usize {
+        let inner = lock(&self.inner);
+        let mine: Vec<&Arc<Conn>> = inner.conns.values().filter(|conn| conn.member == member).collect();
+        for conn in &mine {
             conn.kick.cancel();
         }
+        mine.len()
+    }
+
+    /// Notes that terminal `sid` is `owner`'s and runs on `runner`, so after
+    /// a restart only that runner takes it back (T-155).
+    pub fn place(&self, sid: &str, owner: &str, runner: &str) {
+        let Some(team) = self.team.as_ref() else { return };
+        let placed = crate::team::Placed { owner: owner.to_string(), runner: runner.to_string() };
+        if let Err(err) = team.place(sid, placed) {
+            tracing::warn!(%err, %sid, "whose a terminal is and where it runs is not kept");
+        }
+    }
+
+    /// Forgets where terminal `sid` runs: its card was closed.
+    pub fn forget(&self, sid: &str) {
+        if let Some(team) = self.team.as_ref()
+            && let Err(err) = team.forget(|noted, _| noted == sid)
+        {
+            tracing::warn!(%err, %sid, "a closed terminal's note is not dropped");
+        }
+    }
+
+    /// The process of `live` ended: its token ends with it (T-155).
+    fn ended(&self, live: &Live, code: Option<u32>) {
+        live.finish(code);
+        self.tokens.revoke_session(&live.id);
     }
 
     /// Asks `conn`'s runner about the member's computer.
@@ -433,7 +462,7 @@ impl Runners {
             if let Some(live) = self.sessions.get(&held.sid) {
                 if live.remote().is_some_and(|r| r.runner == conn.id) {
                     if held.exited {
-                        live.finish(held.code);
+                        self.ended(&live, held.code);
                     }
                 } else {
                     tracing::warn!(runner = %conn.id, sid = %held.sid, "a runner listed another runner's session; left alone");
@@ -444,8 +473,18 @@ impl Runners {
                 tracing::warn!(runner = %conn.id, sid = %held.sid, "a held session with a bad id or agent; left alone");
                 continue;
             }
+            // A terminal noted as running elsewhere is not this runner's to take: session
+            // ids are easy to guess, and the card's input would go to this runner (T-155).
             // On someone else's helper runner it stays the one who opened it (D-020).
-            let owner = self.team.as_ref().and_then(|team| team.lent_to(&held.sid)).unwrap_or_else(|| member.name.clone());
+            let placed = self.team.as_ref().and_then(|team| team.placed(&held.sid));
+            let owner = match &placed {
+                Some(placed) if placed.runner != conn.id => {
+                    tracing::warn!(runner = %conn.id, sid = %held.sid, runs_on = %placed.runner, "a runner listed a terminal that runs on another runner: refused");
+                    continue;
+                }
+                Some(placed) => placed.owner.clone(),
+                None => member.name.clone(),
+            };
             let start = RemoteStart {
                 id: held.sid.clone(),
                 agent: held.agent.clone(),
@@ -463,12 +502,17 @@ impl Runners {
                 }
             };
             let identity = self.identity(&held.agent, &owner);
-            if !held.token.is_empty() && !self.tokens.restore(&held.token, identity, &owner, &held.sid) {
+            // An ended terminal's token is not taken back.
+            if !held.exited && !held.token.is_empty() && !self.tokens.restore(&held.token, identity, &owner, &held.sid) {
                 tracing::warn!(runner = %conn.id, sid = %held.sid, "a held session's token was not taken");
+            }
+            if placed.is_none() && !held.exited {
+                // From before terminals were noted: noted now, for the next restart.
+                self.place(&held.sid, &owner, &conn.id);
             }
             live.await_replay();
             if held.exited {
-                live.finish(held.code);
+                self.ended(&live, held.code);
             }
             let _ = conn.send(text(&ToRunner::Replay { sid: held.sid }));
             tracing::info!(runner = %conn.id, sid = %live.id, "held session taken in");
@@ -476,8 +520,14 @@ impl Runners {
         for live in self.sessions.of_runner(&conn.id) {
             if !listed.contains(&live.id) && !live.exited() {
                 tracing::info!(runner = %conn.id, sid = %live.id, "the runner no longer holds it: ended");
-                live.finish(None);
+                self.ended(&live, None);
             }
+        }
+        // Its whole list is known now: notes of terminals it no longer holds are old.
+        if let Some(team) = self.team.as_ref()
+            && let Err(err) = team.forget(|sid, placed| placed.runner == conn.id && !listed.contains(sid))
+        {
+            tracing::warn!(%err, runner = %conn.id, "old notes of terminals are not dropped");
         }
     }
 
@@ -524,7 +574,7 @@ impl Runners {
             }
             ToServer::Exit { sid, code } => {
                 if let Some(live) = self.bound(conn, &sid) {
-                    live.finish(code);
+                    self.ended(&live, code);
                 }
             }
             ToServer::Answer { req, answer } => {

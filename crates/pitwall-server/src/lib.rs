@@ -1292,13 +1292,8 @@ async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Resp
     };
     match result {
         Ok(Ok(live)) => {
-            if borrowed {
-                let lent = team::Lent { owner: me.name.clone(), runner: conn.id.clone() };
-                let gone = |sid: &str, lent: &team::Lent| runners.is_connected(&lent.runner) && state.sessions.get(sid).is_none();
-                if let Err(err) = team.lend(&live.id, lent, gone) {
-                    tracing::warn!(%err, sid = %live.id, "who opened a terminal on a helper runner is not kept");
-                }
-            }
+            // Whose it is and where it runs, for a restart (T-155; a helper's, D-020).
+            runners.place(&live.id, &me.name, &conn.id);
             tracing::info!(sid = %live.id, agent = %live.agent, runner = %conn.id, owner = %me.name, "started on a runner");
             (StatusCode::CREATED, Json(with_tools(state, live.info()))).into_response()
         }
@@ -1334,6 +1329,9 @@ async fn close_session(State(state): State<Arc<AppState>>, me: Member, UrlPath(i
     }
     if state.sessions.remove(&id) {
         state.tokens.revoke_session(&id);
+        if let Some(runners) = &state.runners {
+            runners.forget(&id);
+        }
         StatusCode::NO_CONTENT.into_response()
     } else {
         reject(StatusCode::NOT_FOUND, format!("no session {id}"))

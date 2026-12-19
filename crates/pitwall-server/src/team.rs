@@ -258,15 +258,17 @@ struct TeamFile {
     /// it, `*` for the whole team.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     helpers: BTreeMap<String, Vec<String>>,
-    /// Terminals opened on someone else's helper runner: session id → who
-    /// opened it and where, so they stay that person's across a restart.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    lent: BTreeMap<String, Lent>,
+    /// Every terminal on a runner: session id → whose it is and the runner it
+    /// runs on. After a restart only that runner takes it back, as that
+    /// person's (T-155); on a helper runner that is who opened it (D-020).
+    /// Once only helper terminals were kept, as `lent`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", alias = "lent")]
+    sessions: BTreeMap<String, Placed>,
 }
 
-/// A terminal on a helper runner (D-020).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Lent {
+/// Whose a terminal is and the runner it runs on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
     pub owner: String,
     pub runner: String,
 }
@@ -530,7 +532,7 @@ impl Team {
                 list.retain(|who| who != name);
             }
             file.helpers.retain(|_, list| !list.is_empty());
-            file.lent.retain(|_, lent| lent.owner != name && !lent.runner.starts_with(&own));
+            file.sessions.retain(|_, placed| placed.owner != name && !placed.runner.starts_with(&own));
             Ok(())
         })
     }
@@ -570,19 +572,32 @@ impl Team {
         })
     }
 
-    /// Notes that `sid`, on someone else's runner, is `lent`'s owner's; drops
-    /// notes of terminals that are gone (`gone` says which).
-    pub fn lend(&self, sid: &str, lent: Lent, gone: impl Fn(&str, &Lent) -> bool) -> Result<(), TeamError> {
+    /// Notes whose terminal `sid` is and where it runs.
+    pub fn place(&self, sid: &str, placed: Placed) -> Result<(), TeamError> {
+        if lock(&self.file).sessions.get(sid) == Some(&placed) {
+            return Ok(());
+        }
         self.change(|file| {
-            file.lent.retain(|sid, lent| !gone(sid, lent));
-            file.lent.insert(sid.to_string(), lent);
+            file.sessions.insert(sid.to_string(), placed);
             Ok(())
         })
     }
 
-    /// Who opened `sid` on someone else's runner, if anyone did.
-    pub fn lent_to(&self, sid: &str) -> Option<String> {
-        lock(&self.file).lent.get(sid).map(|lent| lent.owner.clone())
+    /// Drops the notes of terminals that are gone (`gone` says which); the
+    /// file is written only if one was.
+    pub fn forget(&self, gone: impl Fn(&str, &Placed) -> bool) -> Result<(), TeamError> {
+        if !lock(&self.file).sessions.iter().any(|(sid, placed)| gone(sid, placed)) {
+            return Ok(());
+        }
+        self.change(|file| {
+            file.sessions.retain(|sid, placed| !gone(sid, placed));
+            Ok(())
+        })
+    }
+
+    /// Whose terminal `sid` is and where it runs, if it was noted.
+    pub fn placed(&self, sid: &str) -> Option<Placed> {
+        lock(&self.file).sessions.get(sid).cloned()
     }
 
     /// A person's projects (most recently opened first) and the open one (§8).
@@ -735,7 +750,10 @@ pub(crate) async fn renew_token(State(state): State<Arc<AppState>>, me: Member, 
     }
     match team.renew_token(&name) {
         Ok(token) => {
-            tracing::info!(member = %name, "member token renewed");
+            // A runner with the old token is cut off now, not at its next dial; its
+            // terminals stay, and come back when it connects with the new token.
+            let cut = state.runners.as_ref().map_or(0, |runners| runners.cut_off(&name));
+            tracing::info!(member = %name, runners_cut = cut, "member token renewed");
             Json(json!({ "name": name, "token": token })).into_response()
         }
         Err(err) => team_refused(err),
@@ -814,18 +832,21 @@ mod tests {
         assert!(team.set_helper("kamil/gpu", &["Bad Name".into()]).is_err());
         team.set_helper("besir/pc", &["kamil".into()]).unwrap();
 
-        // Who opened a terminal on a helper is kept across a restart; ones gone are dropped on the next.
-        team.lend("s1", Lent { owner: "besir".into(), runner: "kamil/gpu".into() }, |_, _| false).unwrap();
+        // Whose a terminal is and where it runs is kept across a restart; ones gone are dropped on the next.
+        let s1 = Placed { owner: "besir".into(), runner: "kamil/gpu".into() };
+        team.place("s1", s1.clone()).unwrap();
         let again = Team::open(&config(dir.path())).unwrap();
-        assert_eq!(again.lent_to("s1").as_deref(), Some("besir"));
-        again.lend("s2", Lent { owner: "omer".into(), runner: "kamil/gpu".into() }, |sid, _| sid == "s1").unwrap();
-        assert_eq!(again.lent_to("s1"), None);
+        assert_eq!(again.placed("s1"), Some(s1));
+        again.place("s2", Placed { owner: "omer".into(), runner: "kamil/gpu".into() }).unwrap();
+        again.forget(|sid, _| sid == "s1").unwrap();
+        assert_eq!(again.placed("s1"), None);
+        assert!(again.placed("s2").is_some());
 
         // Kamil leaves: his runner closes, and he is off Bəşir's.
         again.remove("kamil").unwrap();
         assert!(again.helper_for("kamil/gpu").is_empty());
         assert!(again.helper_for("besir/pc").is_empty());
-        assert_eq!(again.lent_to("s2"), None);
+        assert_eq!(again.placed("s2"), None);
         team.set_helper("kamil/gpu", &[]).unwrap();
     }
 
