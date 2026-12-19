@@ -88,3 +88,26 @@ pub fn welcome() -> ToRunner {
     ToRunner::Welcome { member: "besir".into(), runner: "besir/testbox".into() }
 }
 
+
+/// Refuses the next runner connection with HTTP `status`, as a server that
+/// does not take its token; returns the headers it dialed with.
+pub async fn refuse(listener: &TcpListener, status: u16) -> HeaderMap {
+    use tokio_tungstenite::tungstenite::handshake::server::ErrorResponse;
+    let (stream, _) = tokio::time::timeout(WAIT, listener.accept()).await.expect("the runner did not dial").unwrap();
+    let seen = Arc::new(Mutex::new(HeaderMap::new()));
+    let keep = Arc::clone(&seen);
+    let refused = tokio_tungstenite::accept_hdr_async(stream, move |request: &Request, _response: Response| {
+        *keep.lock().unwrap() = request.headers().clone();
+        let mut answer = ErrorResponse::new(Some("log in first: this board asks for a member token".into()));
+        *answer.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::from_u16(status).unwrap();
+        Err(answer)
+    })
+    .await;
+    assert!(refused.is_err(), "the connection was refused");
+    seen.lock().unwrap().clone()
+}
+
+/// True if the runner does not dial within `quiet`.
+pub async fn no_dial(listener: &TcpListener, quiet: Duration) -> bool {
+    tokio::time::timeout(quiet, listener.accept()).await.is_err()
+}

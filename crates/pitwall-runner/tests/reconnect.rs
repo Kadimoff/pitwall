@@ -41,6 +41,7 @@ async fn scenario() {
         backoff: Duration::from_millis(700),
         max_backoff: Duration::from_millis(700),
         handshake: Duration::from_secs(5),
+        ..Timing::default()
     };
     let runner = tokio::spawn(link::run(settings, local, timing));
 

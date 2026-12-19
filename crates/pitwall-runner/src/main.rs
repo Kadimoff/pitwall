@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use pitwall_runner::agents::Lookup;
-use pitwall_runner::config::{self, Given};
+use pitwall_runner::config::{self, Given, Token};
 use pitwall_runner::connect::{self, AgentCli};
 use pitwall_runner::link::{self, Timing};
 use pitwall_runner::terms::Local;
@@ -114,7 +114,48 @@ fn connect_cli(agent: AgentCli, apply: bool, server: Option<String>, config: Opt
     }
 }
 
+/// How often `runner.toml` is read again for a new token.
+const TOKEN_FILE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// New tokens for the runner once its old one was renewed (T-170): a line
+/// pasted into this window, or a token that changed in `runner.toml`.
+fn new_tokens(config: Option<PathBuf>, first: Option<Token>) -> tokio::sync::mpsc::Receiver<Token> {
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    // Its own thread: a read of stdin blocks, and must not hold the runtime
+    // up when it stops. Lines that are not a token are dropped when used.
+    let typed = tx.clone();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            let Ok(line) = line else { return };
+            let line = line.trim();
+            if !line.is_empty() && typed.blocking_send(Token::new(line)).is_err() {
+                return;
+            }
+        }
+    });
+    if let Some(path) = config {
+        tokio::spawn(async move {
+            let mut last = first;
+            loop {
+                tokio::time::sleep(TOKEN_FILE_EVERY).await;
+                let Ok(Some(file)) = config::read_file(&path) else { continue };
+                if file.token.is_some() && file.token != last {
+                    last = file.token.clone();
+                    if let Some(token) = file.token
+                        && tx.send(token).await.is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+    rx
+}
+
 fn run(args: RunArgs) -> ExitCode {
+    let config_path = args.config.clone().or_else(config::default_path);
+    let file_token = config_path.as_deref().and_then(|path| config::read_file(path).ok().flatten()).and_then(|file| file.token);
     let settings = read_config(args.config).and_then(|file| {
         let given = Given { server: args.server, token: args.token, host: args.host, shell: args.shell };
         config::resolve(given, |name| std::env::var(name).ok(), file)
@@ -155,7 +196,7 @@ fn run(args: RunArgs) -> ExitCode {
     };
     runtime.block_on(async {
         tokio::select! {
-            reason = link::run(settings, local, Timing::default()) => {
+            reason = link::run_with(settings, local, Timing::default(), Some(new_tokens(config_path, file_token))) => {
                 log(&format!("{reason}; stopping"));
                 ExitCode::FAILURE
             }

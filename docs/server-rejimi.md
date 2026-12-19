@@ -164,6 +164,11 @@ Tiplər və frame formatı `crates/pitwall-proto`-dadır, bu bölmə yalnız ax�
 5. Runner → server: `Started`, `Failed`, `Exit`, `Answer`. Binar frame terminal output-udur.
 6. Ping hər 20 s-dən bir gedir. 60 s cavab gəlməsə, bağlantı ölü sayılır.
 7. Runner qopanda 1, 2, 4 … 30 s fasilə ilə yenidən qoşulur, terminalları və tarixçəni (`HISTORY_BYTES`) saxlayır.
+8. Server tokeni qəbul etmirsə (`401`), runner dayanır. İstisna: əvvəl qəbul olunmuş token sonradan rədd edilirsə, deməli yenilənib (T-170). Onda terminallar 30 dəqiqə işləməyə davam edir, runner yeni tokeni gözləyir:
+   - insan tokeni runner-in pəncərəsinə yapışdırıb Enter basa bilər;
+   - və ya tokeni `runner.toml`-a yaza bilər, runner faylı 5 s-dən bir oxuyur.
+
+   Yalnız `pitwall_m_…` formalı sətir sınanır. Yeni tokenlə qoşulan runner terminallarını eyni sid-lərlə geri verir. 30 dəqiqə ərzində token gəlməsə, terminallar dayanır və runner səbəbini yazıb çıxır.
 
 `Ask`:
 - `Dirs {path}` qovluq seçicisi üçündür. `path` boşdursa, `home` götürülür.
@@ -298,7 +303,10 @@ Bir workspace-də işləyən agentlər bir-birinin nə etdiyini və nə qərar v
 - **Gözləmə vaxtı.** Runner-dən `Started` cavabı `PITWALL_START_WAIT_MS` qədər gözlənilir (default kodda, `Timing`).
 - **Görünüş.** Üzvün görmədiyi terminal onun üçün yoxdur: `404`. Gördüyü, amma yaza bilmədiyi terminal: `403`.
 - **Üzv silinəndə** terminalları dayanır, runner-ləri kəsilir, sessiya tokenləri ləğv olunur.
-- **Açıq qalanlar (T-155):**
-  - restart-dan sonra sid-i yalnız sahibinin runner-i götürsün;
-  - token yenilənəndə runner kəsilsin;
-  - bitmiş sessiyanın tokeni dərhal ləğv olunsun.
+- **Restart və sahiblik (T-155).**
+  - `team.json` `sessions: {sid: {owner, runner}}`-də hər runner terminalının kimin olduğunu və hansı runner-də işlədiyini saxlayır. Əvvəllər yalnız köməkçi terminallar `lent` adı ilə saxlanırdı, o fayl indi də oxunur.
+  - Restart-dan sonra başqa runner-də qeyd olunmuş sid-i siyahısında göstərən runner rədd edilir və log yazılır. Sid-i təxmin etmək asandır, rədd edilməsə kartın input-u həmin runner-ə gedərdi.
+  - Qeydi olmayan (köhnə) terminal əvvəlki kimi qəbul olunur və elə o an qeyd edilir.
+  - Qeyd iki halda silinir: kart bağlananda (DELETE), və ya runner həmin terminal olmadan qayıdanda.
+- **Token yenilənəndə** (`POST /api/members/{name}/token`) üzvün runner bağlantıları dərhal bağlanır, terminallar isə dayanmır. Yeni tokenlə qoşulan runner onları geri götürür (§7, 8-ci bənd).
+- **Bitmiş terminalın** MCP tokeni elə bitən an ləğv olunur, kartın bağlanmasını gözləmir.

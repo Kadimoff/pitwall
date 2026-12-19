@@ -36,7 +36,16 @@ impl Token {
     pub fn expose(&self) -> &str {
         &self.0
     }
+
+    /// Whether it looks like a member token: `pitwall_m_` and hex. Something
+    /// pasted by mistake is not sent to the server.
+    pub fn looks_right(&self) -> bool {
+        self.0.strip_prefix(MEMBER_PREFIX).is_some_and(|rest| !rest.is_empty() && rest.len() <= 128 && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    }
 }
+
+/// How a member token starts.
+pub const MEMBER_PREFIX: &str = "pitwall_m_";
 
 impl fmt::Debug for Token {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

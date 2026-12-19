@@ -5,7 +5,10 @@
 //! Then it does what the server asks until the socket drops, and dials
 //! again after 1, 2, 4 … 30 s; the terminals live on meanwhile. A socket
 //! that hears nothing for 60 s (it pings every 20 s) counts as dropped. A
-//! `Refused`, or a token the server does not take, ends the runner.
+//! `Refused`, or a token the server does not take, ends the runner, with
+//! one exception: a token the server took before and no longer takes was
+//! renewed (T-170). Then the terminals keep running for `token_grace`
+//! while the runner waits for the new token (pasted, or in `runner.toml`).
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -19,7 +22,7 @@ use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, header};
 use tokio_tungstenite::tungstenite::{Bytes, Error as WsError, Message};
 use tokio_tungstenite::{Connector, connect_async_tls_with_config};
 
-use crate::config::Settings;
+use crate::config::{Settings, Token};
 use crate::fs;
 use crate::log;
 use crate::terms::{Local, StartSpec, Terms, text};
@@ -38,6 +41,9 @@ pub struct Timing {
     pub max_backoff: Duration,
     /// For the connection and for `Welcome`.
     pub handshake: Duration,
+    /// How long the terminals wait for a new token once the server stopped
+    /// taking the one it took before.
+    pub token_grace: Duration,
 }
 
 impl Default for Timing {
@@ -48,6 +54,7 @@ impl Default for Timing {
             backoff: Duration::from_secs(1),
             max_backoff: Duration::from_secs(30),
             handshake: Duration::from_secs(15),
+            token_grace: Duration::from_secs(30 * 60),
         }
     }
 }
@@ -58,23 +65,49 @@ enum Ended {
     Lost { welcomed: bool, why: String },
     /// Do not: the server will not take this runner.
     Refused(String),
+    /// The server does not take the token (401).
+    TokenRefused(String),
 }
 
 /// Holds the socket and the terminals until the server refuses the runner;
 /// returns why. Needs a Tokio runtime.
 pub async fn run(settings: Settings, local: Local, timing: Timing) -> String {
+    run_with(settings, local, timing, None).await
+}
+
+/// [`run`], taking a new token from `tokens` when the server stops taking
+/// the one it took before (it was renewed): the terminals keep running
+/// meanwhile, for [`Timing::token_grace`].
+pub async fn run_with(mut settings: Settings, local: Local, timing: Timing, mut tokens: Option<mpsc::Receiver<Token>>) -> String {
     let terms = Arc::new(Terms::default());
     let mut wait = timing.backoff;
+    // Whether this token, or one before it, was ever taken.
+    let mut taken = false;
     loop {
         let ended = connect(&settings, &local, &terms, &timing).await;
         terms.unlink();
         match ended {
-            Ended::Refused(reason) => {
+            Ended::TokenRefused(reason) if taken && !terms.held().is_empty() => {
+                match wait_for_token(&terms, &timing, tokens.as_mut(), &reason).await {
+                    Some(token) => {
+                        settings.token = token;
+                        wait = timing.backoff;
+                        continue;
+                    }
+                    None => {
+                        terms.stop_all();
+                        let minutes = timing.token_grace.as_secs_f32() / 60.0;
+                        return format!("{reason}; no new token came in {minutes} min, so the terminals ended");
+                    }
+                }
+            }
+            Ended::Refused(reason) | Ended::TokenRefused(reason) => {
                 terms.stop_all();
                 return reason;
             }
             Ended::Lost { welcomed, why } => {
                 if welcomed {
+                    taken = true;
                     wait = timing.backoff;
                 }
                 log(&format!("{why}; connecting again in {} s", wait.as_secs_f32()));
@@ -82,6 +115,29 @@ pub async fn run(settings: Settings, local: Local, timing: Timing) -> String {
         }
         tokio::time::sleep(wait).await;
         wait = (wait * 2).min(timing.max_backoff);
+    }
+}
+
+/// Waits up to `token_grace` for a new token; `None` if none comes (or
+/// nothing can bring one).
+async fn wait_for_token(terms: &Terms, timing: &Timing, tokens: Option<&mut mpsc::Receiver<Token>>, reason: &str) -> Option<Token> {
+    let tokens = tokens?;
+    let held = terms.held().len();
+    let minutes = timing.token_grace.as_secs_f32() / 60.0;
+    log(&format!(
+        "{reason}. It was probably renewed: your {held} terminal(s) keep running for {minutes} min. \
+Paste the new token here and press Enter (or put it in runner.toml)."
+    ));
+    let deadline = Instant::now() + timing.token_grace;
+    loop {
+        match tokio::time::timeout_at(deadline, tokens.recv()).await {
+            Ok(Some(token)) if token.looks_right() => {
+                log("trying the new token");
+                return Some(token);
+            }
+            Ok(Some(_)) => log("that is not a member token (pitwall_m_…); paste it again"),
+            Ok(None) | Err(_) => return None,
+        }
     }
 }
 
@@ -134,7 +190,7 @@ async fn connect(settings: &Settings, local: &Local, terms: &Arc<Terms>, timing:
             let said = body.trim().chars().take(200).collect::<String>();
             let said = if said.is_empty() { String::new() } else { format!(": {said}") };
             return match status {
-                StatusCode::UNAUTHORIZED => Ended::Refused(format!("the server does not take this token ({status}{said}); ask for a new one")),
+                StatusCode::UNAUTHORIZED => Ended::TokenRefused(format!("the server does not take this token ({status}{said}); ask for a new one")),
                 StatusCode::FORBIDDEN => Ended::Refused(format!("the server refused this runner ({status}{said})")),
                 _ => lost(false, format!("the server answered {status}{said}")),
             };
