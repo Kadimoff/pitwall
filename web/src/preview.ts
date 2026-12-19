@@ -84,6 +84,19 @@ export function portUrl(raw: string): string {
   }
 }
 
+// What each terminal card's output named last (T-202): a web card wired to
+// it later shows the latest at once.
+const known = new Map<string, readonly string[]>()
+
+/** A terminal card's loopback addresses, the latest first, as its output names them. */
+export function publishDevUrls(cardId: string, urls: readonly string[]): void {
+  if (urls.length) known.set(cardId, urls)
+  else known.delete(cardId)
+}
+
+/** What the card's output named, the latest first; empty when nothing yet. */
+export const devUrlsOf = (cardId: string): readonly string[] => known.get(cardId) ?? []
+
 /** Where each address sits in one terminal line, for clicking it there: columns from 1, the end included. */
 export function addressesIn(line: string): { url: string; start: number; end: number }[] {
   const found: { url: string; start: number; end: number }[] = []

@@ -2,7 +2,7 @@
 //   node --test web/src/preview.test.ts
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addressesIn, devUrls, isLoopback, normalUrl, portUrl, samePage, shortUrl } from './preview.ts'
+import { addressesIn, devUrls, devUrlsOf, isLoopback, normalUrl, portUrl, publishDevUrls, samePage, shortUrl } from './preview.ts'
 
 const board = 'https://board.nervis.study'
 
@@ -39,6 +39,14 @@ test('loopback, one spelling, short names', () => {
   assert.equal(portUrl('http://localhost:5173/'), ':5173')
   assert.equal(portUrl('http://127.0.0.1:8080/admin'), ':8080/admin')
   assert.equal(portUrl('http://localhost/'), 'localhost')
+})
+
+test('what a terminal named last is kept for a web card wired to it later', () => {
+  assert.deepEqual(devUrlsOf('t-1'), [])
+  publishDevUrls('t-1', ['http://localhost:8765/', 'http://localhost:3000/'])
+  assert.equal(devUrlsOf('t-1')[0], 'http://localhost:8765/')
+  publishDevUrls('t-1', [])
+  assert.deepEqual(devUrlsOf('t-1'), [], 'a cleared screen names nothing')
 })
 
 test('where an address sits in a line, for clicking it', () => {

@@ -20,7 +20,7 @@ import { theme, useTheme } from '../theme'
 import { L } from '../i18n'
 import { capped } from '../limit'
 import { CONNECTABLE } from '../mainAgent'
-import { addressesIn, devUrls, isLoopback, portUrl, shortUrl } from '../preview'
+import { addressesIn, devUrls, isLoopback, portUrl, publishDevUrls, shortUrl } from '../preview'
 
 /** How far back a card looks for its dev server's address, in lines. */
 const PREVIEW_LINES = 300
@@ -336,6 +336,9 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
   const [previewOpen, setPreviewOpen] = useState(false)
   const canPreviewRef = useRef(false)
   const openPreviewRef = useRef<(url: string) => void>(() => {})
+  const followRef = useRef<(url: string) => void>(() => {})
+  // Output came live since the last scan, not the scrollback replayed on opening the page.
+  const liveOutRef = useRef(false)
   const info = data.session ? board.sessions.get(data.session) : undefined
   const canWrite = board.canWrite(data.session, data.agent)
   const canWriteRef = useRef(canWrite)
@@ -349,6 +352,9 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
   const canPreview = board.me.mode !== 'server' || mine
   canPreviewRef.current = canPreview
   openPreviewRef.current = (url) => board.openPreview(id, url)
+  followRef.current = (url) => board.openPreview(id, url, true)
+  // What it names is kept for a web card wired to it later (T-202).
+  useEffect(() => publishDevUrls(id, previews), [id, previews])
   const grants = data.grants ?? []
   // The computer it runs on, when that says something: someone else's helper, or one of several of the owner's (D-020).
   const [runnerOwner, runnerHost] = (info?.runner ?? '').split('/')
@@ -435,8 +441,11 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
 
     // A dev server's address in the output (T-200): looked for at most every PREVIEW_SCAN_MS while it streams.
     let scanTimer = 0
+    let latest = ''
     const scan = () => {
       scanTimer = 0
+      const live = liveOutRef.current
+      liveOutRef.current = false
       const buffer = term.buffer.active
       const lines: string[] = []
       for (let i = Math.max(0, buffer.length - PREVIEW_LINES); i < buffer.length; i += 1) {
@@ -449,6 +458,10 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
       }
       const found = devUrls(lines.join('\n'), window.location.origin)
       setPreviews((now) => (now.join(' ') === found.join(' ') ? now : found))
+      // A new address, just printed: the web card wired to it opens it as a tab (T-202).
+      const next = found[0] ?? ''
+      if (live && next && next !== latest && canPreviewRef.current) followRef.current(next)
+      latest = next
     }
     const parsed = term.onWriteParsed(() => {
       if (!scanTimer) scanTimer = window.setTimeout(scan, PREVIEW_SCAN_MS)
@@ -576,6 +589,7 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
           })
         } else {
           term.write(bytes)
+          liveOutRef.current = true
           // Live output (not the replayed scrollback): its wires flow.
           touch(session)
         }

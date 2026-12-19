@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
-import { ExternalLink, Globe, Lock, Plus, RotateCw, X } from 'lucide-react'
+import { ExternalLink, Globe, Lock, Plus, RotateCw, SquareTerminal, X } from 'lucide-react'
 import { WEB_DEFAULT, WEB_TABS_MAX, webUrlProblem, type WebNode } from '../board'
 import { useBoardApi } from '../boardApi'
 import { L } from '../i18n'
@@ -32,6 +32,8 @@ export function WebCard({ id, data, selected }: NodeProps<WebNode>) {
   const address = useRef<HTMLInputElement>(null)
   const url = data.urls[data.active] ?? ''
   const problem = webUrlProblem(url, window.location.origin)
+  // The terminal it previews (T-202): its localhost addresses open here.
+  const source = data.from ? board.shape.terminals.find((t) => t.id === data.from) : undefined
 
   useEffect(() => {
     if (!fresh.delete(id)) return
@@ -62,13 +64,24 @@ export function WebCard({ id, data, selected }: NodeProps<WebNode>) {
   return (
     <>
       <NodeResizer minWidth={320} minHeight={220} handleClassName="card-handle" lineClassName="card-line" isVisible={!data.locked} />
-      <Handle type="source" position={Position.Left} id="l" className="port note-port" isConnectable={false} />
-      <Handle type="source" position={Position.Right} id="r" className="port note-port" isConnectable={false} />
+      {/* A wire from a terminal: the card shows that terminal's localhost (T-202). */}
+      <Handle type="source" position={Position.Left} id="l" className="port" title={L('Terminala bağla: onun localhost-u burada açılır', "Wire to a terminal: its localhost opens here")} />
+      <Handle type="source" position={Position.Right} id="r" className="port" title={L('Terminala bağla: onun localhost-u burada açılır', "Wire to a terminal: its localhost opens here")} />
       <div className={`card web${selected ? ' is-selected' : ''}`} data-testid="web" data-from={data.from}>
         <header className="card-head card-drag web-head">
           <span className="web-icon">
             <Globe size={13} />
           </span>
+          {source && (
+            <span
+              className="web-from"
+              title={L(`«${source.data.name}» terminalının localhost-u: yeni ünvanları burada tab kimi açılır`, `«${source.data.name}»'s localhost: its new addresses open here as tabs`)}
+              data-testid="web-from"
+            >
+              <SquareTerminal size={11} />
+              <span className="web-from-name">{source.data.name}</span>
+            </span>
+          )}
           <div className="web-tabs nodrag" role="tablist">
             {data.urls.map((u, i) => (
               <span key={i} className={`web-tab${i === data.active ? ' is-on' : ''}`} role="tab" aria-selected={i === data.active}>

@@ -54,8 +54,13 @@ export type BoardApi = {
   openFile: (path: string) => void
   /** Changes a web tile's tabs or the tab it shows. */
   setWeb: (nodeId: string, patch: { urls?: string[]; active?: number }) => void
-  /** Shows a terminal's dev server page on the board (T-200): a tab of the terminal's own web card, made beside it if there is none. */
-  openPreview: (cardId: string, url: string) => void
+  /**
+   * Shows a terminal's dev server page on the board (T-200): a tab of the
+   * terminal's own web card, made beside it if there is none. `follow`: only
+   * into a web card wired to it, a page it does not show yet, the camera
+   * staying put (T-202).
+   */
+  openPreview: (cardId: string, url: string, follow?: boolean) => void
   /** Writes a caption on a picture; empty takes it away. */
   setCaption: (nodeId: string, caption: string) => void
   /** Changes a note's text, colour or size. */

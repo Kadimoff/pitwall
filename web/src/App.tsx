@@ -79,7 +79,23 @@ import {
   type TerminalNode,
   type Wire,
 } from './board'
-import { isLoopback, normalUrl, samePage, shortUrl } from './preview'
+import { devUrlsOf, isLoopback, normalUrl, samePage, shortUrl } from './preview'
+
+/** A wire between a terminal and the web card that previews it gone: the card previews no terminal (T-202). */
+function unlinkWebs(nodes: BoardNode[], gone: readonly Wire[]): BoardNode[] {
+  const wires = gone.filter(isWire)
+  if (!wires.length) return nodes
+  let changed = false
+  const next = nodes.map((n) => {
+    if (!isWeb(n) || !n.data.from) return n
+    const from = n.data.from
+    if (!wires.some((e) => (e.source === n.id && e.target === from) || (e.target === n.id && e.source === from))) return n
+    changed = true
+    const { from: _from, ...data } = n.data
+    return { ...n, data }
+  })
+  return changed ? next : nodes
+}
 import { rebase } from './rebase'
 import { colorOf } from './people'
 import { helpsMe } from './components/MembersPanel'
@@ -1290,22 +1306,26 @@ function BoardScreen() {
 
   /**
    * A terminal's dev server page on the board (T-200): a tab of the
-   * terminal's own web card (`from`). The page there already: that tab is
-   * shown; a new one: a new tab, or the shown tab when all are taken. No
-   * card yet: one beside the terminal. What it shows: the card, and which tab.
+   * terminal's own web card (`from`), wired to it (T-202). The page there
+   * already: that tab is shown; a new one: a new tab, or the shown tab when
+   * all are taken. No card yet: one beside the terminal. `follow` (the
+   * terminal named a new address): only into its card, only a page it does
+   * not have, quietly. `quiet`: the camera stays. What it shows: the card,
+   * and which tab.
    */
   const openPreview = useCallback(
-    (cardId: string, raw: string, name?: string): { web: WebNode; tab: number } | null => {
+    (cardId: string, raw: string, opts: { name?: string; follow?: boolean; quiet?: boolean } = {}): { web: WebNode; tab: number } | null => {
       const b = boardRef.current
       const card = b.nodes.find((n) => n.id === cardId)
       const url = normalUrl(raw)
       const problem = url ? webUrlProblem(url, window.location.origin) : L('Ünvan düzgün deyil', 'Not a valid address')
       if (!card || !url || problem) {
-        if (problem) toast(problem)
+        if (problem && !opts.follow) toast(problem)
         return null
       }
       const tab = card.data.tab
       const own = b.nodes.find((n): n is WebNode => isWeb(n) && n.data.from === cardId && n.data.tab === tab)
+      if (opts.follow && (!own || own.data.urls.some((u) => samePage(u, url)))) return null
       let shown: { web: WebNode; tab: number }
       if (own) {
         const at = own.data.urls.findIndex((u) => samePage(u, url))
@@ -1316,13 +1336,16 @@ function BoardScreen() {
       } else {
         const at = rectOf(card, b.nodes)
         const spot = freeSlot(blocks(b.nodes, tab).filter((r) => r.y + r.h > at.y - 1), WEB_DEFAULT.w, WEB_DEFAULT.h)
-        const web = addWeb(spot, { tab, url, name: name || L(`${card.data.name} · önizləmə`, `${card.data.name} · preview`), from: cardId })
+        const web = addWeb(spot, { tab, url, name: opts.name || L(`${card.data.name} · önizləmə`, `${card.data.name} · preview`), from: cardId })
+        // The wire says which terminal it previews (T-202).
+        const wire: Wire = { id: newId('e'), type: 'wire', source: cardId, target: web.id, sourceHandle: 'r', targetHandle: 'l' }
+        update((x) => ({ ...x, edges: [...x.edges, wire] }))
         shown = { web, tab: 0 }
       }
-      if (tab === boardRef.current.meta.active) window.setTimeout(() => reveal(shown.web.id, [cardId]), 80)
+      if (!opts.follow && !opts.quiet && tab === boardRef.current.meta.active) window.setTimeout(() => reveal(shown.web.id, [cardId]), 80)
       return shown
     },
-    [addWeb, reveal, setWeb, toast],
+    [addWeb, reveal, setWeb, toast, update],
   )
 
   /**
@@ -1599,7 +1622,12 @@ function BoardScreen() {
 
   // ── wires ────────────────────────────────────────────────────
   const onEdgesChange = useCallback(
-    (changes: EdgeChangeset<Wire>) => update((b) => ({ ...b, edges: changes.applyTo(b.edges) })),
+    (changes: EdgeChangeset<Wire>) =>
+      update((b) => {
+        const edges = changes.applyTo(b.edges)
+        const kept = new Set(edges.map((e) => e.id))
+        return { ...b, edges, nodes: unlinkWebs(b.nodes, b.edges.filter((e) => !kept.has(e.id))) }
+      }),
     [update],
   )
 
@@ -1617,6 +1645,8 @@ function BoardScreen() {
         const other = isRepo(a) ? z : a
         return isTerminal(other) || isOrchestrator(other)
       }
+      // A web card (T-202): to the terminal whose localhost it shows.
+      if (isWeb(a) || isWeb(z)) return isTerminal(isWeb(a) ? z : a)
       return isOrchestrator(a) !== isOrchestrator(z)
     },
     [ends],
@@ -1645,6 +1675,64 @@ function BoardScreen() {
         update((b) => (b.edges.some((e) => isWire(e) && ((e.source === hub.id && e.target === repo.id) || (e.source === repo.id && e.target === hub.id))) ? b : { ...b, edges: [...b.edges, wire] }))
         return
       }
+      // A web card (T-202): it shows that terminal's localhost; one terminal per card, one card per terminal.
+      if (isWeb(a) || isWeb(z)) {
+        const webFirst = isWeb(a)
+        const [term, web] = webFirst ? [z, a] : [a, z]
+        if (!isTerminal(term) || !isWeb(web)) {
+          toast(L('Veb karta xətt terminaldan çəkilir: kart onun localhost-unu göstərir', 'A wire goes to a web card from a terminal: the card shows its localhost'), 'info')
+          return
+        }
+        const me = meRef.current
+        const owner = term.data.session ? sessionsRef.current.get(term.data.session)?.owner : undefined
+        if (me.mode === 'server' && owner && owner !== me.name) {
+          toast(
+            L(
+              `«${term.data.name}» ${owner}-in kompüterindədir: onun localhost-u sənin brauzerində açılmır`,
+              `«${term.data.name}» runs on ${owner}'s computer: its localhost does not open in your browser`,
+            ),
+            'info',
+          )
+          return
+        }
+        const wire: Wire = {
+          id: newId('e'),
+          type: 'wire',
+          source: term.id,
+          target: web.id,
+          sourceHandle: (webFirst ? connection.targetHandle : connection.sourceHandle) ?? 'r',
+          targetHandle: (webFirst ? connection.sourceHandle : connection.targetHandle) ?? 'l',
+        }
+        update((b) => {
+          // The card's old terminal, and the terminal's old card, let go.
+          const oldCards = new Set(b.nodes.filter((n) => isWeb(n) && n.data.from === term.id && n.id !== web.id).map((n) => n.id))
+          const letGo = (e: Wire) =>
+            isWire(e) &&
+            (e.source === web.id || e.target === web.id || (e.source === term.id && oldCards.has(e.target)) || (e.target === term.id && oldCards.has(e.source)))
+          return {
+            ...b,
+            edges: [...b.edges.filter((e) => !letGo(e)), wire],
+            nodes: b.nodes.map((n) => {
+              if (!isWeb(n)) return n
+              if (n.id === web.id) return { ...n, data: { ...n.data, from: term.id } }
+              if (n.data.from !== term.id) return n
+              const { from: _from, ...data } = n.data
+              return { ...n, data }
+            }),
+          }
+        })
+        const latest = devUrlsOf(term.id)[0]
+        if (latest) openPreview(term.id, latest, { quiet: true })
+        else
+          toast(
+            L(
+              `«${term.data.name}» hələ localhost ünvanı yazmayıb: dev server-i işə düşəndə səhifəsi burada açılacaq`,
+              `«${term.data.name}» has named no localhost address yet: its dev server's page opens here once it starts`,
+            ),
+            'info',
+          )
+        return
+      }
       const flipped = !isOrchestrator(a)
       const [hub, card] = flipped ? [z, a] : [a, z]
       if (!isOrchestrator(hub) || isOrchestrator(card)) {
@@ -1661,14 +1749,21 @@ function BoardScreen() {
       }
       update((b) => (b.edges.some((e) => isWire(e) && e.source === hub.id && e.target === card.id) ? b : { ...b, edges: [...b.edges, wire] }))
     },
-    [ends, toast, update],
+    [ends, openPreview, toast, update],
   )
 
   /** The wire fades out first (styles.css `.is-leaving`), then leaves the board. */
   const removeWire = useCallback(
     (edgeId: string) => {
       update((b) => ({ ...b, edges: b.edges.map((e) => (e.id === edgeId ? { ...e, className: LEAVING, selectable: false } : e)) }))
-      window.setTimeout(() => update((b) => ({ ...b, edges: b.edges.filter((e) => e.id !== edgeId || e.className !== LEAVING) })), LEAVE_MS)
+      window.setTimeout(
+        () =>
+          update((b) => {
+            const gone = b.edges.filter((e) => e.id === edgeId && e.className === LEAVING)
+            return { ...b, edges: b.edges.filter((e) => !gone.includes(e)), nodes: unlinkWebs(b.nodes, gone) }
+          }),
+        LEAVE_MS,
+      )
     },
     [update],
   )
@@ -2706,7 +2801,7 @@ function BoardScreen() {
       setNote,
       setCaption,
       setWeb,
-      openPreview: (cardId: string, url: string) => void openPreview(cardId, url),
+      openPreview: (cardId: string, url: string, follow?: boolean) => void openPreview(cardId, url, { follow }),
       openFile,
       restart: (id) => void restart(id),
       resume: (id) => void restart(id, true),
@@ -3819,7 +3914,7 @@ function BoardScreen() {
           if (problem) throw new Refused(problem)
           // A page on its own computer (its dev server): a tab of its preview card (T-200).
           if (isLoopback(url)) {
-            const shown = openPreview(caller.id, url, text('name', 40))
+            const shown = openPreview(caller.id, url, { name: text('name', 40) })
             if (!shown) throw new Refused(`${url} did not open`)
             addToThread({ kind: 'command', who: caller.data.name, text: `veb: ${url}` })
             return `Showing ${shortUrl(normalUrl(url) ?? url)} in «${shown.web.data.name}» on the board, tab ${shown.tab + 1}; your other local pages open there as tabs too.`

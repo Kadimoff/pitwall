@@ -260,6 +260,15 @@ Terminal çıxışında dev server ünvanı görünəndə (`npm run dev`: `Local
 - Agentin `open_web` alətində localhost ünvanı da çağıranın önizləmə kartına tab kimi düşür.
 - Server rejimində düymə yalnız **öz** terminalında görünür, çünki `localhost` terminalın işlədiyi kompüterdir. Səhifə yalnız brauzer də həmin kompüterdə açıqdırsa görünür.
 
+**Veb kartı terminala bağlamaq (T-202).** Veb kartın tutacaqları xətt qəbul edir. Terminaldan veb karta (və ya əksinə) xətt çəkiləndə, yaxud xətt kartın üstünə buraxılanda, kart həmin terminalın önizləmə kartı olur (`orch.from`).
+- Terminalın çıxışda yazdığı son localhost ünvanı dərhal kartda açılır. Ünvan hələ yoxdursa, kart dev server-in işə düşməsini gözləyir.
+- Bağlı terminal sonra yeni ünvan yazanda kartda **özü** yeni tab açılır. Açıq olan ünvan təkrar açılmır, kamera tərpənmir.
+- Yalnız canlı çıxış belə sayılır. Səhifə açılanda yenidən oxunan köhnə çıxış tab açmır.
+- Bir kart bir terminala bağlanır, bir terminalın da bir önizləmə kartı olur. Yeni xətt köhnəsini əvəz edir.
+- Kartın başlığında terminalın adı çipdə görünür. Xətt silinəndə `from` da silinir.
+- T-200-ün düymə ilə yaratdığı kart da terminala xətlə bağlı yaranır.
+- Server rejimində başqasının terminalına bağlamaq rədd edilir, çünki onun localhost-u sənin brauzerində açılmır.
+
 
 
 - Hər uzaq sessiyaya ayrıca token verilir: `pitwall_s_<32 bayt hex>`. Server bu xəritəni yaddaşda saxlayır: token → `{member, agent, sid, roles}`. Sessiya bitəndə (`Stop`) token silinir.
