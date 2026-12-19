@@ -124,6 +124,7 @@ import { OrchMark, TopBar } from './components/TopBar'
 import { WireEdge } from './components/WireEdge'
 import { signature as taskSignature } from './tasks'
 import { setBoardZoom } from './zoomFix'
+import { useBoardGestures } from './boardGestures'
 import { L, lang } from './i18n'
 import { useNewVersion } from './fresh'
 import { RunnerBehind } from './components/RunnerBehind'
@@ -303,6 +304,11 @@ export function App() {
     </ReactFlowProvider>
   )
 }
+
+/** How far the board zooms out and in. */
+const BOARD_ZOOM = { min: 0.15, max: 2 } as const
+/** The board's zoom as it changes, for the terminals' mouse and the wire dots. */
+const showZoom = (viewport: { zoom: number }) => setBoardZoom(viewport.zoom)
 
 function BoardScreen() {
   const flow = useReactFlow<BoardNode, Wire>()
@@ -1689,6 +1695,16 @@ function BoardScreen() {
 
   // The connection radius is in board units: keep it about 40 screen pixels at any zoom.
   const [radiusZoom, setRadiusZoom] = useState(1)
+  // A pinch over a card zooms the board, not the page; three fingers on a touch screen too (T-194).
+  const canvasRef = useRef<HTMLElement>(null)
+  const settleView = useCallback(
+    (viewport: Viewport) => {
+      keepViewport(viewport)
+      setRadiusZoom(viewport.zoom)
+    },
+    [keepViewport],
+  )
+  useBoardGestures(canvasRef, flow, BOARD_ZOOM, showZoom, settleView)
 
   /** A wire dropped on a card rather than on its dot still connects, if the pair is valid. */
   const onConnectEnd = useCallback(
@@ -3927,6 +3943,7 @@ function BoardScreen() {
           onYolo={setYolo}
         />
         <main
+          ref={canvasRef}
           className="canvas"
           onMouseMove={(event) => {
             if (placing === 'arrow') setPointer(flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }))
@@ -3988,8 +4005,8 @@ function BoardScreen() {
             defaultViewport={activeTab?.viewport}
             fitView={fitOnMount.current ?? false}
             fitViewOptions={initialFit}
-            minZoom={0.15}
-            maxZoom={2}
+            minZoom={BOARD_ZOOM.min}
+            maxZoom={BOARD_ZOOM.max}
             panOnScroll
             zoomOnScroll={false}
             zoomOnPinch
