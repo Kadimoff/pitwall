@@ -27,8 +27,24 @@ use crate::notes::{GENERAL, Notes};
 struct WriteNoteArgs {
     /// The note's title: a topic others will look for, e.g. «API qərarları», «T-012: login». At most 120 characters.
     title: String,
-    /// What to add, in Markdown.
+    /// What to add, in Markdown. `[[Another note]]` links to that note, as in Obsidian; name tasks as `T-012`.
     text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ReadNoteArgs {
+    /// The note's title (any case), as list_notes gives it.
+    title: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct LinkNotesArgs {
+    /// The note the link is written in.
+    from: String,
+    /// The note it links to.
+    to: String,
+    /// Why they belong together, in a few words. Optional.
+    why: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -44,8 +60,9 @@ your roles allow. Work on a task: claim_task, write only to its `files`, then fi
 Lead a team (planner): when the person shares a plan, propose the tasks and the agents for them and get a yes; \
 then create_task, and spawn_agent each worker with prompt «T-0XX-i götür». Decide your workers' questions and \
 permission requests yourself (read_terminal, send_message); ask_human only what the person must decide. \
-Your workspace keeps shared notes the team's agents and people read: read_notes before you start work, and \
-write_note when you finish (what you did, decided or found, and what the others should know).";
+Your workspace keeps shared notes the team's agents and people read, its brain: read_notes (or read_note for one, \
+whole) before you start work, and write_note when you finish (what you did, decided or found, and what the others \
+should know); link what belongs together with [[Note title]] in the text or link_notes.";
 
 #[derive(Clone)]
 pub(crate) struct TaskTools {
@@ -236,7 +253,7 @@ impl TaskTools {
     }
 
     #[tool(
-        description = "Add to your workspace's shared notes (an Obsidian vault the team's agents and people read): what you did, decided or found, and what the others should know. The note with this title gets a new entry under your name and the time, or is made; nothing is ever overwritten. Write one when you finish a task.",
+        description = "Add to your workspace's shared notes, its brain (an Obsidian vault the team's agents and people read): what you did, decided or found, and what the others should know. The note with this title gets a new entry under your name and the time, or is made; nothing is ever overwritten. Write one when you finish a task. Link other notes with [[Their title]] and name tasks as T-012: the board draws the brain from these.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn write_note(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<WriteNoteArgs>) -> ToolResult {
@@ -276,6 +293,45 @@ impl TaskTools {
 {}", e.note, e.at, e.author, e.text))
             .collect::<Vec<_>>()
             .join("\n\n"))
+    }
+
+    #[tool(
+        description = "Read one note of your workspace's brain, whole: every entry, the notes it links to, the notes that link to it, and the tasks it names. Follow the links to learn what the others know about a topic.",
+        annotations(read_only_hint = true)
+    )]
+    async fn read_note(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<ReadNoteArgs>) -> ToolResult {
+        let workspace = self.notes_workspace(&agent, session).await?;
+        let notes = Arc::clone(&self.notes);
+        let place = workspace.clone();
+        let note = tokio::task::spawn_blocking(move || notes.read(&place, &args.title)).await.map_err(|err| format!("internal error: {err}"))??;
+        let list = |items: &[String]| if items.is_empty() { "-".to_string() } else { items.iter().map(|t| format!("[[{t}]]")).collect::<Vec<_>>().join(", ") };
+        let mut out = format!(
+            "# {}\nLinks to: {}\nLinked from: {}\nTasks: {}\n",
+            note.title,
+            list(&note.links_out),
+            list(&note.links_in),
+            if note.tasks.is_empty() { "-".to_string() } else { note.tasks.join(", ") }
+        );
+        for entry in &note.entries {
+            out.push_str(&format!("\n## {} · {}\n{}\n", entry.at, entry.author, entry.text));
+        }
+        Ok(out)
+    }
+
+    #[tool(
+        description = "Link two notes of your workspace's brain that belong together: an entry «→ [[to]] — why» is added to the note `from`, under your name. Both notes must be written already.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn link_notes(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<LinkNotesArgs>) -> ToolResult {
+        let workspace = self.notes_workspace(&agent, session).await?;
+        let notes = Arc::clone(&self.notes);
+        let author = agent.name.clone();
+        let place = workspace.clone();
+        let (from, to) = tokio::task::spawn_blocking(move || notes.link(&place, &author, &args.from, &args.to, args.why.as_deref()))
+            .await
+            .map_err(|err| format!("internal error: {err}"))??;
+        tracing::info!(agent = %agent.name, %workspace, %from, %to, "notes linked");
+        Ok(format!("«{from}» now links to «{to}» in workspace {workspace}."))
     }
 
     #[tool(

@@ -403,9 +403,11 @@ Bir workspace-də işləyən agentlər bir-birinin nə etdiyini və nə qərar v
 - **MCP alətləri** (bütün rollar):
   - `write_note {title, text}`: başlıqlı qeydə agentin adı və vaxtla yazı əlavə edir; qeyd yoxdursa yaradır;
   - `read_notes {query?, limit?}`: ən yeni yazılar əvvəldə gəlir, `query` başlıqda, mətndə və müəllifdə axtarır;
-  - `list_notes`: qeydlər və hər birində neçə yazı olduğu.
+  - `list_notes`: qeydlər və hər birində neçə yazı olduğu;
+  - `read_note {title}` (T-205): bir qeydi bütöv oxuyur. Bütün yazılarla yanaşı onun keçid verdiyi qeydləri, ona keçid verən qeydləri və adını çəkdiyi tapşırıqları da qaytarır;
+  - `link_notes {from, to, why?}` (T-205): `from` qeydinə «→ [[to]] — why» yazısı əlavə edir. Hər iki qeyd artıq yazılmış olmalıdır, belə ki səhv yazılmış başlıq boş qeyd yaratmır.
 
-  MCP təlimatında (`instructions`) qayda var: «işə başlamazdan əvvəl `read_notes`, bitirəndə `write_note`».
+  MCP təlimatında (`instructions`) qayda var: «işə başlamazdan əvvəl `read_notes` (bir qeyd üçün `read_note`), bitirəndə `write_note`, bir-birinə aid olanı `[[Başlıq]]` və ya `link_notes` ilə bağla».
 - **Agentin workspace-i** onun kartının tabıdır. Server rejimində server bunu lövhə faylından terminal sessiyasına görə özü tapır, səhifənin açıq olması lazım deyil. Yerli rejimdə soruşduğu səhifədir. Kartı olmayan agentə səbəbi deyilir. `pitwall mcp` (stdio, lövhəsiz) `umumi` qovluğuna yazır.
 - **Lövhədə.** Sağ alət panelində «Qeydlər» düyməsi aktiv workspace-in qeydlərini açır:
   - lent 3 saniyədən bir yenilənir;
@@ -413,6 +415,17 @@ Bir workspace-də işləyən agentlər bir-birinin nə etdiyini və nə qərar v
   - insan yazısını formadan əlavə edir (Ctrl+Enter), müəllif kimi onun adı yazılır.
 
   API: `GET /api/notes?workspace=&query=` və `POST /api/notes {workspace, title, text}`. Workspace-in üzvü olmayan `403` alır. Root və adminlər hamısını görür.
+- **Beyin (T-205).** Qeydlər paneli iki görünüşə malikdir: «Siyahı» və «Beyin».
+  - «Beyin» qeydləri Obsidian-dakı kimi qraf şəklində göstərir. Düyünlər bunlardır: qeydlər, qeydlərin adını çəkdiyi tapşırıqlar (`T-012`), yazanlar və keçid verilib, hələ yazılmamış qeydlər. Xətlər bunlardır: `[[ ]]` keçidi, tapşırıq və müəllif.
+  - Ən çox bağlantısı olan qeyd ən böyük görünür. Üstünə gələndə qonşuları işıqlanır, qalanları sönükləşir. Axtarış sözü uyğun düyünləri seçir.
+  - Təkər yaxınlaşdırır, boş yeri sürükləmək qrafı tərpədir, iki klik əvvəlki görünüşə qaytarır.
+  - Kliklər:
+    - qeydə klik onun yazılarını açır;
+    - tapşırığa və ya yazana klik onu xatırladan yazıları axtarır;
+    - hələ yazılmamış qeydə klik yazı formasını həmin başlıqla açır.
+  - Düzüm hər dəfə eynidir: yeni heç nə gətirməyən yenilənmə heç nəyi tərpətmir.
+  - Lentdəki `[[Başlıq]]` keçidi həmin qeydi açır.
+  - API: `GET /api/notes/graph?workspace=` → `{nodes: [{id, kind, label, entries, updated_ms, degree}], edges: [{from, to, kind}]}`. `kind` düyün üçün `note`, `task`, `author` və ya `missing`, xətt üçün `link`, `task` və ya `author` olur. İcazələr `/api/notes` ilə eynidir.
 - **Gizlilik.** `/api/docs` (Sənədlər paneli) üzvə yalnız onun olduğu workspace-lərin `Qeydlər/<ws>` qovluqlarını göstərir. Başqasının qeydini oxumaq və yazmaq `404` qaytarır.
 - **Vault zip.** `GET /api/vault.zip` vault-u Obsidian üçün zip kimi verir (paneldəki endirmə düyməsi). Ora yalnız bunlar düşür: `.md`, `.canvas`, şəkillər, PDF və `.obsidian/*.json`. Digər gizli fayllar, linklər və başqa fayllar düşmür. Üzvün görmədiyi workspace-lərin qeydləri də çıxarılır. Hədd: 5000 fayl / 64 MiB, artığına `413` qaytarılır.
 

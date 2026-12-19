@@ -9609,6 +9609,221 @@ input[data-bump] {
   width: 440px;
 }
 
+/* The brain (T-205): the notes as a graph. */
+.notes-views {
+  display: flex;
+  gap: 2px;
+  margin: 0 12px 8px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+.notes-view {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.notes-view:hover {
+  color: var(--text);
+}
+
+.notes-view.is-on {
+  background: var(--accent-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.brain {
+  --brain-note: #ff8a5c;
+  --brain-task: #e9b949;
+  --brain-author: #4fc1b0;
+  --brain-missing: #8d8d97;
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  margin: 0 10px 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%),
+    color-mix(in srgb, var(--text) 2%, transparent);
+}
+
+:root[data-theme='light'] .brain {
+  --brain-note: #e0632f;
+  --brain-task: #b58410;
+  --brain-author: #18897a;
+  --brain-missing: #8a877f;
+}
+
+.brain-svg {
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+
+.brain-svg:active {
+  cursor: grabbing;
+}
+
+.brain-edge {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  transition: opacity 0.15s ease, stroke 0.15s ease;
+}
+
+.brain-edge.is-link {
+  stroke: color-mix(in srgb, var(--brain-note) 55%, var(--line-strong));
+  stroke-width: 1.4;
+}
+
+.brain-edge.is-task {
+  stroke: color-mix(in srgb, var(--brain-task) 45%, var(--line-strong));
+  stroke-dasharray: 3 3;
+}
+
+.brain-edge.is-author {
+  opacity: 0.55;
+}
+
+.brain-edge.is-lit {
+  opacity: 1;
+  stroke-width: 2;
+}
+
+.brain-edge.is-dim {
+  opacity: 0.12;
+}
+
+.brain-node {
+  cursor: pointer;
+  outline: none;
+  transition: opacity 0.15s ease;
+}
+
+.brain-node circle {
+  fill: var(--brain-note);
+  stroke: var(--bg);
+  stroke-width: 1.5;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.brain-node.is-task circle {
+  fill: var(--brain-task);
+}
+
+.brain-node.is-author circle {
+  fill: var(--brain-author);
+}
+
+.brain-node.is-missing circle {
+  fill: transparent;
+  stroke: var(--brain-missing);
+  stroke-dasharray: 2 2;
+}
+
+.brain-node.is-hover circle,
+.brain-node:focus-visible circle {
+  transform: scale(1.18);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--brain-note) 60%, transparent));
+}
+
+.brain-node.is-found circle {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+.brain-node.is-dim {
+  opacity: 0.22;
+}
+
+.brain-label {
+  fill: var(--text);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.brain-node.is-author .brain-label,
+.brain-node.is-missing .brain-label {
+  fill: var(--muted);
+}
+
+.brain-empty {
+  margin: 0;
+  padding: 28px 22px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.brain-legend {
+  position: absolute;
+  bottom: 8px;
+  left: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 10.5px;
+  pointer-events: none;
+}
+
+.brain-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.brain-key i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brain-note);
+}
+
+.brain-key.is-task i {
+  background: var(--brain-task);
+}
+
+.brain-key.is-author i {
+  background: var(--brain-author);
+}
+
+.brain-key.is-missing i {
+  background: transparent;
+  border: 1px dashed var(--brain-missing);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brain-edge,
+  .brain-node,
+  .brain-node circle,
+  .notes-view {
+    transition: none;
+  }
+}
+
 .notes-hint {
   margin: 0 12px 8px;
   color: var(--muted);

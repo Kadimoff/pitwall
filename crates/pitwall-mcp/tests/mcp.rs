@@ -239,9 +239,11 @@ async fn agents_see_only_the_tools_of_their_roles() {
         "card_changes",
         "create_task",
         "get_task",
+        "link_notes",
         "list_notes",
         "list_tasks",
         "open_web",
+        "read_note",
         "read_notes",
         "read_terminal",
         "send_message",
@@ -263,9 +265,11 @@ async fn agents_see_only_the_tools_of_their_roles() {
                 "claim_task",
                 "finish_task",
                 "get_task",
+                "link_notes",
                 "list_notes",
                 "list_tasks",
                 "open_web",
+                "read_note",
                 "read_notes",
                 "send_message",
                 "write_note",
@@ -278,8 +282,10 @@ async fn agents_see_only_the_tools_of_their_roles() {
                 "board_status",
                 "card_changes",
                 "get_task",
+                "link_notes",
                 "list_notes",
                 "list_tasks",
+                "read_note",
                 "read_notes",
                 "read_terminal",
                 "review_task",
@@ -554,6 +560,19 @@ async fn notes_are_added_to_and_stay_in_their_workspace() {
     assert_eq!(missing, "No note in workspace ws-a-1 holds «yalnız B».");
     assert_eq!(worker_a.ok("list_notes", json!({})).await, "API qərarları (2 entries)");
     assert_eq!(worker_b.ok("list_notes", json!({})).await, "Gizli (1 entry)");
+
+    // The brain (T-205): one note whole, with its links; a link written by a tool.
+    lead_a.ok("write_note", json!({"title": "Dizayn", "text": "Xəta rəngi qırmızı. T-012 bunu göstərir."})).await;
+    let linked = worker_a.ok("link_notes", json!({"from": "api qərarları", "to": "Dizayn", "why": "409 xətası necə görünür"})).await;
+    assert_eq!(linked, "«API qərarları» now links to «Dizayn» in workspace ws-a-1.");
+    let whole = worker_a.ok("read_note", json!({"title": "dizayn"})).await;
+    assert!(whole.starts_with("# Dizayn\nLinks to: -\nLinked from: [[API qərarları]]\nTasks: T-012\n"), "{whole}");
+    let api = worker_a.ok("read_note", json!({"title": "API qərarları"})).await;
+    assert!(api.contains("Links to: [[Dizayn]]") && api.contains("→ [[Dizayn]] — 409 xətası necə görünür") && api.contains("Klon 10"), "{api}");
+    let elsewhere = worker_b.refused("read_note", json!({"title": "Dizayn"})).await;
+    assert!(elsewhere.contains("No note «Dizayn» in workspace ws-b-1"), "{elsewhere}");
+    let typo = worker_a.refused("link_notes", json!({"from": "Dizayn", "to": "Yoxdur"})).await;
+    assert!(typo.contains("No note «Yoxdur»"), "{typo}");
 
     // Off the board, or with nothing to write, it says why.
     let off = board.connect(AGY).await;

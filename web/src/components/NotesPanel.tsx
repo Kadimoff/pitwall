@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, NotebookPen, Send, X } from 'lucide-react'
+import { Download, List, NotebookPen, Send, Waypoints, X } from 'lucide-react'
 import { api, describe, type NoteEntry, type NoteInfo } from '../api'
+import type { Brain, BrainNode } from '../brain'
+import { BrainGraph } from './BrainGraph'
 import { NoteView } from '../markdown'
 import { L } from '../i18n'
 import { usePanelWidth } from './PanelResize'
@@ -40,9 +42,25 @@ export function NotesPanel({ workspace, name, onClose }: { workspace: string; na
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<{ text: string; ok: boolean } | null>(null)
+  // The brain (T-205): the notes as a graph, or as the feed.
+  const [view, setView] = useState<'feed' | 'graph'>(() => (window.localStorage.getItem('pitwall.notesView') === 'graph' ? 'graph' : 'feed'))
+  const [brain, setBrain] = useState<Brain | null>(null)
+  useEffect(() => window.localStorage.setItem('pitwall.notesView', view), [view])
   const asked = useRef(0)
+  const askedBrain = useRef(0)
 
   const load = useCallback(() => {
+    if (view === 'graph') {
+      const ask = ++askedBrain.current
+      api.notesGraph(workspace).then(
+        (got) => {
+          if (ask === askedBrain.current) setBrain({ nodes: got.nodes, edges: got.edges })
+        },
+        (err: unknown) => {
+          if (ask === askedBrain.current) setError(describe(err))
+        },
+      )
+    }
     const ask = ++asked.current
     api.notes(workspace, query.trim() || undefined).then(
       (got) => {
@@ -55,7 +73,7 @@ export function NotesPanel({ workspace, name, onClose }: { workspace: string; na
         if (ask === asked.current) setError(describe(err))
       },
     )
-  }, [workspace, query])
+  }, [workspace, query, view])
 
   useEffect(() => {
     load()
@@ -69,9 +87,28 @@ export function NotesPanel({ workspace, name, onClose }: { workspace: string; na
   useEffect(() => {
     setOnly(null)
     setStatus(null)
+    setBrain(null)
   }, [workspace])
 
   const shown = useMemo(() => (only ? entries.filter((e) => e.note === only) : entries), [entries, only])
+  const titleOf = useMemo(() => new Map((notes ?? []).map((n) => [n.title.toLowerCase(), n.title])), [notes])
+  const linkTo = (target: string) => titleOf.get(target.split(/[|#]/)[0].trim().toLowerCase())
+
+  /** A node of the brain opened: a note shows its entries; a task or a writer, the entries naming it; a note not written yet, the form to write it. */
+  const openNode = (node: BrainNode) => {
+    setView('feed')
+    if (node.kind === 'note') {
+      setQuery('')
+      setOnly(node.label)
+    } else if (node.kind === 'missing') {
+      setOnly(null)
+      setTitle(node.label)
+      window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('[data-testid=notes-new-text]')?.focus(), 0)
+    } else {
+      setOnly(null)
+      setQuery(node.label)
+    }
+  }
 
   const send = async () => {
     const t = (title.trim() || only || '').trim()
@@ -114,11 +151,21 @@ export function NotesPanel({ workspace, name, onClose }: { workspace: string; na
       </header>
       <p className="notes-hint">
         {L(
-          'Agentlər işə başlamazdan əvvəl bu qeydləri oxuyur (read_notes), bitirəndə yazır (write_note). Qeydə yalnız əlavə olunur.',
-          'Agents read these before they start (read_notes) and write when they finish (write_note). Notes are only ever added to.',
+          'Workspace-in beyni: agentlər işə başlamazdan əvvəl oxuyur (read_notes, read_note), bitirəndə yazır (write_note), [[Başlıq]] ilə qeydləri bağlayır. Qeydə yalnız əlavə olunur.',
+          "The workspace's brain: agents read it before they start (read_notes, read_note), write when they finish (write_note) and link notes with [[Title]]. Notes are only ever added to.",
         )}
       </p>
       {error && <p className="tasks-note tasks-error" data-testid="notes-error">{error}</p>}
+      <div className="notes-views" role="tablist" aria-label={L('Görünüş', 'View')}>
+        <button type="button" role="tab" aria-selected={view === 'feed'} className={`notes-view${view === 'feed' ? ' is-on' : ''}`} onClick={() => setView('feed')} data-testid="notes-view-feed">
+          <List size={13} />
+          {L('Siyahı', 'Feed')}
+        </button>
+        <button type="button" role="tab" aria-selected={view === 'graph'} className={`notes-view${view === 'graph' ? ' is-on' : ''}`} onClick={() => setView('graph')} data-testid="notes-view-graph">
+          <Waypoints size={13} />
+          {L('Beyin', 'Brain')}
+        </button>
+      </div>
       <input
         className="docs-search"
         value={query}
@@ -127,7 +174,8 @@ export function NotesPanel({ workspace, name, onClose }: { workspace: string; na
         aria-label={L('Qeydlərdə axtar', 'Search the notes')}
         data-testid="notes-search"
       />
-      {notes && notes.length > 0 && (
+      {view === 'graph' && (brain ? <BrainGraph brain={brain} onOpen={openNode} highlight={query} /> : <p className="tasks-note">{L('Yüklənir…', 'Loading…')}</p>)}
+      {view === 'feed' && notes && notes.length > 0 && (
         <div className="notes-titles" role="tablist" data-testid="notes-titles">
           <button type="button" role="tab" aria-selected={!only} className={`notes-title${only ? '' : ' is-on'}`} onClick={() => setOnly(null)}>
             {L('Hamısı', 'All')}
@@ -149,6 +197,7 @@ export function NotesPanel({ workspace, name, onClose }: { workspace: string; na
           ))}
         </div>
       )}
+      {view === 'feed' && (
       <ol className="notes-feed" data-testid="notes-feed">
         {notes === null && !error && <li className="tasks-note">{L('Yüklənir…', 'Loading…')}</li>}
         {notes !== null && shown.length === 0 && (
@@ -168,11 +217,19 @@ export function NotesPanel({ workspace, name, onClose }: { workspace: string; na
               <time className="notes-time" title={e.at}>{localTime(e.at)}</time>
             </div>
             <div className="notes-text">
-              <NoteView text={e.text} exists={() => false} onLink={() => {}} />
+              <NoteView
+                text={e.text}
+                exists={(target) => !!linkTo(target)}
+                onLink={(target) => {
+                  const t = linkTo(target)
+                  if (t) setOnly(t)
+                }}
+              />
             </div>
           </li>
         ))}
       </ol>
+      )}
       <form
         className="notes-form"
         onSubmit={(ev) => {

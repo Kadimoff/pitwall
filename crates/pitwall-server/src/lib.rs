@@ -429,6 +429,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/docs", get(docs_list))
         .route("/api/docs/note", get(docs_read).put(docs_write))
         .route("/api/notes", get(notes_list).post(notes_write))
+        .route("/api/notes/graph", get(notes_graph))
         .route("/api/vault.zip", get(vault_zip))
         .route("/api/desk", get(desk_poll))
         .route("/api/desk/{id}", post(desk_answer))
@@ -768,6 +769,22 @@ async fn notes_list(State(state): State<Arc<AppState>>, me: Member, Query(query)
     .await;
     match found {
         Ok(Ok((listed, entries))) => Json(json!({ "workspace": query.workspace, "notes": listed, "entries": entries })).into_response(),
+        Ok(Err(err)) => reject(StatusCode::INTERNAL_SERVER_ERROR, err),
+        Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    }
+}
+
+/// `GET /api/notes/graph?workspace=`: a workspace's brain (T-205): its
+/// notes, the tasks they name and who wrote them, and the lines between
+/// (`[[ ]]` links, task, author).
+async fn notes_graph(State(state): State<Arc<AppState>>, me: Member, Query(query): Query<NotesQuery>) -> Response {
+    let notes = match notes_for(&state, &me, &query.workspace).await {
+        Ok(notes) => notes,
+        Err(refused) => return refused,
+    };
+    let id = query.workspace.clone();
+    match tokio::task::spawn_blocking(move || notes.graph(&id)).await {
+        Ok(Ok(graph)) => Json(json!({ "workspace": query.workspace, "nodes": graph.nodes, "edges": graph.edges })).into_response(),
         Ok(Err(err)) => reject(StatusCode::INTERNAL_SERVER_ERROR, err),
         Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }

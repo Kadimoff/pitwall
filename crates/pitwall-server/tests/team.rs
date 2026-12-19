@@ -865,6 +865,18 @@ async fn a_workspaces_notes_are_its_peoples_and_the_vault_zips_without_the_other
     let empty = server.post("/api/notes", Some(&besir), json!({"workspace": "ws-besir", "title": "x", "text": " "})).await;
     assert_eq!(empty.status, 400);
 
+    // The brain (T-205): notes, the tasks they name, who wrote them; kept from Ömər too.
+    let linked = server.post("/api/notes", Some(&besir), json!({"workspace": "ws-besir", "title": "Plan", "text": "[[Layihə]] üçün T-201."})).await;
+    assert_eq!(linked.status, 201, "{}", linked.text);
+    let graph = server.get("/api/notes/graph?workspace=ws-besir", Some(&besir)).await;
+    assert_eq!(graph.status, 200, "{}", graph.text);
+    let ids: Vec<&str> = graph.body["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["author:besir", "note:Layihə.md", "note:Plan.md", "task:T-201"]);
+    let edges = graph.body["edges"].as_array().unwrap();
+    assert!(edges.iter().any(|e| e["from"] == "note:Plan.md" && e["to"] == "note:Layihə.md" && e["kind"] == "link"), "{edges:?}");
+    assert_eq!(server.get("/api/notes/graph?workspace=ws-besir", Some(&omer)).await.status, 403);
+    assert_eq!(server.get("/api/notes/graph?workspace=..%2Fetc", Some(ROOT_TOKEN)).await.status, 400);
+
     // The vault's notes list and the zip keep Bəşir's notes from Ömər, not from Bəşir or root.
     let docs = |reply: &Reply| reply.body["notes"].as_array().unwrap().iter().map(|n| n["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     let note = "Qeydlər/ws-besir/Layihə.md";

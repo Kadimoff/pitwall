@@ -1,6 +1,7 @@
 // Talks to `orch serve`: terminal sessions and the saved board (T-011), and
 // the task board, read-only (T-014).
 
+import type { Brain } from './brain'
 import { markSent, noteSent } from './output'
 import { L } from './i18n'
 
@@ -239,6 +240,7 @@ export type DocList = { notes: DocNote[]; truncated?: boolean; off?: boolean }
 export type NoteInfo = { title: string; file: string; updated_ms: number; entries: number }
 export type NoteEntry = { note: string; at: string; author: string; text: string }
 export type NotesList = { workspace: string; notes: NoteInfo[]; entries: NoteEntry[] }
+export type NotesGraph = { workspace: string } & Brain
 export type DocText = { path: string; text: string; version: string; readonly?: boolean }
 
 export type FsEntry = { name: string; dir: boolean; size?: number; secret?: boolean }
@@ -374,6 +376,8 @@ export const api = {
   notes: (workspace: string, query?: string) =>
     call<NotesList>('GET', `/api/notes?workspace=${encodeURIComponent(workspace)}${query ? `&query=${encodeURIComponent(query)}` : ''}`),
   /** Adds an entry under my name to a workspace's note, making it if new. */
+  /** A workspace's brain (T-205): its notes, the tasks they name, who wrote them, and the lines between. */
+  notesGraph: (workspace: string) => call<NotesGraph>('GET', `/api/notes/graph?workspace=${encodeURIComponent(workspace)}`),
   addNote: (workspace: string, title: string, text: string) => call<{ workspace: string; file: string }>('POST', '/api/notes', { workspace, title, text }),
   /** Keeps an image beside the board; returns the path its `file` node gives. */
   uploadImage: async (image: Blob): Promise<{ file: string }> => {

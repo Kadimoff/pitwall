@@ -72,6 +72,8 @@ pub fn tools_for(role: Role) -> &'static [&'static str] {
             "read_notes",
             "write_note",
             "list_notes",
+            "read_note",
+            "link_notes",
         ],
         Role::Reviewer => &[
             "review_task",
@@ -84,6 +86,8 @@ pub fn tools_for(role: Role) -> &'static [&'static str] {
             "read_notes",
             "write_note",
             "list_notes",
+            "read_note",
+            "link_notes",
         ],
         Role::Frontend | Role::Backend => &[
             "claim_task",
@@ -97,6 +101,8 @@ pub fn tools_for(role: Role) -> &'static [&'static str] {
             "read_notes",
             "write_note",
             "list_notes",
+            "read_note",
+            "link_notes",
         ],
     }
 }
