@@ -1149,3 +1149,37 @@ async fn a_question_asked_at_night_waits_for_the_persons_page() {
     let shown = server.post(&format!("/api/desk/{}", asks[0]["id"]), Some(&besir), json!({ "ok": true, "text": "shown" })).await;
     assert!(shown.status < 500, "{}", shown.text);
 }
+
+#[tokio::test]
+async fn a_finished_task_notes_what_its_card_changed() {
+    let server = start_with_vault().await;
+    let tasks = server.data.path().join("vault/obsidian/Tapşırıqlar");
+    std::fs::write(
+        tasks.join("T-001.md"),
+        "---\nid: T-001\ntitle: Kart\nstatus: todo\nrole: backend\nowner: \nclaimed_by: \nfiles: [\"src/**\"]\ndepends_on: []\nphase: \ncreated: 2026-12-19\nupdated: 2026-12-19\ntags: [tapşırıq]\n---\n## Tapşırıq\nKart.\n\n## Meyar\n- [ ] işləyir\n\n## Kontekst\n\n\n## Nəticə\n\n\n## Review\n\n",
+    )
+    .unwrap();
+    let besir = server.add("besir", "Bəşir").await;
+    let mut laptop = FakeRunner::connect_with(server.port(), &besir, "laptop", json!([]), &["clone", "changes"]).await;
+    let (sid, token) = server.start_on(&mut laptop, &besir, "/home/besir/app").await;
+    server.mcp_tool(&token, "claim_task", json!({ "id": "T-001" })).await.unwrap();
+
+    // On finish_task the server asks the card's runner what changed and writes it under the result.
+    let changes = json!({ "path": "/home/besir/app", "branch": "pitwall/besir/kart", "head": "abc1234",
+        "base": { "name": "main", "ahead": 1, "behind": 0 },
+        "files": [{ "path": "src/lib.rs", "status": "modified", "staged": false, "added": 3, "removed": 1 }], "files_truncated": false,
+        "commits": [{ "hash": "abc1234", "subject": "Kart hazırdır", "author": "Bəşir", "at_ms": 1 }], "commits_own": true });
+    let answer = async {
+        let ask = laptop.text().await;
+        assert_eq!(ask["ask"], json!({ "kind": "changes", "sid": sid }), "{ask}");
+        laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": changes } })).await;
+    };
+    let (_, done) = tokio::join!(answer, server.mcp_tool(&token, "finish_task", json!({ "id": "T-001", "result": "Hazırdır.", "met": [1] })));
+    assert!(done.is_ok(), "{done:?}");
+    let note = std::fs::read_to_string(tasks.join("T-001.md")).unwrap();
+    assert!(note.contains("status: review"), "{note}");
+    assert!(note.contains("## Nəticə\nHazırdır.\n\n**Kartın dəyişiklikləri**"), "{note}");
+    assert!(note.contains("- Branch `pitwall/besir/kart` (`abc1234`), `main`-dən 1 irəli, 0 geri"), "{note}");
+    assert!(note.contains("`M src/lib.rs` +3 −1") && note.contains("  - `abc1234` Kart hazırdır"), "{note}");
+    assert!(note.contains("## Review"), "the sections after Nəticə stay: {note}");
+}

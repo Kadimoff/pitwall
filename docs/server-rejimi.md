@@ -163,6 +163,10 @@ Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi i�
   - insan səhifəni açanda sual zəngin altında görünür;
   - bir üzv üçün növbədə ən çox 20 sual gözləyə bilər, artığı rədd edilir;
   - boş sual rədd edilir.
+- **Təhvil verilən tapşırıqda dəyişikliklər** (T-178). Agent `finish_task` çağıranda server onun kartının runner-indən dəyişiklikləri soruşur (`Ask::Changes`, ən çox 8 s) və nəticənin altına qısa qeyd yazır: «Kartın dəyişiklikləri».
+  - Qeyddə branch və onun main-dən irəli/geri məsafəsi, commit olunmamış fayllar (ən çox 20) və öz commit-ləri (ən çox 10) olur.
+  - Qeyd başlıqsızdır, tapşırıq qeydinin bölmələrini pozmur.
+  - Lokal rejimdə, kartsız agentdə, köhnə runner-də və ya cavab gecikəndə nəticə əvvəlki kimi qeydsiz yazılır. Səhifəyə sorğu getmir.
 
 ## 7. Runner protokolu (`/ws/runner`)
 

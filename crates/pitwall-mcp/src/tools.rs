@@ -387,10 +387,18 @@ impl TaskTools {
         description = "Hand in a task you hold: writes the result to its Nəticə section, ticks the Meyar items you met, and moves it to review.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    async fn finish_task(&self, Caller(agent): Caller, Parameters(args): Parameters<FinishTaskArgs>) -> ToolResult {
+    async fn finish_task(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<FinishTaskArgs>) -> ToolResult {
+        // What the caller's card changed goes under its result, read by the server (T-178).
+        let mut result = args.result.trim().to_string();
+        if !result.is_empty()
+            && self.holds(&agent, &args.id).await
+            && let Some(note) = self.own_changes(&agent, session).await
+        {
+            result = format!("{result}\n\n{note}");
+        }
         let vault = Arc::clone(&self.vault);
         let actor = agent.actor();
-        let task = blocking(move || vault.finish(&actor, &args.id, &args.result, &args.met)).await?;
+        let task = blocking(move || vault.finish(&actor, &args.id, &result, &args.met)).await?;
         tracing::info!(agent = %agent.name, id = %task.meta.id, "task finished");
         Ok(task.meta.line())
     }
@@ -413,6 +421,40 @@ impl TaskTools {
         Ok(task.meta.line())
     }
 }
+
+impl TaskTools {
+    /// Whether `agent` holds task `id` now, so it may finish it.
+    async fn holds(&self, agent: &Agent, id: &str) -> bool {
+        let vault = Arc::clone(&self.vault);
+        let id = id.to_string();
+        let Ok(Ok(task)) = tokio::task::spawn_blocking(move || vault.get(&id)).await else {
+            return false;
+        };
+        task.meta.status == Status::InProgress && task.meta.claimed_by.as_deref() == Some(agent.name.as_str())
+    }
+
+    /// A note of what the caller's card changed (branch, files, commits), or
+    /// `None` where the board cannot tell: local mode, no card, an old runner.
+    async fn own_changes(&self, agent: &Agent, session: Option<String>) -> Option<String> {
+        let board = self.board.as_ref()?;
+        let caller = crate::BoardCaller { agent: agent.name.clone(), session: Some(session?) };
+        match tokio::time::timeout(OWN_CHANGES_WAIT, board.call(caller, "own_changes", serde_json::json!({}))).await {
+            Ok(Ok(note)) if !note.trim().is_empty() => Some(note.trim().to_string()),
+            Ok(Ok(_)) => None,
+            Ok(Err(why)) => {
+                tracing::debug!(agent = %agent.name, %why, "no changes for the result");
+                None
+            }
+            Err(_) => {
+                tracing::info!(agent = %agent.name, "the card's changes did not come in time; the result goes without them");
+                None
+            }
+        }
+    }
+}
+
+/// How long `finish_task` waits for the card's changes before handing in without them.
+const OWN_CHANGES_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The protocol's «take your next task»: the lowest todo ID reserved for the
 /// agent, or open to one of its roles, that it can claim right now.

@@ -396,11 +396,102 @@ pub fn describe_changes(name: &str, changes: &Value) -> String {
     out
 }
 
+/// What the caller's card changed, as a note under its task's result (T-178).
+/// Lists are cut short: the note is for people and agents to read.
+pub fn changes_note(changes: &Value) -> String {
+    const FILES: usize = 20;
+    const COMMITS: usize = 10;
+    let text = |key: &str| changes.get(key).and_then(Value::as_str);
+    let mut lines = vec!["**Kartın dəyişiklikləri** (server `finish_task` anında kartın qovluğundan oxudu):".to_string()];
+    let base = changes.get("base").filter(|b| b.is_object());
+    let base_name = base.and_then(|b| b.get("name")).and_then(Value::as_str);
+    let mut branch = match (text("branch"), text("head")) {
+        (Some(branch), Some(head)) => format!("- Branch `{branch}` (`{head}`)"),
+        (Some(branch), None) => format!("- Branch `{branch}`, hələ commit yoxdur"),
+        (None, Some(head)) => format!("- Branch-siz, `{head}` üstündə"),
+        (None, None) => "- Hələ commit yoxdur".to_string(),
+    };
+    if let (Some(base), Some(name)) = (base, base_name) {
+        let count = |key: &str| base.get(key).and_then(Value::as_u64).unwrap_or(0);
+        branch += &format!(", `{name}`-dən {} irəli, {} geri", count("ahead"), count("behind"));
+    }
+    lines.push(branch);
+    let files = changes.get("files").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    if files.is_empty() {
+        lines.push("- Commit olunmamış dəyişiklik yoxdur".into());
+    } else {
+        let more = if changes.get("files_truncated").and_then(Value::as_bool) == Some(true) { "+" } else { "" };
+        let shown: Vec<String> = files
+            .iter()
+            .take(FILES)
+            .map(|file| {
+                let path = file.get("path").and_then(Value::as_str).unwrap_or("?");
+                let mark = match file.get("status").and_then(Value::as_str) {
+                    Some("added") => "A",
+                    Some("deleted") => "D",
+                    Some("renamed") => "R",
+                    Some("untracked") => "?",
+                    Some("conflict") => "!",
+                    _ => "M",
+                };
+                match (file.get("added").and_then(Value::as_u64), file.get("removed").and_then(Value::as_u64)) {
+                    (Some(added), Some(removed)) => format!("`{mark} {path}` +{added} −{removed}"),
+                    _ => format!("`{mark} {path}`"),
+                }
+            })
+            .collect();
+        let rest = files.len().saturating_sub(FILES);
+        let tail = if rest > 0 { format!(" və daha {rest}") } else { String::new() };
+        lines.push(format!("- Commit olunmamış ({}{more}): {}{tail}", files.len(), shown.join(", ")));
+    }
+    let commits = changes.get("commits").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    if !commits.is_empty() {
+        let own = changes.get("commits_own").and_then(Value::as_bool) == Some(true);
+        let head = match (own, base_name) {
+            (true, Some(base)) => format!("- Öz commit-ləri (`{base}`-dən sonra, {}):", commits.len()),
+            _ => format!("- Son commit-lər ({}):", commits.len()),
+        };
+        lines.push(head);
+        for commit in commits.iter().take(COMMITS) {
+            let field = |key: &str| commit.get(key).and_then(Value::as_str).unwrap_or("");
+            lines.push(format!("  - `{}` {}", field("hash"), field("subject")));
+        }
+    }
+    lines.join("\n")
+}
+
+impl DeskBoard {
+    /// The changes of the caller's own card, for `finish_task` (T-178): only
+    /// in server mode, from a runner new enough to tell. Never asks a page.
+    async fn own_changes(&self, caller: &BoardCaller) -> Result<String, String> {
+        let runners = self.runners.as_ref().ok_or("local mode")?;
+        let sid = caller.session.clone().ok_or("no card")?;
+        let live = self.sessions.get(&sid).ok_or("no running process")?;
+        let remote = live.remote().ok_or("not on a runner")?;
+        let conn = runners.get(&remote.runner).ok_or("its runner is not connected")?;
+        if !conn.features.iter().any(|f| f == pitwall_proto::FEATURE_CHANGES) {
+            return Err("its runner is too old to tell".into());
+        }
+        match runners.ask_within(&conn, pitwall_proto::Ask::Changes { sid }, OWN_CHANGES_WAIT).await {
+            Ok(pitwall_proto::Answer::Value { value }) => Ok(changes_note(&value)),
+            Ok(pitwall_proto::Answer::Error { message }) => Err(message),
+            Ok(pitwall_proto::Answer::Dirs { .. }) => Err("the runner answered something else".into()),
+            Err(_) => Err("the runner did not answer".into()),
+        }
+    }
+}
+
+/// How long the server waits for a card's changes when its task is handed in.
+const OWN_CHANGES_WAIT: Duration = Duration::from_secs(8);
+
 impl Board for DeskBoard {
     fn call(&self, caller: BoardCaller, tool: &'static str, args: Value) -> BoardFuture<'_> {
         Box::pin(async move {
             if tool == "card_changes" {
                 return self.card_changes(&caller, &args).await;
+            }
+            if tool == "own_changes" {
+                return self.own_changes(&caller).await;
             }
             let member = self.member_of(&caller);
             let member = member.as_deref();
@@ -505,6 +596,26 @@ mod tests {
         assert_eq!(asks[0].session.as_deref(), Some("1-1"));
         desk.desk.answer_for(member.as_deref(), asks[0].id, Ok("shown".into()));
         assert!(desk.desk.poll_for(member.as_deref(), Duration::from_millis(20)).await.is_empty(), "each is taken once");
+    }
+
+    #[test]
+    fn a_cards_changes_make_a_short_note_for_its_task() {
+        let changes = json!({ "branch": "pitwall/besir/isci-1", "head": "abc1234", "base": { "name": "main", "ahead": 2, "behind": 1 },
+            "files": [{ "path": "src/lib.rs", "status": "modified", "added": 10, "removed": 2 }, { "path": "yeni.txt", "status": "untracked" }],
+            "files_truncated": false,
+            "commits": [{ "hash": "abc1234", "subject": "Kart: lib.rs", "author": "Bəşir", "at_ms": 1 }], "commits_own": true });
+        let note = changes_note(&changes);
+        assert!(note.starts_with("**Kartın dəyişiklikləri**"), "{note}");
+        assert!(note.contains("- Branch `pitwall/besir/isci-1` (`abc1234`), `main`-dən 2 irəli, 1 geri"), "{note}");
+        assert!(note.contains("- Commit olunmamış (2): `M src/lib.rs` +10 −2, `? yeni.txt`"), "{note}");
+        assert!(note.contains("- Öz commit-ləri (`main`-dən sonra, 1):\n  - `abc1234` Kart: lib.rs"), "{note}");
+        assert!(!note.lines().any(|l| l.starts_with('#')), "no headings: they would split the task note's sections\n{note}");
+
+        let many: Vec<Value> = (0..25).map(|n| json!({ "path": format!("f{n}.rs"), "status": "modified" })).collect();
+        let note = changes_note(&json!({ "branch": "dev", "files": many, "files_truncated": true, "commits": [] }));
+        assert!(note.contains("- Branch `dev`, hələ commit yoxdur"), "{note}");
+        assert!(note.contains("(25+)") && note.contains("`M f19.rs` və daha 5") && !note.contains("f20.rs"), "{note}");
+        assert!(!note.contains("commit-lər"), "{note}");
     }
 
     #[test]
