@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, ExternalLink, GitBranch, GitPullRequest, LayoutDashboard, Link2, Lock, Plus, RefreshCw, X } from 'lucide-react'
 import { api, describe, type GithubRepo, type GithubRepoDetail, type GithubRepos, type GithubRun } from '../api'
 import { L } from '../i18n'
+import { GithubConnect } from './GithubConnect'
 import { usePanelWidth } from './PanelResize'
 
 /** How often the open panel looks at the repos it shows opened. */
 export const GITHUB_POLL_MS = 90_000
-/** Repos asked about at once: each is a few `gh` calls on root's computer. */
+/** Repos asked about at once: each is a few `gh` calls on the person's computer. */
 const AT_ONCE = 3
 
 /** «5 dəq əvvəl» for an ISO time. */
@@ -55,10 +56,10 @@ type Props = {
 }
 
 /**
- * The GitHub panel (D-022, D-023), root's only: the repos root watches, with
- * each one's CI, open pull requests and last commits; adding a repo by
- * `owner/name`; and the list of root's repos. Everything comes from `gh` on
- * root's own computer: the token never leaves it.
+ * The GitHub panel (D-023, D-025), each person's own: signing in; the repos
+ * they watch, with each one's CI, open pull requests and last commits;
+ * adding a repo by `owner/name`; and the list of their repos. Everything
+ * comes from `gh` on their own computer: the token never leaves it.
  */
 export function GithubPanel({ onClose, onLink, onPlace = null, workspace }: Props) {
   const { panelRef, style: widthStyle, handle } = usePanelWidth<HTMLElement>('pitwall.githubWidth', 460, () => 460, 'github-resize')
@@ -74,8 +75,13 @@ export function GithubPanel({ onClose, onLink, onPlace = null, workspace }: Prop
   const [filter, setFilter] = useState('')
   const [listOpen, setListOpen] = useState(false)
   const [, setTick] = useState(0)
+  const watchRef = useRef(watch)
+  watchRef.current = watch
   const alive = useRef(true)
-  useEffect(() => () => void (alive.current = false), [])
+  useEffect(() => {
+    alive.current = true
+    return () => void (alive.current = false)
+  }, [])
 
   /** Asks about `names`, a few at a time. */
   const look = useCallback(async (names: readonly string[]) => {
@@ -96,7 +102,12 @@ export function GithubPanel({ onClose, onLink, onPlace = null, workspace }: Prop
   const loadMine = useCallback(() => {
     setMineError('')
     api.githubRepos().then(
-      (got) => alive.current && setMine(got),
+      (got) => {
+        if (!alive.current) return
+        setMine(got)
+        // Freshly signed in, or nothing watched: the list is what one came for.
+        if (got.login) setListOpen((open) => open || !watchRef.current?.length)
+      },
       (err: unknown) => alive.current && setMineError(describe(err)),
     )
   }, [])
@@ -119,8 +130,6 @@ export function GithubPanel({ onClose, onLink, onPlace = null, workspace }: Prop
   // The repos shown opened are looked at again now and then; the rest on «Yenilə».
   const openRef = useRef(open)
   openRef.current = open
-  const watchRef = useRef(watch)
-  watchRef.current = watch
   useEffect(() => {
     const timer = window.setInterval(() => {
       const opened = (watchRef.current ?? []).filter((n) => openRef.current[n.toLowerCase()])
@@ -180,6 +189,8 @@ export function GithubPanel({ onClose, onLink, onPlace = null, workspace }: Prop
     return (mine?.repos ?? []).filter((r) => r.full_name && (!q || r.full_name.toLowerCase().includes(q) || (r.description ?? '').toLowerCase().includes(q)))
   }, [mine, filter])
 
+  const signedOut = !!mine && (!!mine.signed_out || !!mine.no_gh)
+
   return (
     <aside className="files github" aria-label="GitHub" data-testid="github" ref={panelRef} style={widthStyle}>
       {handle}
@@ -210,7 +221,10 @@ export function GithubPanel({ onClose, onLink, onPlace = null, workspace }: Prop
         </p>
       )}
 
+      {signedOut && <GithubConnect missing={!!mine.no_gh} os={mine.os} onDone={refresh} />}
+
       <form
+        hidden={signedOut}
         className="gh-add"
         onSubmit={(event) => {
           event.preventDefault()
@@ -236,7 +250,7 @@ export function GithubPanel({ onClose, onLink, onPlace = null, workspace }: Prop
         </p>
       )}
 
-      <div className="gh-scroll">
+      <div className="gh-scroll" hidden={signedOut}>
         <h3 className="gh-section">{L('İzlədiklərim', 'Watching')}</h3>
         <ol className="gh-watch" data-testid="gh-watch">
           {watch === null && !error && <li className="tasks-note">{L('Yüklənir…', 'Loading…')}</li>}

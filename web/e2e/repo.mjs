@@ -87,6 +87,8 @@ const gh = {
   missing: [],
 }
 const statusAsked = []
+// Clones asked for; the first is refused, as git would.
+const cloned = []
 const statusQueries = []
 const fsAsked = []
 const started = []
@@ -132,13 +134,20 @@ const server = createServer(async (req, res) => {
       statusQueries.push({ tab: q('tab'), repo: q('repo'), runner: q('runner'), fresh: q('fresh') })
       if (q('tab') !== 'ws') return refuse(403, 'bu workspace-i görmürsən')
       if (q('repo') === '') return json(200, status)
+      if (q('repo') === 'nervis-web' && tab().repos.find((r) => r.name === 'nervis-web')?.folders?.k4) return json(200, { ...status, path: '/home/k4/nervis-web', files: [], repo: 'kadimoff/nervis-web' })
       if (q('repo') === 'nervis-api') return refuse(409, 'k4/desk köhnədir: repo kartının git hissəsi pitwall-runner 0.1.5 tələb edir; `pitwall-runner update` et')
       return refuse(404, `bu workspace-də «${q('repo')}» üçün qovluğun yoxdur: layihə panelində onu klonla`)
+    }
+    if (path === '/api/clone' && req.method === 'POST') {
+      cloned.push(await body())
+      if (cloned.length === 1) return refuse(400, 'Repository not found · GitHub panelində «GitHub-a qoşul» düyməsini bas')
+      return json(200, { path: cloned.at(-1).path, cloned: true })
     }
     if (path === '/api/fs/list') {
       fsAsked.push(`${q('tab')}|${q('repo')}|${q('path')}`)
       if (q('tab') && q('runner') !== 'k4/desk') fsAsked.push(`runner:${q('runner')}`)
       const entries = listings[`${q('repo') ?? ''}|${q('path') ?? ''}`]
+      if (q('repo') === 'nervis-web' && tab().repos.find((r) => r.name === 'nervis-web')?.folders?.k4) return json(200, { path: q('path'), entries: [{ name: 'index.html', dir: false, size: 5 }], truncated: false })
       if (q('tab') && q('repo') && !entries) return refuse(404, `bu workspace-də «${q('repo')}» üçün qovluğun yoxdur: layihə panelində onu klonla`)
       return json(200, { path: q('path'), entries: entries ?? [], truncated: false })
     }
@@ -313,7 +322,7 @@ try {
   if (repoNodes().length !== 2) fail('a second card for the same repo is not made')
   step('both cards are kept as JSON Canvas text nodes with their repo; placing one again shows the one there')
 
-  // 5. GitHub panel: «Kanvaya qoy» links a new repo and puts its card; no folder yet offers to clone it.
+  // 5. GitHub panel: «Kanvaya qoy» links a new repo, puts its card and clones it (D-025); a failed clone says why on the card and can be tried again.
   await page.getByTestId('github-toggle').click()
   const github = page.getByTestId('github')
   await github.waitFor({ timeout: 3000 })
@@ -323,10 +332,18 @@ try {
   await web.waitFor({ timeout: 3000 })
   await web.getByTestId('repo-no-folder').waitFor({ timeout: 5000 })
   await page.getByTestId('gh-close').click()
-  await web.getByTestId('repo-clone').click()
+  await until('why it failed', async () => (await web.getByTestId('repo-clone-error').count()) === 1)
+  if (!(await web.getByTestId('repo-clone-error').innerText()).includes('GitHub-a qoşul')) fail('the card says what to do')
+  await page.screenshot({ path: join(shots, 'clone-failed.png') })
+  await web.getByTestId('repo-choose').click()
   await panel.waitFor({ timeout: 3000 })
   await panel.getByTestId('project-close').click()
-  step('«Kanvaya qoy» on Kadimoff/nervis-web links it as another repo and puts its card, which offers to clone it in the project panel')
+  await web.getByTestId('repo-clone').click()
+  await until('the folder is kept', async () => tab().repos.find((r) => r.name === 'nervis-web')?.folders?.k4 === '/home/k4/nervis-web')
+  if (cloned.length !== 2 || cloned.some((c) => c.repo !== 'git@github.com:Kadimoff/nervis-web.git' || c.path !== '/home/k4/nervis-web' || c.runner !== 'k4/desk')) fail(`clones: ${JSON.stringify(cloned)}`)
+  await page.clock.fastForward(3000)
+  await until('its git state', async () => (await web.getByTestId('repo-sync').count()) === 1)
+  step('«Kanvaya qoy» on Kadimoff/nervis-web links it, puts its card and clones it; a refused clone says why on the card, and «Klonla» there clones it to /home/k4/nervis-web and shows its git state')
 
   // 6. The main agent is wired to the nervis card: the wire is kept, board_status tells it the repo.
   await page.getByRole('button', { name: /^(Hamısını göstər|Show everything)$/ }).first().click()

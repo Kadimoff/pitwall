@@ -406,6 +406,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/github/watch", put(github::set_watched))
         .route("/api/github/repos", get(github::repos))
         .route("/api/github/repo", get(github::repo))
+        .route("/api/github/login", get(github::login_state).post(github::login))
         .route("/api/repo/status", get(repo::status))
         .route("/api/agents", get(list_agents))
         .route("/api/fs/list", get(fs_list))
@@ -1327,15 +1328,14 @@ struct NewSession {
     /// The card's name: the worktree branch is named after it.
     #[serde(default)]
     name: Option<String>,
-    /// Root's GitHub terminal (D-022): only root, only on root's own computer.
+    /// A GitHub terminal (D-022, D-025): only on the person's own computer.
     #[serde(default)]
     github: bool,
 }
 
-/// Who may open a GitHub terminal (D-022), and where: root, on a computer of
-/// root's own, where root's GitHub sign-in is.
-const GITHUB_ROOT_ONLY: &str = "GitHub terminalını yalnız root açır";
-const GITHUB_OWN_COMPUTER: &str = "GitHub terminalı yalnız root-un öz kompüterində açılır: GitHub girişi oradadır";
+/// Where a GitHub terminal opens (D-022, D-025): on a computer of the
+/// person's own, where their GitHub sign-in is.
+const GITHUB_OWN_COMPUTER: &str = "GitHub terminalı yalnız öz kompüterində açılır: GitHub girişin oradadır";
 
 async fn start_session(State(state): State<Arc<AppState>>, me: Member, Json(new): Json<NewSession>) -> Response {
     if state.team.is_some() {
@@ -1350,10 +1350,6 @@ async fn start_session(State(state): State<Arc<AppState>>, me: Member, Json(new)
         Ok(cwd) => cwd,
         Err(refused) => return refused,
     };
-    // One's own computer: the person here is root, so it is only marked (D-022).
-    if new.github && !me.is_root() {
-        return reject(StatusCode::FORBIDDEN, GITHUB_ROOT_ONLY);
-    }
     let env = terminal_env(&state, &program).await;
     let spec = Spec {
         program,
@@ -1386,9 +1382,6 @@ async fn start_on_runner(state: &AppState, me: &Member, new: NewSession) -> Resp
         },
     };
     let borrowed = conn.member != me.name;
-    if new.github && !me.is_root() {
-        return reject(StatusCode::FORBIDDEN, GITHUB_ROOT_ONLY);
-    }
     if new.github && borrowed {
         return reject(StatusCode::FORBIDDEN, GITHUB_OWN_COMPUTER);
     }

@@ -162,3 +162,12 @@ Burada qəbul edilmiş qərarlar saxlanılır. Qərar dəyişəndə köhnəsi si
 - **GitHub panelindən:** root üçün repo-nun yanında «Kanvaya qoy» düyməsi olur. O, repo-nu workspace-ə bağlayır (D-023) və onun kartını kanvaya qoyur.
 - **Runner:** git vəziyyəti üçün runner-in yeni sualı lazımdır (`repo` imkanı, runner 0.1.5). Köhnə runner-də kart fayl ağacını göstərir, git hissəsində isə «runner-i yenilə» yazır. Tag insanın icazəsi ilə qoyulur.
 - Tapşırıqlar: T-196 backend (proto, runner, server, MCP), T-197 frontend (kart, xətlər, `board_status`, `spawn_agent`, GitHub paneli). Owner claude, D-018 kimi yoxlanır və `main`-ə push edilir.
+
+### D-025 — GitHub hər üzvə açıqdır: hərə öz hesabı ilə
+- 2026-12-27 · qəbul (insan: «github loginini aktivləşdir, bağlanan hər kəs repo icazəsini asanca verə bilsin, repo-nu kanvaya əlavə etməkdəki problemi də düzəlt, platformada GitHub-a bağlanmağı sərbəst et»)
+- D-022 və D-023-dəki «yalnız root» qaydasını əvəz edir. GitHub paneli və GitHub terminalı hər üzvündür, yalnız öz kompüterində və öz girişi ilə. Root başqasının GitHub-ını soruşa bilmir.
+- **Giriş:** paneldə «GitHub-a qoşul». Üzvün runner-i `gh auth login` işlədir, panel birdəfəlik kodu göstərir. Token üzvün `gh`-ında qalır, server onu görmür (D-023-ün bu hissəsi dəyişmir). Ayrıca OAuth App qurulmur.
+- **Klon:** runner github.com repo-larını `gh` girişi ilə klonlayır. Səbəb: `git@github.com:` ünvanı SSH açarı istəyirdi; k4-ün kompüterində həmin açar yalnız `Kadimoff/ssc`-nin deploy key-idir.
+- «Kanvaya qoy» repo-nu bağlayır, kartını qoyur və klonlayır.
+- Runner 0.1.6 lazımdır. Tag insanın icazəsi ilə qoyulur.
+- Tapşırıq: T-209.

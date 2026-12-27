@@ -99,7 +99,7 @@ function unlinkWebs(nodes: BoardNode[], gone: readonly Wire[]): BoardNode[] {
 import { rebase } from './rebase'
 import { colorOf } from './people'
 import { helpsMe } from './components/MembersPanel'
-import { ProjectPanel, repoName } from './components/ProjectPanel'
+import { ProjectPanel, repoName, under } from './components/ProjectPanel'
 import { GithubPanel } from './components/GithubPanel'
 import type { Computer, LaunchRepo } from './components/SpawnPanel'
 import type { LaunchChoice as Launch } from './components/Launcher'
@@ -2955,23 +2955,6 @@ function BoardScreen() {
   // A workspace's shared project (D-020, T-167): its repo, and each person's folder for it.
   const [projectTab, setProjectTab] = useState<string | null>(null)
 
-  // What repo cards need beside the board API (D-024).
-  const repoCardApi = useMemo<RepoCardApi>(
-    () => ({
-      repoOf: (tabId, repo) => {
-        const tab = board.meta.tabs.find((t) => t.id === tabId)
-        if (!tab) return undefined
-        if (!repo) return tab.project?.repo ? { address: tab.project.repo, branch: tab.project.branch, folder: tab.folders?.[me.name] } : undefined
-        const other = tab.repos?.find((r) => r.name === repo)
-        return other ? { address: other.repo, branch: other.branch, folder: other.folders?.[me.name] } : undefined
-      },
-      pinFile: pinRepoFile,
-      openProject: (tabId) => setProjectTab(tabId),
-      // The computer new cards open on, if it is one's own: a helper lent to one has no clone of one's own (T-199).
-      runner: computer && computers.find((c) => c.id === computer)?.mine ? computer : undefined,
-    }),
-    [board.meta.tabs, me.name, pinRepoFile, computer, computers],
-  )
   const setTabProject = useCallback(
     (id: string, project: TabProject | null) =>
       update((b) => ({ ...b, meta: { ...b.meta, tabs: b.meta.tabs.map((t) => (t.id === id ? { ...t, project } : t)) } })),
@@ -2983,9 +2966,8 @@ function BoardScreen() {
       update((b) => ({ ...b, meta: { ...b.meta, tabs: b.meta.tabs.map((t) => (t.id === id ? { ...t, repos } : t)) } })),
     [update],
   )
-  // Root links a repo from the GitHub panel to the open workspace (D-023): its
+  // A repo from the GitHub panel is linked to the open workspace (D-023): its
   // project if it has none, else one of its other repos (T-190).
-  const canGithub = me.mode !== 'server' || me.role === 'root'
   /**
    * Links a GitHub repo to the open workspace: as its project if it has none,
    * else as another repo. Says which of the workspace's repos it is now
@@ -2996,7 +2978,7 @@ function BoardScreen() {
       const tab = boardRef.current.meta.tabs.find((t) => t.id === boardRef.current.meta.active)
       if (!tab) return null
       const address = `git@github.com:${fullName}.git`
-      const same = (repo?: string) => !!repo && repo.toLowerCase().replace(/\.git$/, '').endsWith(fullName.toLowerCase())
+      const same = (repo?: string) => !!repo && new RegExp(`[:/]${fullName.replace(/\./g, '\\.')}(\\.git)?/?$`, 'i').test(repo.trim())
       const linked = same(tab.project?.repo) ? '' : (tab.repos ?? []).find((r) => same(r.repo))?.name
       if (linked !== undefined) {
         if (!quiet) toast(L(`${fullName} artıq «${tab.name}» workspace-inə bağlıdır`, `${fullName} is already linked to «${tab.name}»`), 'info')
@@ -3004,7 +2986,7 @@ function BoardScreen() {
       }
       if (!tab.project?.repo) {
         setTabProject(tab.id, { repo: address })
-        toast(L(`${fullName} «${tab.name}»-in layihəsi oldu: layihə panelində qovluğunu klonla`, `${fullName} is now «${tab.name}»'s project: clone your folder in the project panel`), 'info')
+        if (!quiet) toast(L(`${fullName} «${tab.name}»-in layihəsi oldu: layihə panelində qovluğunu klonla`, `${fullName} is now «${tab.name}»'s project: clone your folder in the project panel`), 'info')
         return ''
       }
       const taken = new Set((tab.repos ?? []).map((r) => r.name.toLowerCase()))
@@ -3012,20 +2994,12 @@ function BoardScreen() {
       let name = base
       for (let i = 2; taken.has(name.toLowerCase()); i += 1) name = `${base}-${i}`
       setTabRepos(tab.id, [...(tab.repos ?? []), { name, repo: address }])
-      toast(L(`${fullName} «${tab.name}»-ə əlavə repo kimi bağlandı (${name})`, `${fullName} is linked to «${tab.name}» as another repo (${name})`), 'info')
+      if (!quiet) toast(L(`${fullName} «${tab.name}»-ə əlavə repo kimi bağlandı (${name})`, `${fullName} is linked to «${tab.name}» as another repo (${name})`), 'info')
       return name
     },
     [setTabProject, setTabRepos, toast],
   )
 
-  /** «Kanvaya qoy» in the GitHub panel (D-024): the repo is linked to the open workspace, and its card put on the board. */
-  const placeRepo = useCallback(
-    (fullName: string) => {
-      const key = linkRepo(fullName, true)
-      if (key !== null) addRepoCard(boardRef.current.meta.active, key)
-    },
-    [linkRepo, addRepoCard],
-  )
   const setTabRepoFolder = useCallback(
     (id: string, name: string, path: string | null) =>
       update((b) => ({
@@ -3063,6 +3037,80 @@ function BoardScreen() {
         },
       })),
     [update, me.name],
+  )
+
+  // Clones under way or failed, by workspace and repo, for the repo cards (D-025).
+  const [cloning, setCloning] = useState<Record<string, { busy: boolean; error?: string }>>({})
+  const cloningRef = useRef(new Set<string>())
+  /** Clones a workspace's repo to the person's own computer, under their home, and sets it as their folder (D-025). */
+  const cloneRepo = useCallback(
+    async (tabId: string, repo: string) => {
+      const key = `${tabId}|${repo}`
+      const tab = boardRef.current.meta.tabs.find((t) => t.id === tabId)
+      const wanted = repo ? tab?.repos?.find((r) => r.name === repo) : tab?.project
+      if (!wanted?.repo || cloningRef.current.has(key)) return
+      const label = repo || repoName(wanted.repo)
+      const failed = (error: string) => {
+        setCloning((now) => ({ ...now, [key]: { busy: false, error } }))
+        toast(L(`«${label}» klonlanmadı: ${error}`, `«${label}» was not cloned: ${error}`))
+      }
+      const runners = membersList.find((m) => m.name === me.name)?.runners ?? []
+      const can = runners.filter((r) => r.features?.includes('clone') && r.home)
+      const on = can.find((r) => r.id === computer) ?? can[0]
+      if (!on?.home) return failed(L('kompüterin qoşulu deyil: pitwall-runner-i işə sal', 'your computer is not connected: start pitwall-runner'))
+      cloningRef.current.add(key)
+      setCloning((now) => ({ ...now, [key]: { busy: true } }))
+      try {
+        const done = await api.clone(wanted.repo, under(on.home, label), wanted.branch, on.id)
+        if (repo) setTabRepoFolder(tabId, repo, done.path)
+        else setTabFolder(tabId, done.path)
+        setCloning(({ [key]: _done, ...rest }) => rest)
+        toast(L(`«${label}» hazırdır: ${done.path}`, `«${label}» is ready: ${done.path}`), 'info')
+      } catch (err) {
+        failed(describe(err))
+      } finally {
+        cloningRef.current.delete(key)
+      }
+    },
+    [membersList, me.name, computer, setTabFolder, setTabRepoFolder, toast],
+  )
+
+  /**
+   * «Kanvaya qoy» in the GitHub panel (D-024, D-025): the repo is linked to
+   * the open workspace, its card put on the board, and the repo cloned to
+   * the person's computer if they have no folder for it.
+   */
+  const placeRepo = useCallback(
+    (fullName: string) => {
+      const key = linkRepo(fullName, true)
+      if (key === null) return
+      const active = boardRef.current.meta.active
+      addRepoCard(active, key)
+      const tab = boardRef.current.meta.tabs.find((t) => t.id === active)
+      const mine = key ? tab?.repos?.find((r) => r.name === key)?.folders?.[me.name] : tab?.folders?.[me.name]
+      if (!mine) void cloneRepo(active, key)
+    },
+    [linkRepo, addRepoCard, cloneRepo, me.name],
+  )
+
+  // What repo cards need beside the board API (D-024).
+  const repoCardApi = useMemo<RepoCardApi>(
+    () => ({
+      repoOf: (tabId, repo) => {
+        const tab = board.meta.tabs.find((t) => t.id === tabId)
+        if (!tab) return undefined
+        if (!repo) return tab.project?.repo ? { address: tab.project.repo, branch: tab.project.branch, folder: tab.folders?.[me.name] } : undefined
+        const other = tab.repos?.find((r) => r.name === repo)
+        return other ? { address: other.repo, branch: other.branch, folder: other.folders?.[me.name] } : undefined
+      },
+      pinFile: pinRepoFile,
+      openProject: (tabId) => setProjectTab(tabId),
+      clone: (tabId, repo) => void cloneRepo(tabId, repo),
+      cloning: (tabId, repo) => cloning[`${tabId}|${repo}`],
+      // The computer new cards open on, if it is one's own: a helper lent to one has no clone of one's own (T-199).
+      runner: computer && computers.find((c) => c.id === computer)?.mine ? computer : undefined,
+    }),
+    [board.meta.tabs, me.name, pinRepoFile, computer, computers, cloneRepo, cloning],
   )
 
   const setTabMember = useCallback(
@@ -4513,14 +4561,14 @@ function BoardScreen() {
             onSide={toggleSide}
             review={review}
             tab={active}
-            github={canGithub}
+            github
           />
           {side === 'mission' && <MissionMap tab={active} onClose={closeSide} />}
           {side === 'layers' && <Layers tab={active} onClose={closeSide} />}
           {side === 'files' && <FilesPanel focus={filesFocus} onPin={pinFile} onClose={closeSide} />}
           {side === 'docs' && <DocsPanel onClose={closeSide} onPush={pushFacts} />}
           {side === 'notes' && <NotesPanel workspace={active} name={activeTab?.name ?? active} onClose={closeSide} />}
-          {side === 'github' && canGithub && (
+          {side === 'github' && (
             <GithubPanel onClose={closeSide} onLink={me.mode === 'server' ? (name) => void linkRepo(name) : null} onPlace={me.mode === 'server' ? placeRepo : null} workspace={activeTab?.name ?? active} />
           )}
           {tasksOpen && (

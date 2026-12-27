@@ -19,7 +19,7 @@ export type SessionInfo = {
   yolo?: boolean
   /** Started to continue the agent's last conversation. Older servers omit it. */
   resumed?: boolean
-  /** Root's GitHub terminal (D-022): on root's own computer, with its GitHub sign-in. Omitted when not. */
+  /** A GitHub terminal (D-022): on its owner's own computer, with their GitHub sign-in. Omitted when not. */
   github?: boolean
   /**
    * Whether its CLI has the board tools: it has talked to `/mcp` since it
@@ -258,7 +258,7 @@ export type DeskAsk = {
   args: Record<string, unknown>
 }
 
-/** A repo as the GitHub panel shows it (D-023): only these fields leave root's computer. */
+/** A repo as the GitHub panel shows it (D-023): only these fields leave the person's computer. */
 export type GithubRepo = {
   full_name: string | null
   private: boolean
@@ -269,7 +269,19 @@ export type GithubRepo = {
   pushed_at: string | null
   html_url: string | null
 }
-export type GithubRepos = { login: string | null; name: string | null; repos: GithubRepo[]; missing: string[] }
+export type GithubRepos = {
+  login: string | null
+  name: string | null
+  repos: GithubRepo[]
+  missing: string[]
+  /** Nobody is signed in to `gh` on the person's computer (D-025). */
+  signed_out?: boolean
+  /** That computer has no `gh`; `os` says which kind it is. */
+  no_gh?: boolean
+  os?: string
+}
+/** A sign-in to GitHub under way on the person's computer (D-025). */
+export type GithubLogin = { state: 'idle' | 'waiting' | 'done' | 'failed'; code?: string | null; url?: string; error?: string }
 export type GithubCommit = { sha: string; message: string; author: string; date: string | null; html_url: string | null }
 export type GithubPull = { number: number | null; title: string | null; author: string | null; branch: string | null; draft: boolean; updated_at: string | null; html_url: string | null }
 export type GithubRun = { name: string | null; status: string | null; conclusion: string | null; branch: string | null; event: string | null; created_at: string | null; html_url: string | null }
@@ -284,9 +296,11 @@ export const api = {
   /** Who wrote to someone else's terminal on `day` (UTC); root and admins (T-189). */
   audit: (day: string) => call<AuditLog>('GET', `/api/audit?day=${encodeURIComponent(day)}`),
   addMember: (name: string, display: string) => call<CreatedMember>('POST', '/api/members', { name, display }),
-  /** The GitHub panel (D-023), root's only: the watched repos, root's repos, one repo. */
+  /** The GitHub panel (D-023, D-025): the repos the person watches, their repos, one repo; and signing in. */
   github: () => call<{ watch: string[] }>('GET', '/api/github'),
   githubWatch: (watch: string[]) => call<{ watch: string[] }>('PUT', '/api/github/watch', { watch }),
+  githubLogin: () => call<GithubLogin>('POST', '/api/github/login'),
+  githubLoginState: () => call<GithubLogin>('GET', '/api/github/login'),
   githubRepos: () => call<GithubRepos>('GET', '/api/github/repos'),
   githubRepo: (name: string) => call<GithubRepoDetail>('GET', `/api/github/repo?name=${encodeURIComponent(name)}`),
   /** The person's runner clones a workspace's repo into `path`, under their home (T-167). */

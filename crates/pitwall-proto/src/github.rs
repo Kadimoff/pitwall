@@ -1,7 +1,8 @@
-//! The GitHub panel's questions (D-023): which `gh api` calls each makes,
-//! and which fields of their answers leave root's computer. The token stays
-//! in root's own `gh` login; only these GET calls are made, and the panel
-//! gets only the fields picked here.
+//! The GitHub panel's questions (D-023, D-025): which `gh api` calls each
+//! makes, and which fields of their answers leave the person's computer. The
+//! token stays in their own `gh` login; only these GET calls are made, and
+//! the panel gets only the fields picked here. Signing in is
+//! [`crate::github_login`].
 
 use std::io::Read;
 use std::path::Path;
@@ -20,6 +21,11 @@ pub enum Query {
     /// One repo (`owner/name`): itself, its last commits, its open pull
     /// requests and its last CI runs.
     Repo { repo: String },
+    /// Start `gh auth login`, or join the one under way: the code to type on
+    /// github.com (D-025).
+    Login,
+    /// How that sign-in stands.
+    LoginState,
 }
 
 /// The most repos listed.
@@ -60,7 +66,21 @@ pub fn calls(query: &Query) -> Result<Vec<Vec<String>>, String> {
                 get(format!("repos/{repo}/actions/runs?per_page={RUNS}")),
             ]
         }
+        Query::Login | Query::LoginState => return Err("a sign-in is not an API call".into()),
     })
+}
+
+/// What [`explain`] says when nobody is signed in to `gh`.
+const SIGNED_OUT: &str = "gh-da GitHub girişi yoxdur: GitHub panelində «GitHub-a qoşul» düyməsini bas";
+
+/// The answer on a computer without `gh`: the repo list says so
+/// (`no_gh`, and the computer's `os`, for the panel to say how to install it).
+pub fn without_gh(query: &Query) -> Result<Value, String> {
+    match query {
+        Query::Repos => Ok(json!({ "login": null, "name": null, "repos": [], "missing": [], "no_gh": true, "os": std::env::consts::OS })),
+        Query::LoginState => Ok(crate::github_login::state()),
+        _ => Err("bu kompüterdə gh yoxdur: GitHub CLI-ı quraşdır (cli.github.com)".into()),
+    }
 }
 
 /// The panel's answer from the calls' outputs, in the order of [`calls`].
@@ -68,7 +88,12 @@ pub fn calls(query: &Query) -> Result<Vec<Vec<String>>, String> {
 /// list empty and is named in `missing`.
 pub fn answer(query: &Query, outputs: Vec<Result<Value, String>>) -> Result<Value, String> {
     let mut outputs = outputs.into_iter();
-    let first = outputs.next().ok_or("gh did not answer")??;
+    let first = match outputs.next().ok_or("gh did not answer")? {
+        Err(why) if why == SIGNED_OUT && *query == Query::Repos => {
+            return Ok(json!({ "login": null, "name": null, "repos": [], "missing": [], "signed_out": true }));
+        }
+        first => first?,
+    };
     let rest: Vec<Result<Value, String>> = outputs.collect();
     let list = |i: usize| rest.get(i).and_then(|r| r.as_ref().ok());
     let missing = |names: &[&str]| -> Vec<String> {
@@ -94,6 +119,7 @@ pub fn answer(query: &Query, outputs: Vec<Result<Value, String>>) -> Result<Valu
                 .unwrap_or_default();
             Ok(json!({ "repo": repo(&first), "commits": commits, "pulls": pulls, "runs": runs, "missing": missing(&["commits", "pulls", "runs"]) }))
         }
+        Query::Login | Query::LoginState => Err("a sign-in is not an API call".into()),
     }
 }
 
@@ -101,7 +127,7 @@ pub fn answer(query: &Query, outputs: Vec<Result<Value, String>>) -> Result<Valu
 pub fn explain(stderr: &str) -> String {
     let lower = stderr.to_ascii_lowercase();
     if lower.contains("gh auth login") || lower.contains("not logged") || lower.contains("http 401") || lower.contains("bad credentials") {
-        "gh-da GitHub girişi yoxdur: kompüterində `gh auth login` işlət".into()
+        SIGNED_OUT.into()
     } else if lower.contains("http 404") || lower.contains("not found") {
         "GitHub bunu tapmadı: repo yoxdur və ya girişin ona çatmır".into()
     } else if lower.contains("rate limit") {
@@ -113,8 +139,13 @@ pub fn explain(stderr: &str) -> String {
 }
 
 /// Runs a query with `gh` at `program`: its calls side by side, each with
-/// [`CALL_WAIT`]. Blocking.
+/// [`CALL_WAIT`]; or a sign-in ([`crate::github_login`]). Blocking.
 pub fn run(program: &Path, query: &Query) -> Result<Value, String> {
+    match query {
+        Query::Login => return crate::github_login::start(program),
+        Query::LoginState => return Ok(crate::github_login::state()),
+        Query::Repos | Query::Repo { .. } => {}
+    }
     let calls = calls(query)?;
     let outputs: Vec<Result<Value, String>> = std::thread::scope(|scope| {
         let handles: Vec<_> = calls.iter().map(|args| scope.spawn(move || call(program, args))).collect();
@@ -315,8 +346,19 @@ mod tests {
     }
 
     #[test]
+    fn the_repo_list_says_when_nobody_is_signed_in_or_gh_is_missing() {
+        let out = || Err(explain("gh: Bad credentials (HTTP 401)"));
+        let got = answer(&Query::Repos, vec![out(), out()]).unwrap();
+        assert_eq!(got["signed_out"], true);
+        assert!(answer(&Query::Repo { repo: "a/b".into() }, vec![out()]).is_err());
+        assert_eq!(without_gh(&Query::Repos).unwrap()["no_gh"], true);
+        assert!(without_gh(&Query::Login).is_err());
+        assert!(calls(&Query::Login).is_err());
+    }
+
+    #[test]
     fn gh_failures_say_what_to_do() {
-        assert!(explain("To get started with GitHub CLI, please run:  gh auth login").contains("gh auth login"));
+        assert!(explain("To get started with GitHub CLI, please run:  gh auth login").contains("GitHub-a qoşul"));
         assert!(explain("gh: Not Found (HTTP 404)").contains("tapmadı"));
         assert!(explain("API rate limit exceeded").contains("həddi"));
         assert_eq!(explain("\n  something odd\n"), "gh: something odd");

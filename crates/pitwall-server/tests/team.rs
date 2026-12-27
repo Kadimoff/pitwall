@@ -1521,22 +1521,17 @@ async fn what_is_done_to_someone_elses_terminal_is_written_down_but_never_what_w
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_root_opens_a_github_terminal_and_only_on_roots_own_computer() {
+async fn a_github_terminal_opens_only_on_the_persons_own_computer() {
     let first = start_with_vault().await;
     first.board(ROOT_TOKEN).await;
     let besir = first.add("besir", "Bəşir").await;
-    let omer = first.add("omer", "Ömər").await;
-    assert_eq!(first.post("/api/members/omer/admin", Some(ROOT_TOKEN), json!({ "minutes": 10 })).await.status, 200);
     let github = |cwd: &str| json!({ "agent": "shell", "cwd": cwd, "github": true });
 
-    // A member and an admin are refused, before anything reaches their runner.
+    // A member opens one on their own computer, with their own sign-in (D-025).
     let mut laptop = FakeRunner::connect(first.port(), &besir, "laptop", json!([])).await;
-    let mut pc = FakeRunner::connect(first.port(), &omer, "pc", json!([])).await;
-    let refused = first.post("/api/sessions", Some(&besir), github("/home/besir")).await;
-    assert_eq!(refused.status, 403, "{}", refused.text);
-    assert!(refused.text.contains("yalnız root"), "{}", refused.text);
-    assert_eq!(first.post("/api/sessions", Some(&omer), github("/home/omer")).await.status, 403, "an admin is not root");
-    assert!(laptop.quiet().await && pc.quiet().await, "no Start was sent");
+    let (_, reply) = tokio::join!(laptop.take_start(), first.post("/api/sessions", Some(&besir), github("/home/besir")));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    assert_eq!(reply.body["github"], true, "{}", reply.text);
 
     // Root on Bəşir's helper computer: refused, root's GitHub sign-in is not there.
     let origin = [("origin", ORIGIN)];
@@ -1563,7 +1558,7 @@ async fn only_root_opens_a_github_terminal_and_only_on_roots_own_computer() {
     assert!(plain.get("github").is_none(), "{plain}");
 
     // The server restarts: root's runner lists the terminal again and it is still the GitHub one.
-    drop((laptop, pc, desk));
+    drop((laptop, desk));
     let server = first.again().await;
     let held_shell = json!({ "sid": sid, "agent": "shell", "pid": 77, "cols": 80, "rows": 24, "started_ms": 1_000, "exited": false, "code": null, "token": "" });
     let mut desk = FakeRunner::connect(server.port(), ROOT_TOKEN, "desk", json!([held_shell, held(&other, "")])).await;
@@ -1574,23 +1569,26 @@ async fn only_root_opens_a_github_terminal_and_only_on_roots_own_computer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_github_panel_is_roots_and_asks_roots_runner_that_has_gh() {
+async fn the_github_panel_asks_each_persons_own_runner_and_keeps_their_own_list() {
     let server = start_with_vault().await;
     server.board(ROOT_TOKEN).await;
     let besir = server.add("besir", "Bəşir").await;
-    let omer = server.add("omer", "Ömər").await;
-    assert_eq!(server.post("/api/members/omer/admin", Some(ROOT_TOKEN), json!({ "minutes": 10 })).await.status, 200);
     let origin = [("origin", ORIGIN)];
+    assert_eq!(server.get("/api/github", None).await.status, 401);
+    assert_eq!(server.get("/api/github/login", None).await.status, 401);
 
-    // Only root: a member and an admin are refused, and none of it reaches a runner.
-    let mut laptop = FakeRunner::connect_with(server.port(), &besir, "laptop", json!([]), &["clone", "changes", "github"]).await;
-    for who in [&besir, &omer] {
-        assert_eq!(server.get("/api/github", Some(who)).await.status, 403);
-        assert_eq!(server.get("/api/github/repos", Some(who)).await.status, 403);
-        assert_eq!(server.get("/api/github/repo?name=a/b", Some(who)).await.status, 403);
-        assert_eq!(server.send("PUT", "/api/github/watch", Some(who), Some(json!({ "watch": [] })), &origin).await.status, 403);
+    // A member signs in on their own computer, though it has no gh login yet (D-025).
+    let mut laptop = FakeRunner::connect_with(server.port(), &besir, "laptop", json!([]), &["clone", "changes", "github_login"]).await;
+    let waiting = json!({ "state": "waiting", "code": "AB12-9XYZ", "url": "https://github.com/login/device" });
+    for (method, q) in [("POST", "login"), ("GET", "login_state")] {
+        let answer = async {
+            let ask = laptop.text().await;
+            assert_eq!(ask["ask"], json!({ "kind": "github", "query": { "q": q } }), "{ask}");
+            laptop.say(json!({ "t": "answer", "req": ask["req"], "answer": { "kind": "value", "value": waiting } })).await;
+        };
+        let (reply, ()) = tokio::join!(server.send(method, "/api/github/login", Some(&besir), None, &origin), answer);
+        assert_eq!((reply.status, reply.body), (200, waiting.clone()));
     }
-    assert!(laptop.quiet().await, "a member's runner is never asked");
 
     // No runner of root's: 409. A runner without gh (or too old): 409 that says what to do.
     assert_eq!(server.get("/api/github", Some(ROOT_TOKEN)).await.body, json!({ "watch": [] }));
@@ -1598,7 +1596,10 @@ async fn the_github_panel_is_roots_and_asks_roots_runner_that_has_gh() {
     let old = FakeRunner::connect_with(server.port(), ROOT_TOKEN, "old", json!([]), &["clone", "changes"]).await;
     let refused = server.get("/api/github/repos", Some(ROOT_TOKEN)).await;
     assert_eq!(refused.status, 409, "{}", refused.text);
-    assert!(refused.text.contains("gh") && refused.text.contains("k4/old"), "{}", refused.text);
+    assert!(refused.text.contains("0.1.6") && refused.text.contains("k4/old"), "{}", refused.text);
+    // Nor does root reach a member's computer by naming it.
+    assert_eq!(server.get("/api/github/repos?runner=besir/laptop", Some(ROOT_TOKEN)).await.status, 409);
+    assert!(laptop.quiet().await, "a member's runner answers only the member");
 
     // Root's runner with gh is picked over the newer one without it; the answer passes through.
     let mut desk = FakeRunner::connect_with(server.port(), ROOT_TOKEN, "desk", json!([]), &["clone", "changes", "github"]).await;
@@ -1632,7 +1633,13 @@ async fn the_github_panel_is_roots_and_asks_roots_runner_that_has_gh() {
     let saved = server.send("PUT", "/api/github/watch", Some(ROOT_TOKEN), Some(json!({ "watch": ["Kadimoff/pitwall", "kadimoff/PITWALL", "Kadimoff/nervis"] })), &origin).await;
     assert_eq!(saved.status, 200, "{}", saved.text);
     assert_eq!(saved.body, json!({ "watch": ["Kadimoff/pitwall", "Kadimoff/nervis"] }));
+    // A sign-in needs a runner that knows how.
+    assert_eq!(server.send("POST", "/api/github/login", Some(ROOT_TOKEN), None, &origin).await.status, 409);
+    // Bəşir's own list is beside root's; neither changes the other.
+    assert_eq!(server.get("/api/github", Some(&besir)).await.body, json!({ "watch": [] }));
+    assert_eq!(server.send("PUT", "/api/github/watch", Some(&besir), Some(json!({ "watch": ["besir/app"] })), &origin).await.status, 200);
     let again = server.again().await;
+    assert_eq!(again.get("/api/github", Some(&besir)).await.body, json!({ "watch": ["besir/app"] }));
     assert_eq!(again.get("/api/github", Some(ROOT_TOKEN)).await.body, json!({ "watch": ["Kadimoff/pitwall", "Kadimoff/nervis"] }));
     drop((old, laptop));
 }

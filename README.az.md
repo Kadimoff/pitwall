@@ -225,9 +225,9 @@ Komanda nə alır:
   açır, kart yenə onun öz kartı sayılır.
 - **Bir layihə, hər kəsin öz klonu.** Workspace öz repo-larını bilir. Hər üzv onları bir kliklə öz
   qovluğuna klonlayır, yeni kartlar orada, öz worktree-sində açılır.
-- **GitHub root-da qalır.** Root-un GitHub terminalı root-un kompüterində işləyir və başqasına
-  verilə bilər. GitHub paneli (izlənən repo-lar, CI, PR-lar, commit-lər) root-un öz `gh` girişi ilə
-  oxuyur, token serverə getmir.
+- **Hərənin öz GitHub-ı.** Hər üzv GitHub hesabını lövhədən birdəfəlik kodla qoşur, öz repo-larını,
+  CI və PR-ları görür, repo-nu bir kliklə kanvaya qoyub klonlayır; SSH açarı lazım deyil. Giriş onun
+  kompüterindəki `gh`-da qalır, token serverə getmir.
 - **Review-da son söz.** Komanda serverində agentin təsdiqi tapşırığı yalnız «yoxlanıb» kimi
   işarələyir. Done-a root və ya admin keçirir.
 - Səhifə yeni versiya deploy olunanda və runner-in serverdən köhnə olanda bunu özü deyir.
@@ -325,7 +325,7 @@ və ya «review-ları yoxla» demək kifayətdir.
 - Üzv yalnız öz workspace-lərini görür və yalnız öz terminallarına yazır, sahib icazə verməyibsə.
   Root agent terminallarına yazır, kiminsə shell-inə yazmır. Başqasının terminalına hər yazı audit
   jurnalına düşür.
-- Agentin mühitindəki sirlər üzvün kompüterində qalır, GitHub tokeni root-un öz `gh`-ında.
+- Agentin mühitindəki sirlər üzvün kompüterində qalır, hər üzvün GitHub tokeni öz `gh`-ında.
 
 **Hər iki rejim**
 - Fayl ağacı, repo kartları və qeydlər sirr kimi görünən faylları (`.env`, açarlar, tokenlər)

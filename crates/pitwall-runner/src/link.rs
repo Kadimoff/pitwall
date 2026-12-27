@@ -358,9 +358,9 @@ async fn handle(message: ToRunner, local: &Local, terms: &Arc<Terms>, out: &mpsc
                 }
                 _ => None,
             };
-            // The GitHub panel's `gh`, with root's own login (D-023).
+            // `gh`, with the member's own login: the GitHub panel (D-023), and clones from github.com (D-025).
             let gh = match ask {
-                pitwall_proto::Ask::Github { .. } => local.lookup.find("gh"),
+                pitwall_proto::Ask::Github { .. } | pitwall_proto::Ask::Clone { .. } => local.lookup.find("gh"),
                 _ => None,
             };
             // A terminal's folder, for what it changed.
@@ -370,14 +370,17 @@ async fn handle(message: ToRunner, local: &Local, terms: &Arc<Terms>, out: &mpsc
             };
             tokio::spawn(async move {
                 let answer = tokio::task::spawn_blocking(move || match (&ask, git) {
-                    (pitwall_proto::Ask::Github { query }, _) => match gh {
-                        Some(gh) => match pitwall_proto::github::run(&gh, query) {
+                    (pitwall_proto::Ask::Github { query }, _) => {
+                        let said = match gh {
+                            Some(gh) => pitwall_proto::github::run(&gh, query),
+                            None => pitwall_proto::github::without_gh(query),
+                        };
+                        match said {
                             Ok(value) => pitwall_proto::Answer::Value { value },
                             Err(message) => pitwall_proto::Answer::Error { message },
-                        },
-                        None => pitwall_proto::Answer::Error { message: NO_GH.into() },
-                    },
-                    (pitwall_proto::Ask::Clone { repo, branch, path }, Some(git)) => crate::clone::answer(git, repo, branch.as_deref(), path, home.as_deref()),
+                        }
+                    }
+                    (pitwall_proto::Ask::Clone { repo, branch, path }, Some(git)) => crate::clone::answer(git, gh.as_deref(), repo, branch.as_deref(), path, home.as_deref()),
                     (pitwall_proto::Ask::Repo { root }, Some(git)) => crate::repo::answer(git, root),
                     (pitwall_proto::Ask::Changes { sid }, Some(git)) => match folder {
                         Some(folder) => crate::changes::answer(git, &folder),
@@ -394,14 +397,12 @@ async fn handle(message: ToRunner, local: &Local, terms: &Arc<Terms>, out: &mpsc
     None
 }
 
-/// Why the GitHub panel has nothing from this computer.
-const NO_GH: &str = "bu kompüterdə gh yoxdur: GitHub CLI-ı quraşdır və `gh auth login` işlət";
-
 /// What this runner answers besides terminals: a clone, a card's changes,
-/// a repo card's git state (D-024), and the GitHub panel when this computer
-/// has `gh` (D-023).
+/// a repo card's git state (D-024), the GitHub sign-in (D-025), and the
+/// GitHub panel when this computer has `gh` (D-023).
 fn features(lookup: &crate::agents::Lookup) -> Vec<String> {
-    let mut features = vec![pitwall_proto::FEATURE_CLONE.to_string(), pitwall_proto::FEATURE_CHANGES.to_string(), pitwall_proto::FEATURE_REPO.to_string()];
+    let mut features: Vec<String> =
+        [pitwall_proto::FEATURE_CLONE, pitwall_proto::FEATURE_CHANGES, pitwall_proto::FEATURE_REPO, pitwall_proto::FEATURE_GITHUB_LOGIN].map(String::from).into();
     if lookup.find("gh").is_some() {
         features.push(pitwall_proto::FEATURE_GITHUB.into());
     }

@@ -151,20 +151,28 @@ Hər iki halda giriş üzv tokeni ilə olur, Tailscale əlavə bir divar kimi i�
 
 ### 6b. GitHub terminalı (D-022, T-192)
 
-GitHub-a çıxış root-undur. Push edən və Coolify-ı (o `main`-dən qurur) işə salan root-un GitHub girişidir. Bu giriş root-un öz kompüterindədir: SSH açarları və ya `gh auth login`. Server bu girişi heç vaxt görmür.
+Hər üzv GitHub terminalını öz kompüterində, öz GitHub girişi ilə açır (D-025; əvvəl yalnız root açırdı). Giriş üzvün kompüterindədir: `gh` və ya SSH açarları. Server onu heç vaxt görmür.
 
-- Root başladıcıda (agent loqosunun üstündə dayan və ya sağ klik) **GitHub** qutusunu seçir və kartı açır. Agent istənilən ola bilər: shell, claude, codex …
-- `POST /api/sessions {github: true}`: server bunu yalnız root-dan qəbul edir. Üzv və admin `403` alır («GitHub terminalını yalnız root açır»). Root başqasının köməkçi kompüterini seçibsə, yenə `403` olur, çünki onun GitHub girişi orada yoxdur. Başladıcı GitHub seçiləndə köməkçi kompüterləri siyahıdan çıxarır.
+- Başladıcıda (agent loqosunun üstündə dayan və ya sağ klik) **GitHub** qutusunu seçir və kartı açır. Agent istənilən ola bilər: shell, claude, codex …
+- `POST /api/sessions {github: true}`: başqasının köməkçi kompüteri seçilibsə, cavab `403` olur, çünki adamın GitHub girişi orada yoxdur. Başladıcı GitHub seçiləndə köməkçi kompüterləri siyahıdan çıxarır.
 - GitHub kartı worktree-də açılmır: push checkout-un özündən gedir.
 - Sessiya `github: true` kimi işarələnir (`/api/sessions`, kartda «GitHub» nişanı). İşarə `team.json`-un `sessions` qeydində saxlanılır (`"github": true`). Server restart olanda runner terminalı geri qaytarır və işarə qalır. Runner terminalı özü GitHub kartına çevirə bilmir: işarə yalnız serverin qeydindən gəlir.
 - Kartda `orch.github` saxlanılır: «yenidən başlat» kartı yenə GitHub terminalı kimi açır. Kopyalanıb yapışdırılan kart isə adi terminal olur.
-- **Başqasına vermək.** Root kartın açar menyusundan (§6, `grants`) üzvü işarələyir. Üzv root-un terminalına yazır, açar və token onun kompüterinə getmir. Menyu xəbərdarlıq edir: «icazə verdiyin adam sənin GitHub girişinlə push edə bilər». Hər yazı audit jurnalına düşür (D-021), icazəni root istədiyi vaxt geri alır.
-- Lokal rejimdə (`pitwall serve --local`) adam elə root-dur: qutu görünür və kart sadəcə işarələnir.
-- Root-un repo-larını göstərən GitHub paneli sonrakı addımdır (T-193).
+- **Başqasına vermək.** Sahib kartın açar menyusundan (§6, `grants`) üzvü işarələyir. Üzv sahibin terminalına yazır, açar və token onun kompüterinə getmir. Menyu xəbərdarlıq edir: «icazə verdiyin adam sənin GitHub girişinlə push edə bilər». Hər yazı audit jurnalına düşür (D-021), icazəni sahib istədiyi vaxt geri alır.
+- Lokal rejimdə (`pitwall serve --local`) kart sadəcə işarələnir.
 
-### 6c. GitHub paneli (D-023, T-195)
+### 6c. GitHub paneli (D-023, D-025, T-195, T-209)
 
-Sağ alət panelindəki **GitHub** düyməsi yalnız root-a görünür. Panelin tərkibi:
+Sağ alət panelindəki **GitHub** düyməsi hər üzvə görünür. Hər kəs öz GitHub hesabını, öz repo-larını və öz izlədiyi siyahını görür.
+
+**Qoşulmaq.** Panel girişin olmadığını görəndə «GitHub-a qoşul» düyməsini göstərir:
+1. üzvün öz runner-i onun kompüterində `gh auth login --web` işlədir;
+2. paneldə birdəfəlik kod və `github.com/login/device` linki görünür;
+3. üzv kodu GitHub-da yazıb icazə verir, repo-lar paneldə özü açılır.
+
+Kod 15 dəqiqə keçərlidir. Kompüterdə `gh` yoxdursa, panel onu quraşdırma əmrini göstərir (Linux, macOS, Windows). Quraşdırandan sonra runner-i yenidən başlatmaq lazım deyil, «Yoxla» kifayətdir.
+
+Panelin tərkibi:
 - `@login` (kim girib);
 - izlənən repo-lar: hər birində son CI işinin nişanı (yaşıl, qırmızı, sarı), açıq PR sayı, son push vaxtı;
 - açılan repo-da son 3 CI işi, açıq PR-lar (müəllif, branch) və son 5 commit;
@@ -173,9 +181,9 @@ Sağ alət panelindəki **GitHub** düyməsi yalnız root-a görünür. Panelin 
 
 Açıq panel açılmış repo-lara 90 saniyədən bir yenidən baxır, qalanları «Yenilə» düyməsi yeniləyir.
 
-**Token harada qalır.** Məlumat root-un öz kompüterindəki `gh`-dan gəlir, root-un öz `gh auth login` girişi ilə. Server tokeni heç vaxt görmür. Server rejimində root-un runner-i cavab verir, lokal rejimdə server `gh`-ı özü işlədir.
-- Runner `gh` tapanda hello-da `github` imkanını bildirir (`FEATURE_GITHUB`, runner 0.1.4).
-- Server yalnız iki sabit sual verir: `Ask::Github {query: repos | repo {repo}}`. Runner yalnız `gh api --method GET` ilə sabit yolları çağırır: `user`, `user/repos`, `repos/{r}`, `repos/{r}/commits`, `repos/{r}/pulls`, `repos/{r}/actions/runs`.
+**Token harada qalır.** Məlumat üzvün öz kompüterindəki `gh`-dan gəlir, onun öz girişi ilə. Server tokeni heç vaxt görmür: ondan yalnız birdəfəlik kod keçir. Server rejimində üzvün öz runner-i cavab verir, root da başqasının runner-ini soruşa bilmir; lokal rejimdə server `gh`-ı özü işlədir.
+- Runner `gh` tapanda hello-da `github` imkanını bildirir (`FEATURE_GITHUB`, runner 0.1.4). Lövhədən girişi bacaran runner `github_login` bildirir (`FEATURE_GITHUB_LOGIN`, runner 0.1.6).
+- Server yalnız sabit suallar verir: `Ask::Github {query: repos | repo {repo} | login | login_state}`. Runner yalnız `gh api --method GET` ilə sabit yolları çağırır: `user`, `user/repos`, `repos/{r}`, `repos/{r}/commits`, `repos/{r}/pulls`, `repos/{r}/actions/runs`.
 - Repo adı əvvəlcə yoxlanır (`owner/name`). Cavabdan yalnız panelin göstərdiyi sahələr seçilir: e-poçt, icazələr, `clone_url` kimi sahələr kompüterdən çıxmır. Linklər yalnız `https://github.com/…` olur.
 - `gh` xətası adama nə etməli olduğunu deyir: giriş yoxdur → `gh auth login`; repo tapılmadı; sorğu həddi doldu.
 
@@ -184,22 +192,29 @@ Açıq panel açılmış repo-lara 90 saniyədən bir yenidən baxır, qalanlar�
 |---|---|
 | `GET /api/github` | `{watch}`: izlənən repo-lar |
 | `PUT /api/github/watch {watch}` | sıra ilə saxlayır, təkrarsız (böyük-kiçik hərf fərq etmir), ən çox 30 |
-| `GET /api/github/repos[?runner=]` | `{login, name, repos, missing}` |
+| `GET /api/github/repos[?runner=]` | `{login, name, repos, missing}`; giriş yoxdursa `signed_out: true`, `gh` yoxdursa `no_gh: true` və `os` |
+| `POST /api/github/login[?runner=]` | girişi başladır və ya gedənə qoşulur: `{state, code, url}` |
+| `GET /api/github/login[?runner=]` | `{state: idle \| waiting \| done \| failed, code?, url?, error?}` |
 | `GET /api/github/repo?name=owner/name[&runner=]` | `{repo, commits, pulls, runs, missing}`. Panel repo əlavə etməzdən əvvəl də bununla yoxlayır |
 
-- Hamısı yalnız root üçündür: üzv və admin `403` alır.
-- Root-un runner-i yoxdursa və ya runner-də `gh` imkanı yoxdursa, cavab `409` olur: nə etməli olduğunu deyir (gh quraşdır, runner-i yenilə). `gh`-ın öz xətası `422`, səhv repo adı `400`-dür.
-- Runner seçilməyibsə, root-un `gh`-lı runner-lərindən sonuncu qoşulan seçilir.
-- İzlənənlər lövhənin yanındakı `github.json`-da saxlanır.
+- Hər sorğu yalnız soruşan adamın öz runner-inə gedir.
+- Runner yoxdursa və ya köhnədirsə, cavab `409` olur: nə etməli olduğunu deyir (runner-i yenilə). `gh`-ın öz xətası `422`, səhv repo adı `400`-dür.
+- Runner seçilməyibsə, adamın `gh`-lı runner-lərindən sonuncu qoşulan seçilir.
+- İzlənənlər lövhənin yanındakı `github.json`-da saxlanır: `watch` root-un siyahısıdır, `members.<ad>` üzvlərinkidir.
 
 **Workspace-ə bağla.** Repo-nun yanındakı zəncir düyməsi onu açıq workspace-ə `git@github.com:owner/name.git` kimi bağlayır:
 - tabın layihəsi boşdursa, repo layihə olur (§9a);
 - deyilsə, əlavə repo olur (T-190);
 - artıq bağlıdırsa, heç nə edilmir.
 
-Sonra hər kəs layihə panelində öz qovluğunu klonlayır.
+Sonra hər kəs repo kartında və ya layihə panelində «Klonla» ilə öz qovluğunu yaradır.
 
-**Quraşdırma.** Root-un kompüterində `gh` olmalıdır (Arch-da `pacman -S github-cli`, və ya rəsmi release-in `gh` faylı `~/.local/bin`-də). Bir dəfə `gh auth login` edilir, sonra runner yenidən başladılır ki, `github` imkanını bildirsin.
+**Klon hansı girişlə gedir (T-209).** Runner github.com repo-sunu bu ardıcıllıqla yoxlayır:
+1. `gh`-da giriş varsa, `https://github.com/…` ünvanı `gh`-ın girişi ilə. SSH açarı lazım deyil. Klonun öz git ayarında `gh auth git-credential` qalır, ona görə `fetch` və `push` da işləyir. Token fayla yazılmır.
+2. Lövhədəki ünvan olduğu kimi (məs. `git@github.com:…`, SSH açarı ilə).
+3. Girişsiz `https` (açıq repo üçün).
+
+Heç biri alınmasa, birinci cəhdin səbəbi göstərilir. Eyni repo-nun SSH, SSH ləqəbi (`git@github-iş:…`) və `https` ünvanı bir repo sayılır: qovluqda klon varsa, yenidən klonlanmır.
 
 ### 6d. Repo kartı (D-024)
 
@@ -229,19 +244,19 @@ Workspace-in hər repo-su (layihə və əlavə repo-lar, §9a, T-190) kanvada ka
 
 **Kartı qoymaq.** Üç yol var:
 - layihə panelində (tab adının yanındakı layihə nişanı) layihənin «Kanvaya qoy» düyməsi və ya əlavə repo-nun yanındakı kart ikonu;
-- GitHub panelində (root) repo-nun yanındakı «Kanvaya qoy» düyməsi. O, repo-nu workspace-ə bağlayır (D-023) və kartını qoyur.
+- GitHub panelində repo-nun yanındakı «Kanvaya qoy» düyməsi. O, repo-nu workspace-ə bağlayır (D-023), kartını qoyur və qovluğun yoxdursa, repo-nu evinin altına klonlayır (D-025).
 
 Hər repo üçün tabda bir kart olur: yenidən qoyanda mövcud kart göstərilir. Kart lövhədə JSON Canvas `text` node kimi saxlanır (`orch.kind: "repo"`, `orch.repo`), Obsidian-da adı görünür.
 
 **Kartda nə var:**
 - başlıq: `owner/name`, branch və GitHub linki;
 - git hissəsi: `origin`-dən ↑ önə və ↓ geri, commit edilməmiş fayllar (klikləyəndə kod kartı açılır), son commit-lər;
-- root üçün son CI işi və açıq PR sayı (`/api/github/repo`, 90 saniyədən bir);
+- GitHub-a qoşulmusansa, son CI işi və açıq PR sayı (`/api/github/repo`, 90 saniyədən bir);
 - fayl ağacı: qovluqlar açılır, sirr kimi görünən fayllar bağlı qalır, fayla klikləyəndə kartın yanında kod kartı açılır. Kod kartı faylı həmin klondan oxuyur (`orch.repo`).
 
 **Yük (T-199).** Kart yalnız ekranda görünəndə və səhifə açıq olanda yenilənir. İlk yenilənmə 30 saniyədən sonradır. Heç nə dəyişmirsə, aralıq hər dəfə ikiqat artır, 2 dəqiqəyə qədər. Dəyişiklik olanda yenidən 30 saniyəyə düşür. Kart ekrandan çıxıb uzun müddətdən sonra qayıdanda dərhal oxunur.
 
-Qovluğun yoxdursa, kart «Layihə panelində klonla» deyir. Runner köhnədirsə, git hissəsində serverin «0.1.5 … update» mesajı görünür, fayl ağacı isə işləyir.
+Qovluğun yoxdursa, kartda «Klonla» (evinin altına) və «Qovluğu özüm seçim» düymələri olur; klon alınmasa, səbəb kartda yazılır. Runner köhnədirsə, git hissəsində serverin «0.1.5 … update» mesajı görünür, fayl ağacı isə işləyir.
 
 **Xətt.** Agent kartından (məs. Main) və ya orkestratordan repo kartına xətt çəkilir. Repo-dan repo-ya və ya başqa kartlardan xətt çəkilmir. Bağlı agent və onun orkestratorunun komandası repo-nu `board_status`-da görür: «Repo wired to you … «nervis»: git@github.com:Kadimoff/nervis.git, branch main, folder /home/k4/nervis».
 

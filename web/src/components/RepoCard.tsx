@@ -45,6 +45,10 @@ export type RepoCardApi = {
   pinFile: (cardId: string, path: string) => void
   /** Opens the project panel, to clone the repo or pick its folder. */
   openProject: (tab: string) => void
+  /** Clones the repo to the person's own computer, under their home (D-025). */
+  clone: (tab: string, repo: string) => void
+  /** How that clone goes: under way, or why it failed; undefined when none was asked for. */
+  cloning: (tab: string, repo: string) => { busy: boolean; error?: string } | undefined
   /** The person's own computer new cards open on, if they picked one: files and git come from it (T-199). */
   runner?: string
 }
@@ -91,8 +95,8 @@ const STATUS_MARK: Record<string, string> = { added: 'A', modified: 'M', deleted
 /**
  * A workspace's repo on the board (D-024): each person sees their own
  * clone of it, through their own runner. Its branch and how far it is from
- * its upstream, what is changed and not committed, its last commits; for
- * root, the repo's CI and open pull requests from root's `gh`; and the
+ * its upstream, what is changed and not committed, its last commits; the
+ * repo's CI and open pull requests from their own `gh` (D-025); and the
  * folder's files, a click pinning one as a code card. Read again only
  * while the card is on screen and the page in view: every
  * {@link REPO_POLL_MS}, less often while nothing changes (T-199). Agents
@@ -103,7 +107,6 @@ export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
   const board = useBoardApi()
   const ctx = useContext(RepoCardContext)
   const server = board.me.mode === 'server'
-  const root = server && board.me.role === 'root'
   const info = ctx?.repoOf(data.tab, data.repo)
   const github = info ? githubName(info.address) : null
 
@@ -208,9 +211,9 @@ export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
     return () => watch.disconnect()
   }, [refresh])
 
-  // Root: the repo's CI and pull requests, from root's own gh (D-023).
+  // The repo's CI and pull requests, from the person's own gh (D-025); without a sign-in, nothing.
   useEffect(() => {
-    if (!root || !github) return
+    if (!server || !github) return
     let gone = false
     const read = () =>
       api.githubRepo(github).then(
@@ -223,7 +226,19 @@ export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
       gone = true
       window.clearInterval(timer)
     }
-  }, [root, github])
+  }, [server, github])
+
+  // A folder just set (cloned here or in the project panel) is read once the board has kept it.
+  const folder = info?.folder
+  const folderWas = useRef(folder)
+  useEffect(() => {
+    if (folderWas.current === folder) return
+    folderWas.current = folder
+    const timers = [800, 2500].map((ms) => window.setTimeout(() => void refresh(true), ms))
+    return () => timers.forEach((t) => window.clearTimeout(t))
+  }, [folder, refresh])
+
+  const clone = ctx?.cloning(data.tab, data.repo)
 
   const toggle = (path: string) => {
     const next = new Set(open)
@@ -354,9 +369,17 @@ export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
           {info && noFolder && (
             <div className="repo-empty" data-testid="repo-no-folder">
               <p>{L('Bu repo-nun sənin kompüterində qovluğu yoxdur.', 'This repo has no folder on your computer.')}</p>
-              <button type="button" className="button button-accent" onClick={() => ctx?.openProject(data.tab)} data-testid="repo-clone">
-                {L('Layihə panelində klonla', 'Clone it in the project panel')}
+              <button type="button" className="button button-accent" disabled={clone?.busy} onClick={() => ctx?.clone(data.tab, data.repo)} data-testid="repo-clone">
+                {clone?.busy ? L('Klonlanır…', 'Cloning…') : L('Klonla', 'Clone')}
               </button>
+              <button type="button" className="button" onClick={() => ctx?.openProject(data.tab)} data-testid="repo-choose">
+                {L('Qovluğu özüm seçim', 'Choose the folder myself')}
+              </button>
+              {clone?.error && (
+                <p className="repo-problem" data-testid="repo-clone-error">
+                  {clone.error}
+                </p>
+              )}
             </div>
           )}
 
@@ -396,7 +419,7 @@ export function RepoCard({ id, data, selected }: NodeProps<RepoNode>) {
                   {git.head && <code className="repo-head">{git.head}</code>}
                 </div>
               )}
-              {root && gh && (
+              {gh && (
                 <div className="repo-gh" data-testid="repo-gh">
                   <span className={`gh-run repo-ci is-${runMark}`} data-state={runMark} title={lastRun ? `${lastRun.name ?? 'CI'} · ${lastRun.conclusion ?? lastRun.status ?? ''} · ${ago(lastRun.created_at)}` : L('CI işi yoxdur', 'No CI runs')} data-testid="repo-ci">
                     {runMark === 'ok' ? <CircleCheck size={12} /> : runMark === 'failed' ? <CircleX size={12} /> : <CircleDashed size={12} />}

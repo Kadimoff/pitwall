@@ -239,9 +239,10 @@ What a team gets:
   it, still as their own.
 - **One project, everyone's own clone.** A workspace names its repos; each member clones them into
   their own folder with one click, and new cards open there in their own worktree.
-- **GitHub stays with root.** Root's GitHub terminal runs on root's computer and can be lent; the
-  GitHub panel (watched repos, CI, pull requests, commits) reads through root's own `gh` login, so
-  the token never reaches the server.
+- **Everyone's own GitHub.** Each member connects their GitHub account from the board with a
+  one-time code, sees their repos, CI and pull requests, and puts a repo on the canvas and clones it
+  with one click, no SSH key needed. The login stays in `gh` on their computer; the token never
+  reaches the server.
 - **Review has a last word.** On the team server an agent's approval only marks a task as checked:
   root or an admin moves it to done.
 - The page tells you when a newer version was deployed, and when your runner is behind the server.
@@ -341,8 +342,8 @@ reviews" is all you need to say.
 - Members see only their own workspaces and type only into their own terminals, unless the owner
   lends one. Root types into agents' terminals, never into someone's shell. Every write into
   someone else's terminal goes to an audit log.
-- Secrets in an agent's environment stay on the member's computer; the GitHub token stays in root's
-  own `gh`.
+- Secrets in an agent's environment stay on the member's computer; each member's GitHub token
+  stays in their own `gh`.
 
 **Both**
 - The file tree, repo cards and notes refuse secret-looking files (`.env`, keys, tokens).

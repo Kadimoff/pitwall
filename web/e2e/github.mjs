@@ -1,8 +1,10 @@
-// Browser check for the GitHub panel (D-023, T-195): only root has it; it
-// lists root's repos, watches one typed as owner/name once GitHub knows it,
+// Browser check for the GitHub panel (D-023, D-025, T-195, T-209): everyone
+// has it, with their own sign-in: a computer without gh says how to install
+// it, one signed out shows the one-time code and opens the repos once it is
+// allowed. The panel lists the person's repos, watches one typed as owner/name once GitHub knows it,
 // shows its CI, open pull requests and last commits, links it to the open
 // workspace (its project first, then another repo), and stops watching it.
-// A server-mode page against a stub that answers as root's runner would.
+// A server-mode page against a stub that answers as the person's runner would.
 //
 //   npm --prefix web run build && node web/e2e/github.mjs
 
@@ -49,6 +51,9 @@ const repos = {
   'kadimoff/nervis-api': detail('Kadimoff/nervis-api', { pulls: [] }),
 }
 let watch = []
+// What the person's computer says of gh: none, signed out, waiting, in.
+let gh = 'in'
+let logins = 0
 const puts = []
 const asked = []
 
@@ -85,6 +90,14 @@ const server = createServer(async (req, res) => {
       puts.push(watch)
       return json(200, { watch })
     }
+    if (path === '/api/github/login') {
+      if (req.method === 'POST') {
+        logins += 1
+        gh = 'waiting'
+      }
+      return json(200, gh === 'waiting' ? { state: 'waiting', code: 'AB12-9XYZ', url: 'https://github.com/login/device' } : { state: gh === 'in' ? 'done' : 'idle' })
+    }
+    if (path === '/api/github/repos' && gh !== 'in') return json(200, { login: null, name: null, repos: [], missing: [], ...(gh === 'none' ? { no_gh: true, os: 'windows' } : { signed_out: true }) })
     if (path === '/api/github/repos') return json(200, { login: 'Kadimoff', name: null, missing: [], repos: Object.values(repos).map((d) => d.repo) })
     if (path === '/api/github/repo') {
       const name = url.searchParams.get('name') ?? ''
@@ -128,7 +141,7 @@ try {
   await panel.waitFor({ timeout: 3000 })
   await panel.getByTestId('gh-watch-empty').waitFor()
   await until('the login', async () => (await panel.getByTestId('gh-login').innerText()) === '@Kadimoff')
-  await panel.getByTestId('gh-mine-toggle').click()
+  // Nothing watched yet: the list is open by itself.
   await until('three repos', async () => (await panel.getByTestId('gh-mine-row').count()) === 3)
   await panel.getByTestId('gh-filter').fill('api')
   await until('filtered', async () => (await panel.getByTestId('gh-mine-row').count()) === 1)
@@ -177,14 +190,29 @@ try {
   await page.screenshot({ path: join(shots, 'panel.png') })
   step('stop watching nervis: only pitwall is left')
 
-  // 6. A member has no GitHub panel.
+  // 6. A member connects their own account (D-025): no gh, then signed out, then the code, then their repos.
   me = { name: 'besir', display: 'Bəşir', role: 'member', admin_until: null }
+  members.push({ name: 'besir', display: 'Bəşir', role: 'member', admin_until: null, online: true, runners: [{ id: 'besir/pc', host: 'pc', os: 'windows', agents: [], features: ['clone', 'github_login'] }] })
+  watch = []
+  gh = 'none'
   await page.reload()
   await until('the card again', async () => (await page.locator('[data-testid="terminal-card"]').count()) === 1)
-  await sleep(500)
-  if ((await page.getByTestId('github-toggle').count()) !== 0) fail('a member should not see the GitHub button')
-  if ((await page.getByTestId('github').count()) !== 0) fail('a member should not see the GitHub panel, even if it was open')
-  step('a member has neither the GitHub button nor the panel')
+  if ((await panel.count()) === 0) await page.getByTestId('github-toggle').click()
+  const cli = panel.getByTestId('gh-missing-cli')
+  await cli.waitFor({ timeout: 3000 })
+  if (!(await cli.innerText()).includes('winget install --id GitHub.cli')) fail('a Windows computer is told the Windows command')
+  if (await panel.getByTestId('gh-add').isVisible()) fail('nothing to watch before signing in')
+  gh = 'out'
+  await cli.getByTestId('gh-check').click()
+  await panel.getByTestId('gh-login-start').click()
+  await until('the code', async () => (await panel.getByTestId('gh-code').innerText()) === 'AB12-9XYZ')
+  if ((await panel.getByTestId('gh-open-login').getAttribute('href')) !== 'https://github.com/login/device') fail('the link opens GitHub’s own page')
+  if (logins !== 1) fail(`one sign-in: ${logins}`)
+  await page.screenshot({ path: join(shots, 'connect.png') })
+  gh = 'in'
+  await until('the repos by themselves', async () => (await panel.getByTestId('gh-mine-row').count()) === 3)
+  if ((await panel.getByTestId('gh-connect').count()) !== 0) fail('the sign-in is gone once done')
+  step('a member without gh is told how to install it; «GitHub-a qoşul» shows AB12-9XYZ and github.com/login/device, and the repos open by themselves')
   console.log('ok')
 } finally {
   await browser.close()

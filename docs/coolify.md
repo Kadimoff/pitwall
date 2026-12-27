@@ -374,7 +374,9 @@ systemctl --user restart pitwall-runner   # Windows: Stop-ScheduledTask / Start-
 2. bir dəfə `gh auth login` edilsin;
 3. runner 0.1.4 olsun: `pitwall-runner update`, sonra runner-i yenidən başlat.
 
-Runner `gh`-ı başlayanda axtarır: `gh`-ı sonradan quraşdırmısansa, runner-i yenidən başlat. Başqa üzvlərə `gh` lazım deyil, panel yalnız root-undur.
+Runner `gh`-ı başlayanda axtarır: `gh`-ı sonradan quraşdırmısansa, runner-i yenidən başlat. 
+
+**v0.1.6: hər üzvün öz GitHub-ı** (D-025, T-209). Hər üzv paneldə «GitHub-a qoşul» düyməsi ilə öz hesabını qoşur, runner github.com repo-larını həmin girişlə klonlayır. Üzvün kompüterində `gh` və runner 0.1.6 lazımdır (`pitwall-runner update`, sonra yenidən başlat). `gh`-ı sonradan quraşdırsan, runner-i yenidən başlatmaq lazım deyil.
 
 **v0.1.5: repo kartı** (D-024, T-196). Runner kanvadakı repo kartına üzvün öz klonunun git vəziyyətini göndərir: branch, `origin`-dən önə və ya geri, commit edilməmiş fayllar, son commit-lər. Köhnə runner-də kart fayl ağacını yenə göstərir, git hissəsində isə «runner-i yenilə» yazır. Hər üzv `pitwall-runner update` edib runner-i yenidən başladır.
 

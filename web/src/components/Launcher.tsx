@@ -5,7 +5,7 @@ import { BoardApiContext } from '../boardApi'
 import { L } from '../i18n'
 import type { Computer, Launch, LaunchRepo } from './SpawnPanel'
 
-/** What the launcher starts: a launch, and whether it is root's GitHub terminal (D-022). */
+/** What the launcher starts: a launch, and whether it is a GitHub terminal (D-022). */
 export type LaunchChoice = Launch & { github?: boolean }
 
 /** The most cards one launch opens. */
@@ -62,9 +62,8 @@ export function Launcher({ agent, top, left, catalog, computers, computer, folde
   const [wantYolo, setWantYolo] = useState(yolo)
   const [worktree, setWorktree] = useState(true)
   const [github, setGithub] = useState(false)
-  // GitHub is root's (D-022): on one's own computer the person is root.
-  const me = useContext(BoardApiContext)?.me
-  const canGithub = !!me && (me.mode !== 'server' || me.role === 'root')
+  // Everyone's, on their own computer with their own sign-in (D-025).
+  const canGithub = !!useContext(BoardApiContext)?.me
   const ref = useRef<HTMLDivElement>(null)
   const [y, setY] = useState(top)
 

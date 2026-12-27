@@ -11,7 +11,7 @@ export function repoName(repo: string): string {
 }
 
 /** `home` joined with `name`, with the separator `home` uses. */
-function under(home: string, name: string): string {
+export function under(home: string, name: string): string {
   const sep = home.includes('\\') && !home.includes('/') ? '\\' : '/'
   return `${home.replace(/[\\/]+$/, '')}${sep}${name}`
 }

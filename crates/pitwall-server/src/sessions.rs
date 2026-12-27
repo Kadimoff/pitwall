@@ -101,7 +101,7 @@ pub struct Info {
     pub yolo: bool,
     /// Started to continue the agent's last conversation.
     pub resumed: bool,
-    /// Root's GitHub terminal (D-022); left out when not.
+    /// A GitHub terminal (D-022); left out when not.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub github: bool,
     /// Start time, milliseconds since the Unix epoch.
@@ -138,7 +138,7 @@ struct State {
 pub struct Flags {
     pub yolo: bool,
     pub resumed: bool,
-    /// Root's GitHub terminal (D-022): on root's own computer, with its GitHub sign-in.
+    /// A GitHub terminal (D-022): on its owner's own computer, with their GitHub sign-in.
     pub github: bool,
 }
 

@@ -78,7 +78,7 @@ export type TerminalData = Common & {
   quiet?: boolean
   /** Server mode: the workspace's other repo it works in (`orch.repo`, T-190); none: its project. */
   repo?: string
-  /** Root's GitHub terminal (`orch.github`, D-022): a restart opens it as one again. */
+  /** A GitHub terminal (`orch.github`, D-022): a restart opens it as one again. */
   github?: boolean
 }
 export type OrchestratorData = Common & { kind: 'orchestrator' }

@@ -16,6 +16,7 @@
 //! server): it dials again and lists them in [`ToServer::Hello`].
 
 pub mod github;
+pub mod github_login;
 
 use serde::{Deserialize, Serialize};
 
@@ -102,8 +103,8 @@ pub enum Ask {
     /// [`FEATURE_CHANGES`] in its hello. Answered with [`Answer::Value`]
     /// `{path, branch, head, base, files, files_truncated, commits}`.
     Changes { sid: String },
-    /// The GitHub panel (D-023): `gh api` on root's computer, with root's
-    /// own `gh` login. A runner that has `gh` says [`FEATURE_GITHUB`] in its
+    /// The GitHub panel (D-023, D-025): `gh` on the member's own computer,
+    /// with their own login. A runner that has `gh` says [`FEATURE_GITHUB`] in its
     /// hello. Answered with [`Answer::Value`] as [`github::answer`] shapes it.
     Github { query: github::Query },
     /// The git state of the member's own clone `root` (absolute), for a repo
@@ -124,6 +125,10 @@ pub const FEATURE_CHANGES: &str = "changes";
 
 /// In [`ToServer::Hello`]`.features`: the runner has `gh` and answers [`Ask::Github`].
 pub const FEATURE_GITHUB: &str = "github";
+
+/// In [`ToServer::Hello`]`.features`: the runner signs in to GitHub from the
+/// board ([`github::Query::Login`]) and says itself when it has no `gh` (D-025).
+pub const FEATURE_GITHUB_LOGIN: &str = "github_login";
 
 /// In [`ToServer::Hello`]`.features`: the runner answers [`Ask::Repo`] (D-024).
 pub const FEATURE_REPO: &str = "repo";

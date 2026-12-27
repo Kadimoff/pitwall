@@ -271,7 +271,7 @@ struct TeamFile {
 pub struct Placed {
     pub owner: String,
     pub runner: String,
-    /// Root's GitHub terminal (D-022): kept so a restarted server marks it again.
+    /// A GitHub terminal (D-022): kept so a restarted server marks it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub github: bool,
 }

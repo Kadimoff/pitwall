@@ -66,7 +66,7 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
   review: number
   /** The workspace whose waiting consoles the mission map's badge counts. */
   tab: string
-  /** Root's GitHub panel (D-023): shown to root only. */
+  /** The GitHub panel (D-023, D-025): each person's own repos. */
   github?: boolean
 }) {
   const [help, setHelp] = useState(false)

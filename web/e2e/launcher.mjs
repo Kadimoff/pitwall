@@ -156,7 +156,7 @@ try {
   if ((await launcher.getByTestId('launcher-agent-gemini').getAttribute('data-missing')) !== 'true') fail('gemini is on no computer: grey')
   if ((await launcher.getByTestId('launcher-agent-agy').getAttribute('data-missing')) !== 'true') fail('agy is not on the laptop: grey')
   if (!(await launcher.getByTestId('launcher-agent-agy').innerText()).includes('laptop')) fail('a grey agent says why')
-  if ((await launcher.getByTestId('launcher-github').count()) !== 0) fail('a member is not offered a GitHub terminal')
+  if ((await launcher.getByTestId('launcher-github').count()) !== 1) fail('a member is offered a GitHub terminal of their own (D-025)')
   await page.mouse.move(900, 700)
   await until('closed on leaving', async () => (await launcher.count()) === 0, 3000)
   step('resting on the claude logo opens the launcher with every agent; ones not on the computer are grey with the reason; leaving closes it')
