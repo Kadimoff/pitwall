@@ -22,6 +22,13 @@ Tapşırıqları `tasks` MCP serverinin alətləri ilə idarə et: `list_tasks`,
 - `pitwall serve` işləyəndə `obsidian/Tapşırıqlar/` fayllarını özün redaktə etmə: onlara yalnız server yazır, jurnala da sətri server yazır.
 - `tasks` alətləri yoxdursa və ya cavab vermirsə, faylı əl ilə dəyişmə, insana de. Qoşulma: `pitwall serve --local`, sonra `pitwall connect <agent> --apply`.
 
+## Pitwall-u Pitwall-da inkişaf etdirəndə
+Sən `127.0.0.1:7777`-dəki sabit lövhədə işləyirsənsə, o, sənin də terminalını saxlayır. Ətraflı: `docs/ozunu-inkisaf.md`.
+- `pitwall-local.service`-ə və `~/.local/bin/pitwall`-a birbaşa toxunma: yenidən başlatma sənin terminalını da bağlayır.
+- Kodunu sınaq lövhəsində yoxla: `scripts/dev-board.sh` (`:7778`). Yalnız `web/` üçün: `npm --prefix web run dev` (`:5173`). İşin bitəndə onu bağla.
+- Hazır olanda `scripts/install-local.sh` işlət: insandan təsdiqi özü pəncərədə alır. Təsdiqi yan keçmə.
+- Eyni anda ən çoxu 2 işçi agent və bir Rust build-i.
+
 ## Həmişə
 - Yalnız götürdüyün tapşırığın `files` siyahısındakı yollara yaz.
 - Bütün layihəni oxuma: tapşırığın «Kontekst» bölməsi və `files` kifayətdir.
