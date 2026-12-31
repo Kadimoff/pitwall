@@ -131,7 +131,7 @@ export PITWALL_TOKEN="$(pitwall token codex)"     # codex-i işə salan shell-d�
 
 - **Claude** üçün `connect` iki başlıq qeyd edir: `Authorization: Bearer $PITWALL_TOKEN` və `X-Pitwall-Session: ${PITWALL_SESSION}`. İkincisi agentin hansı kartda (və hansı workspace-də) olduğunu serverə deyir. Lövhədəki hər terminalın mühitində `PITWALL_SESSION` var.
 - **Codex** tokeni `$PITWALL_TOKEN`-dən oxuyur (`--bearer-token-env-var`).
-- **agy** hər MCP alətindən əvvəl icazə soruşur («Allow calling this tool?»). `pitwall connect agy --apply` bunu Pitwall-un alətləri üçün aradan qaldırır: `~/.gemini/antigravity-cli/settings.json` faylında `permissions.allow` siyahısına `mcp(tasks/<alət>)` qaydaları əlavə edir. Qaydalar tapşırıq alətləri, `board_status`, `send_message`, `read_terminal`, `ask_human` və `open_web` üçündür. Agent açmaq və dayandırmaq (`spawn_agent`, `stop_agent`) yenə soruşulur.
+- **agy** hər MCP alətindən əvvəl icazə soruşur («Allow calling this tool?»). `pitwall connect agy --apply` bunu Pitwall-un alətləri üçün aradan qaldırır: `~/.gemini/antigravity-cli/settings.json` faylında `permissions.allow` siyahısına `mcp(tasks/<alət>)` qaydaları əlavə edir. Qaydalar tapşırıq alətləri, `board_status`, `send_message`, `read_terminal`, `ask_human`, `reply` və `open_web` üçündür. Agent açmaq və dayandırmaq (`spawn_agent`, `stop_agent`) yenə soruşulur.
   - Faylın digər ayarları və qaydaları saxlanılır, açarlar əlifba sırasına düşür.
   - Təkrar işlədəndə dublikat yaranmır. Fayl JSON deyilsə, ona toxunulmur, yalnız xəbərdarlıq çıxır.
   - Geri qaytarmaq üçün bu qaydaları fayldan sil.
@@ -611,6 +611,7 @@ Firefox və LibreWolf-da Web Speech yoxdur. Orada mikrofon səsi yazır, `pitwal
   - Başlıqda böyük Kitty və bir sətirlik canlı vəziyyət görünür (məs. «3 agent işləyir: Backend, Frontend, Test», «Hamısı bitdi», «Sual gözləyir»).
   - İnsanın əmrləri sağda qabarcıq, agent hesabatları solda nişan və `done`/`waiting`/`exited` ikonu ilə qruplaşır («N hesabat» açılıb-bağlanır), saat ayırıcıları və boş vəziyyət var.
   - Main `ask_human` çağıranda sual həm zəngin altında, həm də Thread-də cavab düymələri və mətn sahəsi olan kart kimi görünür; birindən cavablananda və ya bağlananda o biri də sinxron bağlanır.
+  - Main `reply` çağıranda cavab solda balon kimi, altında təklif düymələri ilə görünür (T-210). «Söhbət» filtri yalnız insanın yazdıqlarını və cavabları göstərir.
 - **Ayar (`TopBar.tsx`):** tema düyməsinin yanındakı «Maskot» açarı (`orch.mascot` `localStorage`-da) söndürüləndə əmr sətrində klassik `.orb` qayıdır.
 - **Yoxlama:** `web/e2e/kitty.mjs` (vəziyyət keçidləri, Thread başlığı, `ask_human` kartı, Maskot açarı), `web/e2e/thread.mjs` (sağ/sol söhbət, qruplaşma, filtrlər, tünd/açıq tema), `web/e2e/theme.mjs` (açıq temada Maskot düyməsi və Thread başlıq/status kontrastı ≥ 3:1).
 
@@ -873,6 +874,7 @@ Bütün `/api/*` marşrutları və `/ws/term` yalnız lövhənin öz səhifəsin
 | `send_message {to, text}` | Sənə naqillə bağlı agentin terminalına mesaj yazır və Enter basır. İnsan orada yazırsa, mesaj o susana qədər növbədə gözləyir (T-186). Başqa üzvün agentinə saatda 30 mesaj gedə bilər; sahibi kartda «Mesaj qəbul etmirəm» seçibsə, heç biri getmir (T-187) |
 | `open_web {url, name?}` | Kartının yanında veb plitə açır (məs. `http://localhost:5173`) |
 | `ask_human {question, options}` | Zəngdə sual göstərir (variantlarla və ya boş siyahı ilə sərbəst cavab). Cavab terminala `[insan]: …` kimi gəlir. |
+| `reply {text, suggestions?}` | Cavabı Thread-ə yazır, ən çoxu 4 təklif düyməsi ilə. Klik təklifi sənin terminalına insanın əmri kimi yazır. Cavab gözləmir. |
 | `read_terminal {name, lines?}` | Agentin ekranını mətn kimi oxuyur |
 
 ---

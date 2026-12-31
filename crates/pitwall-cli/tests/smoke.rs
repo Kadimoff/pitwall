@@ -224,6 +224,7 @@ async fn three_agents_on_one_board() {
         "read_note",
         "read_notes",
         "read_terminal",
+        "reply",
         "review_task",
         "send_message",
         "spawn_agent",
@@ -521,16 +522,16 @@ fn connect_apply_lets_agy_call_the_task_tools() {
 
     let output = cli.run(&["connect", "agy", "--apply"]);
     assert!(output.status.success(), "{output:?}");
-    assert!(stdout(&output).contains("11 rules under permissions.allow"), "{}", stdout(&output));
+    assert!(stdout(&output).contains("12 rules under permissions.allow"), "{}", stdout(&output));
     let read = || -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap() };
     let after = read();
     assert_eq!(after["model"], "m");
     assert_eq!(after["trustedWorkspaces"], serde_json::json!(["/w"]));
     assert_eq!(after["permissions"]["deny"], serde_json::json!(["mcp(x/y)"]));
     let allow: Vec<&str> = after["permissions"]["allow"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
-    assert_eq!(allow.len(), 12, "{allow:?}");
+    assert_eq!(allow.len(), 13, "{allow:?}");
     assert_eq!(allow[0], "command(git status)");
-    for tool in ["list_tasks", "claim_task", "finish_task", "send_message", "ask_human", "read_terminal", "board_status"] {
+    for tool in ["list_tasks", "claim_task", "finish_task", "send_message", "ask_human", "reply", "read_terminal", "board_status"] {
         assert!(allow.contains(&format!("mcp(tasks/{tool})").as_str()), "{tool}: {allow:?}");
     }
     assert!(!allow.iter().any(|r| r.contains("spawn_agent") || r.contains("stop_agent")), "{allow:?}");
@@ -538,12 +539,12 @@ fn connect_apply_lets_agy_call_the_task_tools() {
     // Again: nothing doubles.
     let again = cli.run(&["connect", "agy", "--apply"]);
     assert!(stdout(&again).contains("already calls the task tools without asking"), "{}", stdout(&again));
-    assert_eq!(read()["permissions"]["allow"].as_array().unwrap().len(), 12);
+    assert_eq!(read()["permissions"]["allow"].as_array().unwrap().len(), 13);
 
     // No settings yet: the file is made. Broken settings: left alone, the server is still registered.
     std::fs::remove_file(&settings).unwrap();
     assert!(cli.run(&["connect", "agy", "--apply"]).status.success());
-    assert_eq!(read()["permissions"]["allow"].as_array().unwrap().len(), 11);
+    assert_eq!(read()["permissions"]["allow"].as_array().unwrap().len(), 12);
     std::fs::write(&settings, "{ not json").unwrap();
     let broken = cli.run(&["connect", "agy", "--apply"]);
     assert!(broken.status.success());

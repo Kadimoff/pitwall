@@ -143,6 +143,45 @@ pub(crate) struct AskHumanArgs {
     options: Vec<String>,
 }
 
+/// Suggestions one `reply` may carry, and the characters of each.
+const MAX_SUGGESTIONS: usize = 4;
+const MAX_SUGGESTION: usize = 200;
+/// Characters of a `reply`.
+const MAX_REPLY: usize = 4000;
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ReplyArgs {
+    /// What you say to the person: short plain text (not Markdown), at most 4000 characters.
+    text: String,
+    /// Next steps to offer as buttons, at most 4, each a short instruction as the person
+    /// would write it to you (at most 200 characters), e.g. «Testləri işə sal».
+    #[serde(default)]
+    suggestions: Vec<String>,
+}
+
+impl ReplyArgs {
+    /// Trimmed, each suggestion on one line; or what the agent has to change.
+    fn checked(self) -> Result<Self, String> {
+        let text = self.text.trim().to_string();
+        if text.is_empty() {
+            return Err("the reply is empty".into());
+        }
+        if text.chars().count() > MAX_REPLY {
+            return Err(format!("the reply is longer than {MAX_REPLY} characters: say it shorter"));
+        }
+        // A suggestion is typed into a terminal when picked: no line breaks or control characters.
+        let one_line = |s: &String| s.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        let suggestions: Vec<String> = self.suggestions.iter().map(one_line).filter(|s| !s.is_empty()).collect();
+        if suggestions.len() > MAX_SUGGESTIONS {
+            return Err(format!("{} suggestions: give at most {MAX_SUGGESTIONS}", suggestions.len()));
+        }
+        if suggestions.iter().any(|s| s.chars().count() > MAX_SUGGESTION) {
+            return Err(format!("a suggestion is longer than {MAX_SUGGESTION} characters: make it a short instruction"));
+        }
+        Ok(Self { text, suggestions })
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ReadTerminalArgs {
     /// The card's name, as board_status shows it.
@@ -213,6 +252,14 @@ impl TaskTools {
     }
 
     #[tool(
+        description = "Say something to the person in the board's Thread, their chat with you: the answer to what they asked, a short result, and the next steps you suggest as buttons (a picked one is typed into your terminal as their command). They may not be looking at your terminal, so end each piece of work for them with one reply. It does not wait for an answer; when you need a decision, use ask_human.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn reply(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<ReplyArgs>) -> ToolResult {
+        self.board(agent, session, "reply", args.checked()?).await
+    }
+
+    #[tool(
         description = "The screen of an agent's terminal in your workspace, as text: what it is doing, what it is asking.",
         annotations(read_only_hint = true)
     )]
@@ -231,7 +278,7 @@ impl TaskTools {
 
 #[cfg(test)]
 mod tests {
-    use super::{SpawnAgentArgs, session_id};
+    use super::{ReplyArgs, SpawnAgentArgs, session_id};
 
     #[test]
     fn takes_only_orch_session_ids() {
@@ -239,6 +286,22 @@ mod tests {
         assert_eq!(session_id(""), None);
         assert_eq!(session_id("../etc"), None);
         assert_eq!(session_id(&"a".repeat(65)), None);
+    }
+
+    #[test]
+    fn a_reply_has_text_and_at_most_four_one_line_suggestions() {
+        let reply = |text: &str, suggestions: &[&str]| ReplyArgs { text: text.into(), suggestions: suggestions.iter().map(|s| s.to_string()).collect() }.checked();
+        let good = reply("  Hazırdır.\nTestlər keçir. ", &[" Testləri\n işə sal\u{1b} ", "", "Commit et"]).unwrap();
+        assert_eq!(good.text, "Hazırdır.\nTestlər keçir.");
+        assert_eq!(good.suggestions, ["Testləri işə sal", "Commit et"]);
+        assert_eq!(reply("ok", &["a", "b", "c", "d"]).unwrap().suggestions.len(), 4);
+        assert!(reply("ok", &["a", "b", "c", "d", "e"]).unwrap_err().contains("at most 4"));
+        assert!(reply(" \n ", &["a"]).unwrap_err().contains("empty"));
+        assert!(reply(&"a".repeat(4001), &[]).unwrap_err().contains("4000"));
+        assert!(reply("ok", &[&"a".repeat(201)]).unwrap_err().contains("200"));
+        // `suggestions` may be left out.
+        let bare: ReplyArgs = serde_json::from_value(serde_json::json!({ "text": "Salam" })).unwrap();
+        assert!(bare.checked().unwrap().suggestions.is_empty());
     }
 
     #[test]

@@ -40,6 +40,8 @@ function fixOf(guess: Guess): { text: string; caret: number | null } {
 type Props = {
   /** Whose thread the history button shows. */
   project: string
+  /** A suggestion picked in the Thread: its text, and the card that made it. */
+  onSuggestion: (text: string, card?: string) => Promise<unknown>
   handles: readonly string[]
   lastAgent: AgentId
   selected: number
@@ -443,7 +445,7 @@ export function CommandBar(props: Props) {
         orb={mascot ? ({ toggle, open }) => <Kitty onClick={toggle} open={open} /> : true}
         lead={<MainPicker running={props.mainRunning} onPick={props.onMainPick} />}
         speech
-        panel={(pick) => <Thread project={props.project} onPick={pick} />}
+        panel={(pick) => <Thread project={props.project} onPick={pick} onSuggestion={props.onSuggestion} />}
       />
       <button
         type="button"

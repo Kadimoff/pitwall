@@ -1,8 +1,8 @@
 //! MCP server with the six task tools (`create_task`, `list_tasks`,
 //! `get_task`, `claim_task`, `finish_task`, `review_task`) and the board
 //! tools (`board.rs`: `board_status`, `spawn_agent`, `stop_agent`,
-//! `send_message`, `open_web`, `ask_human`, `read_terminal`) over Streamable
-//! HTTP at `/mcp`.
+//! `send_message`, `open_web`, `ask_human`, `reply`, `read_terminal`) over
+//! Streamable HTTP at `/mcp`.
 //!
 //! Every request must carry `Authorization: Bearer <token>`. The token names
 //! the agent and its roles ([`Agents`]); the roles decide which tools the

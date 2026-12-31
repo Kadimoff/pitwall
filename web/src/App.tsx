@@ -2728,6 +2728,25 @@ function BoardScreen() {
     [execute],
   )
 
+  /**
+   * A suggestion picked in the Thread (T-210) goes to the card that made it, as
+   * plain text: an agent wrote it, so it is never read as a board command
+   * («kill», «spawn 8», @name).
+   */
+  const sendSuggestion = useCallback(
+    async (text: string, from?: string): Promise<boolean> => {
+      const card = boardRef.current.nodes.find((n): n is TerminalNode => isTerminal(n) && n.id === from)
+      if (!card) {
+        toast(L('Bu təklifi verən kart artıq lövhədə yoxdur', 'The card that suggested this is no longer on the board'), 'info')
+        return false
+      }
+      const ok = await send([card], text)
+      if (ok) addToThread({ kind: 'command', who: L('Sən', 'You'), text: card.data.main ? text : `→ ${card.data.name}: ${text}` })
+      return ok
+    },
+    [send, toast],
+  )
+
   // The right side holds one panel at a time: the task board, the mission map or the layers.
   const [side, setSide] = useState<Side>(() => {
     const saved = window.localStorage.getItem('orch.side')
@@ -3897,6 +3916,20 @@ function BoardScreen() {
         }
         return 'noted'
       }
+      // A reply said while this page was closed (T-210): shown with its own time, even if its card is gone since.
+      const reply = (card: TerminalNode | undefined, at?: number) => {
+        const words = typeof ask.args.text === 'string' ? ask.args.text.trim().slice(0, 4000) : ''
+        if (!words) throw new Refused('the reply is empty')
+        const raw: unknown[] = Array.isArray(ask.args.suggestions) ? ask.args.suggestions : []
+        const suggestions = raw.filter((s): s is string => typeof s === 'string' && !!s.trim()).map((s) => s.replace(/\s+/g, ' ').trim().slice(0, 200)).slice(0, 4)
+        const who = card?.data.name ?? ask.agent
+        addToThread({ kind: 'reply', who, text: words, suggestions: suggestions.length ? suggestions : undefined, card: card?.id, at })
+        toast(`${who}: ${words.length > 160 ? `${words.slice(0, 160)}…` : words}`, 'info', 6000)
+        return 'The person sees it in the Thread; a suggestion they pick is typed into your terminal as their command.'
+      }
+      if (ask.tool === 'reply' && typeof ask.args.at === 'number') {
+        return reply(ask.session ? terminals.find((n) => n.data.session === ask.session) : undefined, ask.args.at)
+      }
       if (ask.tool === 'workspace') {
         const own = ask.session ? terminals.find((n) => n.data.session === ask.session) : undefined
         if (own) return own.data.tab
@@ -4054,6 +4087,9 @@ function BoardScreen() {
           addToThread({ kind: 'command', who: caller.data.name, text: `veb: ${url}` })
           return `Showing ${url} in «${web.data.name}» on the board.`
         }
+
+        case 'reply':
+          return reply(caller)
 
         case 'ask_human': {
           const question = text('question', 1000)
@@ -4626,6 +4662,7 @@ function BoardScreen() {
             // A side panel is glass and reaches down to the bar: the hint showed through it (S-80).
             hint={side ? null : hint}
             onRun={(text) => run(text)}
+            onSuggestion={sendSuggestion}
             guess={guess}
             onGuessSend={(fixed) => run(fixed)}
             onGuessAsWritten={(text) => run(text, undefined, true)}

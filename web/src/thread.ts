@@ -8,10 +8,14 @@ export type ThreadEntry = {
   id: number
   /** Milliseconds since the Unix epoch. */
   at: number
-  kind: 'command' | 'report'
+  /** `reply`: an agent's words to the person (its `reply` tool, T-210). */
+  kind: 'command' | 'report' | 'reply'
   /** Who said it: «Sən», an orchestrator, or the card a report is about. */
   who: string
   text: string
+  /** For a reply: next steps offered as buttons, and the card they go to. */
+  suggestions?: string[]
+  card?: string
   /** For a report: what happened. */
   tone?: 'done' | 'waiting' | 'exited'
   /** The same report this many times in a row (T-201): «Main finished» ×5 is one line; `at` is the last, `first` the first. */
@@ -198,10 +202,17 @@ export function dismissThreadQuestion(id: string): void {
   dismissHandler?.(id)
 }
 
+/** What the person typed: «Sən» (kept in Azerbaijani in old threads) or «You». */
+export const isMine = (who: string) => who === 'Sən' || who === 'You'
+
+/** The talk alone: the person's own words and the agents' replies (T-210). */
+export const isTalk = (entry: ThreadEntry) => entry.kind === 'reply' || (entry.kind === 'command' && isMine(entry.who))
+
 export type ThreadGroup = {
   id: number
   at: number
   command?: ThreadEntry
+  reply?: ThreadEntry
   reports: ThreadEntry[]
 }
 
@@ -211,12 +222,16 @@ export function hourBucket(at: number): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`
 }
 
-/** Groups consecutive reports under the command that preceded them. */
+/** Groups consecutive reports under the command or reply that preceded them. */
 export function groupThread(list: readonly ThreadEntry[]): ThreadGroup[] {
   const groups: ThreadGroup[] = []
   for (const entry of list) {
     if (entry.kind === 'command') {
       groups.push({ id: entry.id, at: entry.at, command: entry, reports: [] })
+      continue
+    }
+    if (entry.kind === 'reply') {
+      groups.push({ id: entry.id, at: entry.at, reply: entry, reports: [] })
       continue
     }
     const last = groups.at(-1)

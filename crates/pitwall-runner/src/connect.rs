@@ -40,6 +40,7 @@ pub const AGY_TRUSTED: &[&str] = &[
     "send_message",
     "read_terminal",
     "ask_human",
+    "reply",
     "open_web",
 ];
 

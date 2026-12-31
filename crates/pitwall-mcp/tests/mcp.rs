@@ -246,6 +246,7 @@ async fn agents_see_only_the_tools_of_their_roles() {
         "read_note",
         "read_notes",
         "read_terminal",
+        "reply",
         "send_message",
         "spawn_agent",
         "stop_agent",

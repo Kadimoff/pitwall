@@ -7,6 +7,8 @@ import {
   dismissThreadQuestion,
   groupThread,
   hourBucket,
+  isMine,
+  isTalk,
   useMascot,
   useThread,
   useThreadLive,
@@ -19,16 +21,14 @@ import '../vendor/kitty2d.js'
 import '../kitty.css'
 import '../thread.css'
 
-type Filter = 'all' | 'command' | 'report'
+type Filter = 'all' | 'talk' | 'command' | 'report'
 
 const FILTERS: { id: Filter; label: string; icon?: ReactNode }[] = [
   { id: 'all', label: L('Hamısı', 'All') },
+  { id: 'talk', label: L('Söhbət', 'Chat'), icon: <MessageSquare size={12} aria-hidden="true" /> },
   { id: 'command', label: L('Əmrlər', 'Commands'), icon: <SquareTerminal size={12} aria-hidden="true" /> },
   { id: 'report', label: L('Hesabatlar', 'Reports'), icon: <ClipboardList size={12} aria-hidden="true" /> },
 ]
-
-/** What the person typed: «Sən» (kept in Azerbaijani in old threads) or «You». */
-const isMine = (who: string) => who === 'Sən' || who === 'You'
 
 /** How Main is, as the dot by its name shows it: ready, busy, not running, or in trouble. */
 type Tone = 'on' | 'busy' | 'off' | 'error'
@@ -95,14 +95,25 @@ function fallbackStatus(mood: KittyState): string {
 }
 
 /** The thread panel above the command bar: commands and what came of them. */
-export function Thread({ project, onPick, header }: { project: string; onPick: (text: string) => void; header?: ReactNode }) {
+export function Thread({
+  project,
+  onPick,
+  onSuggestion,
+  header,
+}: {
+  project: string
+  onPick: (text: string) => void
+  /** A suggestion of a reply was picked: its text goes to the card that made it. */
+  onSuggestion: (text: string, card?: string) => Promise<unknown>
+  header?: ReactNode
+}) {
   const entries = useThread()
   const mood = useMainMood()
   const mascot = useMascot()
   const live = useThreadLive()
   const [filter, setFilter] = useState<Filter>('all')
   const listRef = useRef<HTMLOListElement>(null)
-  const shown = collapseRepeats(filter === 'all' ? entries : entries.filter((e) => e.kind === filter))
+  const shown = collapseRepeats(filter === 'all' ? entries : entries.filter((e) => (filter === 'talk' ? isTalk(e) : e.kind === filter)))
   const groups = filter === 'all' ? groupThread(entries) : null
   const statusText = live.status || fallbackStatus(mood)
   const tone = live.questions.length ? 'busy' : moodTone(mood)
@@ -172,6 +183,7 @@ export function Thread({ project, onPick, header }: { project: string; onPick: (
             ? renderWithHours(groups, (g) => (
                 <li key={g.id} className="thread-turn" data-testid="thread-turn">
                   {g.command && <CommandBubble entry={g.command} onPick={onPick} />}
+                  {g.reply && <ReplyBubble entry={g.reply} onSuggestion={onSuggestion} />}
                   {g.reports.length > 0 && <ReportGroup reports={g.reports} />}
                 </li>
               ))
@@ -179,6 +191,8 @@ export function Thread({ project, onPick, header }: { project: string; onPick: (
                 <li key={entry.id} className="thread-turn">
                   {entry.kind === 'command' ? (
                     <CommandBubble entry={entry} onPick={onPick} />
+                  ) : entry.kind === 'reply' ? (
+                    <ReplyBubble entry={entry} onSuggestion={onSuggestion} />
                   ) : (
                     <ReportRow entry={entry} />
                   )}
@@ -243,6 +257,50 @@ function CommandBubble({ entry, onPick }: { entry: ThreadEntry; onPick: (text: s
         <span className="thread-text">{entry.text}</span>
         <CornerDownLeft size={12} className="thread-reuse-icon" aria-hidden="true" />
       </button>
+    </div>
+  )
+}
+
+/** An agent's words to the person, on the left; its suggestions under them, one click each (T-210). */
+function ReplyBubble({ entry, onSuggestion }: { entry: ThreadEntry; onSuggestion: (text: string, card?: string) => Promise<unknown> }) {
+  const [sending, setSending] = useState(false)
+  const pick = async (text: string) => {
+    setSending(true)
+    try {
+      await onSuggestion(text, entry.card)
+    } finally {
+      setSending(false)
+    }
+  }
+  return (
+    <div className="thread-reply" data-testid="thread-reply">
+      <Avatar who={entry.who} />
+      <div className="thread-reply-main">
+        <div className="thread-reply-body">
+          <span className="thread-bubble-head">
+            <span className="thread-who">{entry.who}</span>
+            <time className="thread-time">{time(entry.at)}</time>
+          </span>
+          <span className="thread-text">{entry.text}</span>
+        </div>
+        {!!entry.suggestions?.length && (
+          <div className="thread-suggestions" role="group" aria-label={L('Təkliflər', 'Suggestions')}>
+            {entry.suggestions.map((text, i) => (
+              <button
+                key={i}
+                type="button"
+                className="thread-suggestion"
+                disabled={sending}
+                onClick={() => void pick(text)}
+                title={L(`${entry.who}-ə göndər`, `Send to ${entry.who}`)}
+                data-testid="thread-suggestion"
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

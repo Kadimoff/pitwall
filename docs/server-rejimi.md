@@ -329,6 +329,9 @@ Terminal çıxışında dev server ünvanı görünəndə (`npm run dev`: `Local
   - Növbədəki mesajlar gəldikləri sıra ilə gedir. Bir terminal üçün növbədə ən çox 20 mesaj olur, artığı rədd edilir. Sessiya bağlananda növbə silinir.
   - Göndərən agent «Queued for «X»: its person is typing there; it is typed once they stop (N waiting)» cavabını alır. `/input` belə mesaja `202 {queued: N}` qaytarır, dərhal yazılanda isə `204`.
   - İnsanın öz yazısı heç vaxt gecikmir: o, yalnız qeyd olunur.
+- **Main-in cavabı Thread-də** (T-210). `reply {text, suggestions?}` cavabı insanın Thread-inə yazır, ən çoxu 4 təklif düyməsi ilə. Alət `planner` rolundadır.
+  - Səhifə bağlıdırsa, cavab desk növbəsində gözləyir və açılanda əsl vaxtı ilə görünür. Bir üzv üçün ən çox 100 cavab qalır, köhnələri atılır; 20 sual limitinə sayılmır.
+  - Təklifə klik onu cavabı yazan karta düz mətn kimi göndərir. Təklifi agent yazıb, ona görə lövhə əmri («kill …», «spawn …», `@ad`) kimi oxunmur.
 - **Gecənin mesajları Thread-də** (T-179). Səhifəsiz `send_message` mesajı desk növbəsinə `thread_note` kimi də qoyur. Qeyd göndərənin sahibinə, alan başqa üzvdürsə ona da gedir.
   - Səhifə açılanda qeydlər Thread-ə əsl vaxtı ilə yazılır: «İşçi 1 → Planner: …».
   - Qeydlər T-175-in 20 sual limitinə sayılmır. Bir üzv üçün ən çox 100 qeyd qalır, köhnələri atılır: mesajın özü onsuz da çatıb.

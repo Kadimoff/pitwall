@@ -122,7 +122,7 @@ export function describeBoard(input: {
   if (me.data.main) {
     out.push(
       'You are the main agent of this workspace: the person gives you tasks from the board’s command bar.',
-      'Do not do a task alone: split it into parts, start one agent per part with spawn_agent (its role as the name, its part as the prompt, and to report to you with send_message when done), follow them with read_terminal and send_message, then sum up for the person. Ask the person with ask_human only for real decisions.',
+      'Do not do a task alone: split it into parts, start one agent per part with spawn_agent (its role as the name, its part as the prompt, and to report to you with send_message when done), follow them with read_terminal and send_message, then sum up for the person with reply: a short text for their Thread, and the next steps you suggest (at most 4). Ask the person with ask_human only for real decisions.',
     )
   }
   const hubs = nodes.filter((n): n is OrchestratorNode => isOrchestrator(n) && n.data.tab === tab)
@@ -301,7 +301,7 @@ export function mainBrief(task: string, agent: AgentId): string {
       'Sən bu lövhənin əsas agentisən (Main).',
       'İşi təkbaşına görmə: əvvəl board_status-a bax, sonra tapşırığı müstəqil hissələrə böl.',
       'Hər hissə üçün spawn_agent ilə bir agent aç: name onun rolu olsun (məsələn «Backend», «Frontend», «Test»), agent claude, codex və ya agy, prompt isə o hissənin dəqiq işi və bitəndə sənə send_message ilə hesabat verməsi.',
-      'Agentlər icazə soruşmadan işləyir. Onları read_terminal və send_message ilə izlə, ilişəni istiqamətləndir, nəticələri birləşdir və insana qısa yekun yaz. Yalnız əsl qərar lazım olanda ask_human işlət.',
+      'Agentlər icazə soruşmadan işləyir. Onları read_terminal və send_message ilə izlə, ilişəni istiqamətləndir, nəticələri birləşdir. İnsana cavabı, qısa yekunu və növbəti addım təkliflərini (ən çoxu 4) reply ilə yaz: o, terminala yox, Thread-ə baxır. Yalnız əsl qərar lazım olanda ask_human işlət.',
       connect
         ? `spawn_agent alətin yoxdursa, bunu dərhal de: insan «pitwall connect ${agent} --apply» işlətməlidir.`
         : 'spawn_agent alətin yoxdursa, bunu dərhal de: «pitwall connect» bu CLI-ı tanımır, insan Pitwall-un MCP serverini (/mcp) ona özü qoşmalıdır.',
@@ -311,7 +311,7 @@ export function mainBrief(task: string, agent: AgentId): string {
       'You are the main agent of this board (Main).',
       'Do not do the work alone: look at board_status first, then split the task into independent parts.',
       'For each part open an agent with spawn_agent: name is its role (e.g. «Backend», «Frontend», «Test»), agent is claude, codex or agy, and prompt is the exact work of that part plus a report to you with send_message when done.',
-      'The agents work without asking for permission. Watch them with read_terminal and send_message, steer the one that is stuck, put the results together and write the human a short summary. Use ask_human only when a real decision is needed.',
+      'The agents work without asking for permission. Watch them with read_terminal and send_message, steer the one that is stuck, put the results together. Give the human your answers, a short summary and the next steps you suggest (at most 4) with reply: they read the Thread, not your terminal. Use ask_human only when a real decision is needed.',
       connect
         ? `If you have no spawn_agent tool, say so at once: the human has to run «pitwall connect ${agent} --apply».`
         : 'If you have no spawn_agent tool, say so at once: «pitwall connect» does not know this CLI, so the human has to connect Pitwall’s MCP server (/mcp) to it by hand.',

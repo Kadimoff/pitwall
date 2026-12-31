@@ -67,6 +67,7 @@ pub fn tools_for(role: Role) -> &'static [&'static str] {
             "send_message",
             "open_web",
             "ask_human",
+            "reply",
             "read_terminal",
             "card_changes",
             "read_notes",
