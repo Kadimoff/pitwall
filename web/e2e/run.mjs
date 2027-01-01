@@ -18,7 +18,7 @@ const ALL = [
   'commands', 'groups', 'resume', 'mission', 'layers', 'notes', 'shapes', 'ink', 'images', 'web',
   'composer', 'catalog', 'files', 'keys', 'theme', 'team', 'speech', 'scope', 'handoff', 'docs',
   'loops', 'projects', 'usage', 'waiting', 'clipboard', 'guides', 'main', 'menu', 'output', 'held', 'names', 'logos', 'inspector', 'unsaved', 'singlekeys', 'rename', 'twotabs', 'follow', 'embedded', 'init', 'lang', 'tasks', 'toasts', 'whisper',
-  'kitty', 'thread', 'chat', 'members', 'team-live', 'fresh', 'board-live',
+  'kitty', 'thread', 'chat', 'members', 'team-live', 'fresh', 'board-live', 'prompt',
 ]
 
 const here = dirname(fileURLToPath(import.meta.url))

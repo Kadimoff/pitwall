@@ -220,6 +220,9 @@ export function setBoardProject(path: string | null) {
   boardProject = path
 }
 
+/** What a prompt is for (`POST /api/prompt`, T-218). */
+export type PromptKind = 'general' | 'code' | 'bug' | 'research' | 'design'
+
 /** A loop on a console (`/api/loops`, T-054): the server types `text` again and again. */
 export type LoopTrigger = { kind: 'every'; secs: number } | { kind: 'idle' } | { kind: 'output'; text: string }
 export type LoopSpec = { session: string; text: string; trigger: LoopTrigger; goal?: string; max_runs?: number; max_secs?: number }
@@ -378,6 +381,8 @@ export const api = {
   fsRead: (path: string, at?: RepoPlace) => call<FsText>('GET', `/api/fs/read?path=${encodeURIComponent(path)}${placeQuery(at)}`),
   /** The git state of the viewer's own clone of a workspace's repo (D-024): 404 without a folder, 409 with an old runner. */
   repoStatus: (at: RepoPlace, fresh = false) => call<RepoStatus>('GET', `/api/repo/status?${placeQuery(at).slice(1)}${fresh ? '&fresh=true' : ''}`),
+  /** Turns a rough idea into a professional prompt with the person's own `claude` (T-218); aborting ends it. */
+  writePrompt: (text: string, kind: PromptKind, signal?: AbortSignal) => call<{ prompt: string }>('POST', '/api/prompt', { text, kind }, false, signal),
   loops: () => call<{ loops: LoopInfo[] }>('GET', '/api/loops'),
   startLoop: (spec: LoopSpec) => call<LoopInfo>('POST', '/api/loops', spec),
   stopLoop: (id: string) => call<void>('DELETE', `/api/loops/${encodeURIComponent(id)}`),

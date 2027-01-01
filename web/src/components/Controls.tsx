@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useReactFlow, useViewport } from '@xyflow/react'
-import { BookOpen, BrushCleaning, FolderTree, GitBranch, Keyboard, LayoutGrid, Layers as LayersIcon, ListChecks, Map as MapIcon, Maximize, Minus, NotebookPen, Plus, Radar } from 'lucide-react'
+import { BookOpen, BrushCleaning, FolderTree, GitBranch, Keyboard, LayoutGrid, Layers as LayersIcon, ListChecks, Map as MapIcon, Maximize, Minus, NotebookPen, Plus, Radar, WandSparkles } from 'lucide-react'
 import { AGENTS, type AgentId } from '../agents'
 import { WaitingBadge } from './MissionMap'
 import { L } from '../i18n'
@@ -48,9 +48,9 @@ const SHORTCUTS: [string, string][] = [
   [L('Oxlar / Shift + oxlar', 'Arrows / Shift + arrows'), L('seçiləni 1 px / 10 px tərpət', 'move the picked 1 px / 10 px')],
 ]
 
-type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'github'
+type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'prompt' | 'github'
 
-export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMinimap, side, onSide, review, tab, github = false }: {
+export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMinimap, side, onSide, review, tab, github = false, local = false }: {
   onFit: () => void
   onTidy: () => void
   /** Says what «Lövhəni təmizlə» would take; false: nothing to take. */
@@ -68,6 +68,8 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
   tab: string
   /** The GitHub panel (D-023, D-025): each person's own repos. */
   github?: boolean
+  /** A board of one's own computer: «Prompt» (T-218). */
+  local?: boolean
 }) {
   const [help, setHelp] = useState(false)
   // The first click on «Lövhəni təmizlə» only arms it, for a few seconds.
@@ -133,6 +135,19 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
       >
         <NotebookPen size={16} />
       </button>
+      {local && (
+        <button
+          type="button"
+          className={`icon-button${side === 'prompt' ? ' is-on' : ''}`}
+          title={L('Peşəkar prompt: qısa fikirdən', 'Professional prompt, from a rough idea')}
+          aria-label={L('Peşəkar prompt', 'Professional prompt')}
+          aria-pressed={side === 'prompt'}
+          onClick={() => onSide('prompt')}
+          data-testid="prompt-toggle"
+        >
+          <WandSparkles size={16} />
+        </button>
+      )}
       {github && (
         <button
           type="button"

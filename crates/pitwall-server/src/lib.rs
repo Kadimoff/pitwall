@@ -86,6 +86,7 @@ mod live;
 mod loops;
 mod overlap;
 mod projects;
+mod prompt;
 mod pageless;
 mod runners;
 mod sessions;
@@ -430,6 +431,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/speech", get(speech_status).post(speech_text).layer(DefaultBodyLimit::max(speech::MAX_BYTES + 1)))
         .route("/api/projects", get(projects_list).delete(project_close))
         .route("/api/projects/open", post(project_open))
+        .route("/api/prompt", post(prompt_write))
         .route("/api/loops", get(loops_list).post(loop_start))
         .route("/api/loops/{id}", delete(loop_stop))
         .route("/api/docs", get(docs_list))
@@ -596,6 +598,29 @@ async fn fs_list(State(state): State<Arc<AppState>>, me: Member, Query(query): Q
         Ok(Ok(listing)) => Json(json!({ "path": query.path, "entries": listing.entries, "truncated": listing.truncated })).into_response(),
         Ok(Err(refused)) => fs_refused(refused, &query.path),
         Err(err) => reject(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    }
+}
+
+/// A rough idea in, a professional prompt out (T-218): `{text, kind}` →
+/// `{prompt}`. On the person's own computer only: their `claude` writes it.
+async fn prompt_write(State(state): State<Arc<AppState>>, Json(ask): Json<prompt::Ask>) -> Response {
+    if state.team.is_some() {
+        return reject(StatusCode::NOT_FOUND, "prompts are written on a board of your own computer");
+    }
+    let env = match &state.agent_env {
+        Some(path) => agent_env::load(path).await,
+        None => Vec::new(),
+    };
+    let written = match prompt::cli() {
+        Some(cli) => prompt::write(&cli, &ask, env, &state.env_remove).await,
+        None => Err(prompt::Refused::Missing),
+    };
+    match written {
+        Ok(prompt) => Json(json!({ "prompt": prompt })).into_response(),
+        Err(prompt::Refused::Invalid(why)) => reject(StatusCode::BAD_REQUEST, why),
+        Err(prompt::Refused::Missing) => reject(StatusCode::SERVICE_UNAVAILABLE, "claude is not installed on this computer"),
+        Err(prompt::Refused::Busy) => reject(StatusCode::TOO_MANY_REQUESTS, "two prompts are being written already; wait for one"),
+        Err(prompt::Refused::Failed(why)) => reject(StatusCode::BAD_GATEWAY, why),
     }
 }
 

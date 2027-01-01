@@ -139,6 +139,7 @@ import { TasksPanel, type TasksState } from './components/TasksPanel'
 import { MissionMap } from './components/MissionMap'
 import { DocsPanel } from './components/DocsPanel'
 import { NotesPanel } from './components/NotesPanel'
+import { PromptPanel } from './components/PromptPanel'
 import { LoopLayer } from './components/LoopPanel'
 import { HomeScreen } from './components/HomeScreen'
 import { LoginScreen } from './components/LoginScreen'
@@ -274,7 +275,7 @@ function fitOptions(): FitViewOptions<BoardNode> {
   }
 }
 
-type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'github' | null
+type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'prompt' | 'github' | null
 
 /** The arrow being drawn: from the start node's centre to the pointer. */
 function ArrowDraft({ from, to }: { from: string; to: { x: number; y: number } }) {
@@ -2767,10 +2768,30 @@ function BoardScreen() {
     [send, toast],
   )
 
+  /**
+   * A prompt written in the «Prompt» panel (T-218) goes to this workspace's
+   * Main, or opens one with it. Always as plain text, never read as a board command.
+   */
+  const giveMain = useCallback(
+    async (text: string): Promise<boolean> => {
+      const b = boardRef.current
+      const main = b.nodes.find((n): n is TerminalNode => isTerminal(n) && !!n.data.main && n.data.tab === b.meta.active)
+      if (main && !isLive(main.data.session)) {
+        toast(L(`«${main.data.name}» işləmir: kartında «Yenidən başlat» bas, sonra yenə göndər`, `«${main.data.name}» is not running: press «Restart» on its card, then send again`), 'info')
+        reveal(main.id)
+        return false
+      }
+      const ok = main ? await send([main], text) : await startMainRef.current(text)
+      if (ok) addToThread({ kind: 'command', who: L('Sən', 'You'), text })
+      return ok
+    },
+    [isLive, reveal, send, toast],
+  )
+
   // The right side holds one panel at a time: the task board, the mission map or the layers.
   const [side, setSide] = useState<Side>(() => {
     const saved = window.localStorage.getItem('orch.side')
-    if (saved === 'tasks' || saved === 'mission' || saved === 'layers' || saved === 'files' || saved === 'docs' || saved === 'notes' || saved === 'github') return saved
+    if (saved === 'tasks' || saved === 'mission' || saved === 'layers' || saved === 'files' || saved === 'docs' || saved === 'notes' || saved === 'prompt' || saved === 'github') return saved
     // Before the side panels shared one key, only the task board was remembered.
     return saved === null && stored('orch.tasksOpen', false) ? 'tasks' : null
   })
@@ -4663,12 +4684,14 @@ function BoardScreen() {
             review={review}
             tab={active}
             github
+            local={me.mode !== 'server'}
           />
           {side === 'mission' && <MissionMap tab={active} onClose={closeSide} />}
           {side === 'layers' && <Layers tab={active} onClose={closeSide} />}
           {side === 'files' && <FilesPanel focus={filesFocus} onPin={pinFile} onClose={closeSide} />}
           {side === 'docs' && <DocsPanel onClose={closeSide} onPush={pushFacts} />}
           {side === 'notes' && <NotesPanel workspace={active} name={activeTab?.name ?? active} onClose={closeSide} />}
+          {side === 'prompt' && me.mode !== 'server' && <PromptPanel onMain={giveMain} onClose={closeSide} />}
           {side === 'github' && (
             <GithubPanel onClose={closeSide} onLink={me.mode === 'server' ? (name) => void linkRepo(name) : null} onPlace={me.mode === 'server' ? placeRepo : null} workspace={activeTab?.name ?? active} />
           )}

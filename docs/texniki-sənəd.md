@@ -615,6 +615,18 @@ Firefox və LibreWolf-da Web Speech yoxdur. Orada mikrofon səsi yazır, `pitwal
 - **Ayar (`TopBar.tsx`):** tema düyməsinin yanındakı «Maskot» açarı (`orch.mascot` `localStorage`-da) söndürüləndə əmr sətrində klassik `.orb` qayıdır.
 - **Yoxlama:** `web/e2e/kitty.mjs` (vəziyyət keçidləri, Thread başlığı, `ask_human` kartı, Maskot açarı), `web/e2e/thread.mjs` (sağ/sol söhbət, qruplaşma, filtrlər, tünd/açıq tema), `web/e2e/theme.mjs` (açıq temada Maskot düyməsi və Thread başlıq/status kontrastı ≥ 3:1).
 
+### 5.28 Peşəkar prompt (T-218)
+Sağ alətlər sütunundakı sehrli çubuq «Peşəkar prompt» panelini açır. Yalnız lokal lövhədə var.
+
+1. Fikrini öz sözlərinlə yaz (8000 simvola qədər) və növünü seç: Ümumi, Kod, Xəta, Araşdırma, Dizayn.
+2. «Hazırla» (Ctrl+Enter) onu quruluşlu prompta çevirir. «Dayandır» işi kəsir.
+3. Nəticəni düzəlt, sonra «Main-ə göndər», «Kopyala» və ya «Saxla». Özbaşına heç nə göndərilmir.
+
+- Promptu sənin öz `claude`-un yazır (`claude -p`, Sonnet modeli), yəni bu, Claude limitindən gedir. O, alətsiz, MCP-siz, boş qovluqda işləyir: layihəni oxumur, yalnız yazdığını görür. Vaxt limiti 120 saniyədir.
+- Main-ə gedən mətn heç vaxt lövhə əmri kimi oxunmur. Main yoxdursa, bu promptla açılır.
+- Qaralama və saxlanılanlar (ən çoxu 50) bu brauzerdə qalır.
+- `PITWALL_PROMPT_CLI` `claude` əvəzinə başqa proqramı göstərir.
+
 ---
 
 ## 6. Tapşırıqlar və protokol
@@ -843,6 +855,7 @@ Bütün `/api/*` marşrutları və `/ws/term` yalnız lövhənin öz səhifəsin
 | `GET /api/docs` | Vault-un `.md` qeydləri. Vault yoxdursa `{off: true}` qaytarır. |
 | `GET /api/docs/note?path=` | Qeyd: `{text, version, readonly}` |
 | `PUT /api/docs/note` | `{path, text, version}`. Versiya dəyişibsə `409`, yalnız oxunan qovluq üçün `403`. |
+| `POST /api/prompt` | `{text, kind}` → `{prompt}`: qaralamadan peşəkar prompt ([§5.28](#528-peşəkar-prompt-t-218)). `kind`: `general`, `code`, `bug`, `research`, `design`. `claude` yoxdursa `503`, xəta verirsə `502`, ikisi artıq yazılırsa `429`. Yalnız lokal rejim. |
 | `GET /api/loops` | Loop-lar: `{id, session, text, trigger, goal, max_runs, max_secs, runs, state, reason}` |
 | `POST /api/loops` | Yeni loop: `{session, text, trigger, goal?, max_runs?, max_secs?}`. `trigger`: `{kind: "every", secs}`, `{kind: "idle"}` və ya `{kind: "output", text}`. Limit yoxdursa `400`, konsol yoxdursa `404`. |
 | `DELETE /api/loops/{id}` | Loop-u dayandırır (`204`). Artıq yazılmış sətir Enter-ini alır. |
