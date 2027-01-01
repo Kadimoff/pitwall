@@ -131,7 +131,7 @@ export PITWALL_TOKEN="$(pitwall token codex)"     # codex-i işə salan shell-d�
 
 - **Claude** üçün `connect` iki başlıq qeyd edir: `Authorization: Bearer $PITWALL_TOKEN` və `X-Pitwall-Session: ${PITWALL_SESSION}`. İkincisi agentin hansı kartda (və hansı workspace-də) olduğunu serverə deyir. Lövhədəki hər terminalın mühitində `PITWALL_SESSION` var.
 - **Codex** tokeni `$PITWALL_TOKEN`-dən oxuyur (`--bearer-token-env-var`).
-- **agy** hər MCP alətindən əvvəl icazə soruşur («Allow calling this tool?»). `pitwall connect agy --apply` bunu Pitwall-un alətləri üçün aradan qaldırır: `~/.gemini/antigravity-cli/settings.json` faylında `permissions.allow` siyahısına `mcp(tasks/<alət>)` qaydaları əlavə edir. Qaydalar tapşırıq alətləri, `board_status`, `send_message`, `read_terminal`, `ask_human`, `reply` və `open_web` üçündür. Agent açmaq və dayandırmaq (`spawn_agent`, `stop_agent`) yenə soruşulur.
+- **agy** hər MCP alətindən əvvəl icazə soruşur («Allow calling this tool?»). `pitwall connect agy --apply` bunu Pitwall-un alətləri üçün aradan qaldırır: `~/.gemini/antigravity-cli/settings.json` faylında `permissions.allow` siyahısına `mcp(tasks/<alət>)` qaydaları əlavə edir. Qaydalar tapşırıq alətləri, `board_status`, `send_message`, `read_terminal`, `ask_human`, `reply`, `say` və `open_web` üçündür. Agent açmaq və dayandırmaq (`spawn_agent`, `stop_agent`) yenə soruşulur.
   - Faylın digər ayarları və qaydaları saxlanılır, açarlar əlifba sırasına düşür.
   - Təkrar işlədəndə dublikat yaranmır. Fayl JSON deyilsə, ona toxunulmur, yalnız xəbərdarlıq çıxır.
   - Geri qaytarmaq üçün bu qaydaları fayldan sil.
@@ -875,6 +875,7 @@ Bütün `/api/*` marşrutları və `/ws/term` yalnız lövhənin öz səhifəsin
 | `open_web {url, name?}` | Kartının yanında veb plitə açır (məs. `http://localhost:5173`) |
 | `ask_human {question, options}` | Zəngdə sual göstərir (variantlarla və ya boş siyahı ilə sərbəst cavab). Cavab terminala `[insan]: …` kimi gəlir. |
 | `reply {text, suggestions?}` | Cavabı Thread-ə yazır, ən çoxu 4 təklif düyməsi ilə. Klik təklifi sənin terminalına insanın əmri kimi yazır. Cavab gözləmir. |
+| `say {text}` | Agent indi nə etdiyini bir sətirlə deyir (ən çoxu 120 simvol), məsələn «App.tsx oxuyuram». Bütün rollarda var. Cavab gözləmir; səhifə bağlıdırsa itir, növbəyə düşmür (T-213). |
 | `read_terminal {name, lines?}` | Agentin ekranını mətn kimi oxuyur |
 
 ---

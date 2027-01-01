@@ -11,6 +11,7 @@
 // A Main whose CLI never reached `/mcp` is marked «ALƏTSİZ» with the command
 // that connects it (S-46); the mark goes once it calls a board tool. Narrowed
 // to the least width, a Main's head keeps its name and every mark (S-106).
+// The task that opens a Main is in the Thread once, as written (T-212).
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/main.mjs
 
@@ -34,6 +35,17 @@ await scenario(
     }
     // The terminal wraps a long line: read it as one.
     const flat = async (name) => (await screenText(card(name))).replace(/\n/g, '')
+    // Your words in the Thread, as it shows them; the panel is closed again after.
+    const yourWords = async () => {
+      const button = page.getByTestId('history-button')
+      const thread = page.getByTestId('thread')
+      await button.click()
+      await thread.waitFor()
+      const words = await thread.locator('.thread-command.is-mine .thread-text').allInnerTexts()
+      await button.click()
+      await thread.waitFor({ state: 'hidden' })
+      return words
+    }
 
     await page.getByTestId('empty').waitFor()
     if (!(await bar.getAttribute('placeholder'))?.includes('Main')) fail(`the bar's hint does not name Main: ${await bar.getAttribute('placeholder')}`)
@@ -49,6 +61,11 @@ await scenario(
     await sleep(300)
     await shot('1-main.png')
     step('once Main is ready, the task is typed in after a brief: split it, one agent per part with spawn_agent, they go on without asking')
+
+    // T-212: not also as «→ Main: …».
+    const first = await yourWords()
+    if (first.length !== 1 || first[0] !== 'Bir neçə agent yarat, proqramçı kimi olsunlar') fail(`the task that opened Main is in the Thread as ${JSON.stringify(first)}`)
+    step('the task that opened Main is in the Thread once, as written')
 
     // S-46: the fake CLI never reaches `/mcp`; after the grace (3 s here) the card says so.
     const badge = card('Main').getByTestId('tools-badge')
@@ -154,13 +171,16 @@ await scenario(
     await until('its brief', async () => (await brief()).includes('Tapşırıq: Codex ilə Main yoxlaması'), 30_000)
     if (!(await brief()).includes('pitwall connect codex --apply')) fail('the brief does not name pitwall connect codex')
     if (!(await brief()).includes('agent claude, codex və ya agy')) fail('the brief does not offer agy for the parts')
+    const words = await yourWords()
+    const codexTask = words.filter((w) => w.includes('Codex ilə Main yoxlaması'))
+    if (codexTask.length !== 1 || codexTask[0] !== 'Codex ilə Main yoxlaması' || words.some((w) => w.startsWith('→ Main'))) fail(`the task that opened the Codex Main is in the Thread as ${JSON.stringify(words)}`)
     // Codex does not name its terminal; its token never called: the mark names its own command.
     const codexBadge = codexMain.getByTestId('tools-badge')
     await until('the Codex Main marked', async () => (await codexBadge.count()) === 1, 15_000)
     if (!((await codexBadge.getAttribute('title')) ?? '').includes('pitwall connect codex --apply')) fail(`the Codex mark's hint: ${await codexBadge.getAttribute('title')}`)
     await sleep(300)
     await shot('5-codex-main.png')
-    step('after a reload the pick stays Codex; in a new workspace the task opens a Codex Main without prompts, its brief and its «ALƏTSİZ» mark say «pitwall connect codex --apply»')
+    step('after a reload the pick stays Codex; in a new workspace the task opens a Codex Main without prompts, once in the Thread; its brief and its «ALƏTSİZ» mark say «pitwall connect codex --apply»')
 
     // S-106: narrowed to the least width, the head keeps the name and every mark on one line.
     const head = async () =>

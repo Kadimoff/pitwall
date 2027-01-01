@@ -3,6 +3,8 @@ import { X } from 'lucide-react'
 import type { BoardNode, Wire } from '../board'
 import { useBoardApi, type BoardApi } from '../boardApi'
 import { useActive, usePulse } from '../motion'
+import { useTravel } from '../chat'
+import { TravellingBubble } from './SpeechBubble'
 import { L } from '../i18n'
 import '../kitty-agent.css'
 
@@ -62,6 +64,7 @@ export function WireEdge({ id, source, target, selected }: EdgeProps<Wire>) {
   const hubIsTarget = to?.type === 'orchestrator' && from?.type !== 'orchestrator'
   const live = useActive(sessionsAt(hubIsTarget ? from : to, board))
   const light = usePulse(id)
+  const travel = useTravel(id)
   const leaving = useEdge<Wire>(id)?.className === 'is-leaving'
   if (!from || !to) return null
   const ends = facingSides(boxOf(from), boxOf(to))
@@ -107,6 +110,7 @@ export function WireEdge({ id, source, target, selected }: EdgeProps<Wire>) {
             />
           )}
         </svg>
+        {travel && <TravellingBubble key={travel.id} travel={travel} path={path} />}
       </EdgeLabelRenderer>
       <circle className={`wire-end${live ? ' is-live' : ''}`} cx={ends.sourceX} cy={ends.sourceY} r={3.5} />
       <circle className={`wire-end${live ? ' is-live' : ''}`} cx={ends.targetX} cy={ends.targetY} r={3.5} />

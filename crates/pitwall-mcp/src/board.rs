@@ -149,6 +149,36 @@ const MAX_SUGGESTION: usize = 200;
 /// Characters of a `reply`.
 const MAX_REPLY: usize = 4000;
 
+/// Characters of a `say`.
+const MAX_SAY: usize = 120;
+
+/// `text` on one line: whitespace squeezed, line breaks and control characters gone.
+fn one_line(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct SayArgs {
+    /// What you are doing now, in the person's language: one short line of plain text, at most
+    /// 120 characters, e.g. «App.tsx oxuyuram» or «testlər keçdi».
+    text: String,
+}
+
+impl SayArgs {
+    /// On one line; or what the agent has to change.
+    fn checked(self) -> Result<Self, String> {
+        let text = one_line(&self.text);
+        if text.is_empty() {
+            return Err("there is nothing to say: the text is empty".into());
+        }
+        let length = text.chars().count();
+        if length > MAX_SAY {
+            return Err(format!("say it shorter: {length} characters, at most {MAX_SAY}"));
+        }
+        Ok(Self { text })
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ReplyArgs {
     /// What you say to the person: short plain text (not Markdown), at most 4000 characters.
@@ -170,8 +200,7 @@ impl ReplyArgs {
             return Err(format!("the reply is longer than {MAX_REPLY} characters: say it shorter"));
         }
         // A suggestion is typed into a terminal when picked: no line breaks or control characters.
-        let one_line = |s: &String| s.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
-        let suggestions: Vec<String> = self.suggestions.iter().map(one_line).filter(|s| !s.is_empty()).collect();
+        let suggestions: Vec<String> = self.suggestions.iter().map(|s| one_line(s)).filter(|s| !s.is_empty()).collect();
         if suggestions.len() > MAX_SUGGESTIONS {
             return Err(format!("{} suggestions: give at most {MAX_SUGGESTIONS}", suggestions.len()));
         }
@@ -260,6 +289,14 @@ impl TaskTools {
     }
 
     #[tool(
+        description = "Say in one short line what you are doing now: it shows as a speech bubble over your card, so the person and the team can follow you without reading your terminal. Call it once at each step of your work (when you start something, find something, finish something), at most 120 characters: short, what you are doing, 1 line, e.g. «App.tsx oxuyuram», «testlər keçdi». It is live news: it waits for no answer and is not kept when nobody is watching. Answers, results and suggestions do not go here: the main agent writes them to the person with reply, a worker sends them to its lead with send_message.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn say(&self, Caller(agent): Caller, Session(session): Session, Parameters(args): Parameters<SayArgs>) -> ToolResult {
+        self.board(agent, session, "say", args.checked()?).await
+    }
+
+    #[tool(
         description = "The screen of an agent's terminal in your workspace, as text: what it is doing, what it is asking.",
         annotations(read_only_hint = true)
     )]
@@ -278,7 +315,7 @@ impl TaskTools {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReplyArgs, SpawnAgentArgs, session_id};
+    use super::{ReplyArgs, SayArgs, SpawnAgentArgs, session_id};
 
     #[test]
     fn takes_only_orch_session_ids() {
@@ -302,6 +339,18 @@ mod tests {
         // `suggestions` may be left out.
         let bare: ReplyArgs = serde_json::from_value(serde_json::json!({ "text": "Salam" })).unwrap();
         assert!(bare.checked().unwrap().suggestions.is_empty());
+    }
+
+    #[test]
+    fn a_say_is_one_short_line() {
+        let say = |text: &str| SayArgs { text: text.into() }.checked().map(|args| args.text);
+        assert_eq!(say("  App.tsx\r\n\t oxuyuram\u{1b} \u{7}").as_deref(), Ok("App.tsx oxuyuram"));
+        assert!(say("").unwrap_err().contains("empty"));
+        assert!(say(" \n\u{1b} ").unwrap_err().contains("empty"));
+        // Characters count, not bytes, and only after the cleaning.
+        assert_eq!(say(&format!("  {}\n", "ə".repeat(120))), Ok("ə".repeat(120)));
+        let long = say(&"ə".repeat(121)).unwrap_err();
+        assert!(long.contains("say it shorter") && long.contains("120"), "{long}");
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/team.mjs
 
-import { fail, quickAdd, scenario, screenText, sleep, until } from './harness.mjs'
+import { fail, quickAdd, scenario, screenText, showTerminal, sleep, until } from './harness.mjs'
 
 await scenario(
   'team',
@@ -61,6 +61,7 @@ await scenario(
     // D-021 (T-186): while the person types in a terminal, a message for it waits, and the sender is told so.
     const typeInBackend = async (keys) => {
       // The shield covers a card that is not the active one; on the active card there is none.
+      await showTerminal(card('Backend'))
       await card('Backend').locator('.card-shield').click({ timeout: 1000 }).catch(() => {})
       await card('Backend').locator('.xterm-helper-textarea').focus()
       await page.keyboard.type(keys)
@@ -71,6 +72,7 @@ await scenario(
     if (!queued.includes('Queued for «Backend»')) fail(`the sender is not told the message waits: ${queued}`)
     await page.waitForTimeout(800)
     if ((await screenText(card('Backend'))).includes('novbe-mesaji')) fail('a message was typed into the person’s half-written line')
+    await showTerminal(card('Backend'))
     await card('Backend').locator('.card-shield').click({ timeout: 1000 }).catch(() => {})
     await card('Backend').locator('.xterm-helper-textarea').focus()
     await page.keyboard.press('Enter')
@@ -113,6 +115,7 @@ await scenario(
     // A worker waiting for an answer is reported to its lead once.
     await mcp('send_message', { to: 'Backend', text: 'x' }, me)
     await page.waitForTimeout(300)
+    await showTerminal(card('Backend'))
     await card('Backend').locator('.card-shield').click({ timeout: 1000 }).catch(() => {})
     await card('Backend').locator('.xterm-helper-textarea').focus()
     await page.keyboard.type("printf 'Do you want to proceed?\\n'")

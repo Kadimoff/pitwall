@@ -51,6 +51,7 @@ Diaqram: [[İş axını.canvas]]
 - **Oxu:** tapşırığın «Tapşırıq», «Meyar» və «Kontekst» bölmələrini, «Kontekst»-də adı çəkilən faylları və `files`-dakı yolları. **Bütün layihəni oxuma.**
 - **Yaz:** **yalnız** `files`-dakı yollara. Kənara çıxmaq lazım gəlsə, dayan, səbəbi «Nəticə»-yə yaz və insana de. Bu qaydanı hələ server yoxlamır: Mərhələ 4-dəki sandbox-a qədər agentin öz məsuliyyətindədir.
 - `obsidian/Plan/` qeydlərini dəyişmə. Təklifin varsa, «Nəticə»-yə və ya `obsidian/Plan/Açıq suallar.md` faylına yaz.
+- **De:** hər addımda `say {text}` ilə nə etdiyini bir qısa sətirlə de (ən çoxu 120 simvol), məsələn «App.tsx oxuyuram», «testlər keçdi». Cavab, nəticə və təkliflər üçün `reply` var.
 - git commit və push etmə, yalnız insan istəyəndə.
 
 ## 3. Bitirmək: `finish_task`

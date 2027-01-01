@@ -11064,3 +11064,299 @@ a.gh-sha {
   color: var(--faint);
   font-family: inherit;
 }
+
+/* ── Chat face and speech bubbles (D-026) ──────────────────── */
+/* Over the terminal, which keeps its size and text underneath. */
+.chat-face {
+  position: absolute;
+  inset: 34px 0 0;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--card);
+  color: var(--text);
+  zoom: var(--card-scale, 1);
+}
+
+.chat-face.is-raised {
+  padding-bottom: 50px;
+}
+
+.chat-who {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 14px 8px;
+}
+
+.chat-avatar {
+  display: grid;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.chat-id {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-name,
+.chat-state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-name {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.chat-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.card[data-phase='waiting'] .chat-state {
+  color: var(--warn);
+}
+
+.chat-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 4px 14px 12px;
+  overflow: hidden auto;
+  scrollbar-color: var(--scrollbar) transparent;
+  scrollbar-width: thin;
+}
+
+/* A short chat stands at the bottom, by the newest line. */
+.chat-list > :first-child {
+  margin-top: auto;
+}
+
+.chat-line {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-self: flex-start;
+  align-items: end;
+  column-gap: 10px;
+  max-width: 88%;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px 10px 10px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.chat-line.is-in {
+  align-self: flex-end;
+  border-color: var(--line-strong);
+  border-radius: 10px 4px 10px 10px;
+  background: var(--chip);
+}
+
+.chat-line.is-reply {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+
+.chat-line.is-ask {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
+  background: color-mix(in srgb, var(--warn) 9%, var(--surface));
+}
+
+/* A step is a plain line, not a message. */
+.chat-line.is-say {
+  padding: 1px 2px;
+  border-color: transparent;
+  background: none;
+}
+
+.chat-line-who {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* A long task or report shows its start; the whole of it is in the Thread. */
+.chat-line-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chat-line-time {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-tail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.chat-tail span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-answer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  background: color-mix(in srgb, var(--warn) 8%, var(--card));
+  font-size: 12px;
+}
+
+.chat-answer .button {
+  flex: none;
+}
+
+/* The bubble: over the head, one line, as wide as its card at most. */
+.speech-at {
+  position: absolute;
+  bottom: calc(100% + 9px);
+  left: 0;
+  z-index: 8;
+  display: flex;
+  transform-origin: 0 100%;
+  pointer-events: none;
+}
+
+.speech {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  box-shadow: 0 8px 18px -12px var(--shade);
+}
+
+.speech-at .speech {
+  animation: speech-life 6s ease both;
+}
+
+.speech-at .speech::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: 18px;
+  width: 8px;
+  height: 8px;
+  border: solid var(--line-strong);
+  border-width: 0 1px 1px 0;
+  background: inherit;
+  transform: rotate(45deg);
+}
+
+.speech-from {
+  flex: none;
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.speech-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes speech-life {
+  0% {
+    opacity: 0;
+    translate: 0 5px;
+  }
+  3%,
+  94% {
+    opacity: 1;
+    translate: 0 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* A message on its way along a wire (LEG_MS in chat.ts). */
+.speech-travel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 9;
+  max-width: 220px;
+  offset-rotate: 0deg;
+  offset-anchor: center;
+  pointer-events: none;
+  animation: speech-travel 900ms ease-in-out both;
+}
+
+.speech-travel.is-reverse {
+  animation-direction: reverse;
+}
+
+@keyframes speech-travel {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .speech-at .speech {
+    animation: none;
+  }
+}
+
+/* xterm's own layers (its scrollbar) stay under the chat. */
+.card-body[inert] {
+  isolation: isolate;
+}
+
+/* A narrow head has no room for it beside the chat/terminal switch: «Dublikat» is in the agent's menu too. */
+.card[data-head='tight'] .card-actions [data-testid='card-duplicate'] {
+  display: none;
+}

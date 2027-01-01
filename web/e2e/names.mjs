@@ -2,7 +2,8 @@
 // works without @ («shell-1: …», «shell 2 …»); a mistyped one is not sent
 // anywhere, the bar asks «Bunu nəzərdə tuturdun: @…?» and offers to send it to
 // that card, to fix the text, or, for a name written without @, to send it as
-// written; typing on closes the question.
+// written: to Main, which opens if there is none, never to the picked card
+// (T-203); typing on closes the question.
 //
 //   cargo build -p pitwall-cli && npm --prefix web run build && node web/e2e/names.mjs
 
@@ -22,6 +23,8 @@ await scenario(
       await bar.fill(text)
       await bar.press('Enter')
     }
+    // The terminal wraps a long line: read it as one.
+    const flat = async (name) => (await screenText(card(name))).replace(/\n/g, '')
     const sent = (text) => until(`sent «${text}»`, async () => (await bar.inputValue()) === '')
 
     await say('spawn 2 shell')
@@ -66,9 +69,10 @@ await scenario(
     // The next command is typed at once, while the first is still being sent (S-78): it stays, and asks its own question.
     await guess.getByTestId('guess-plain').click()
     await say('sheel-2: echo yox')
-    await until('sent as written to the picked card', async () => (await screenText(card('shell 2'))).includes('shel-1, echo kimi'))
-    if ((await screenText(card('shell 1'))).includes('kimi')) fail('«olduğu kimi» went to shell 1')
-    step('a name without @ may be meant as plain text: «Olduğu kimi göndər» sends it as written, here to the picked card')
+    await until('Main opened', async () => (await card('Main').getByTestId('card-main').count()) === 1)
+    await until('sent as written to Main', async () => (await flat('Main')).includes('Tapşırıq: shel-1, echo kimi'), 30_000)
+    for (const name of ['shell 1', 'shell 2']) if ((await flat(name)).includes('echo kimi')) fail(`«olduğu kimi» went to ${name}`)
+    step('a name without @ may be meant as plain text: «Olduğu kimi göndər» sends it as written to Main, opened for it; neither the picked shell 2 nor shell 1 gets it')
 
     await until('the next command asks its own question', async () => (await guess.count()) === 1 && (await guess.innerText()).includes('@shell-2'), 8000)
     await sleep(800)
@@ -98,7 +102,8 @@ await scenario(
 
     // Names equally close: each is offered, none is picked for you.
     await say('spawn 1 shell')
-    await until('three shells ready', async () => (await page.locator('[data-testid="terminal-card"][data-phase="ready"]').count()) === 3)
+    // By name: Main is on the board too by now.
+    await until('shell 3 ready', async () => (await card('shell 3').count()) === 1 && (await card('shell 3').getAttribute('data-phase')) === 'ready')
     await say('shel-4: echo hansi-$((3+3))')
     await guess.waitFor()
     const picks = guess.getByTestId('guess-pick')
@@ -160,4 +165,5 @@ await scenario(
     if ((await screenText(card('shell 1b'))).includes('tam-')) fail('Enter completed the name to shell-1b')
     step('with shell-1 and shell-1b: a whole name followed by a command opens no list even with the cursor in it, and Enter sends to shell 1')
   },
+  { fakeAgents: ['claude'] },
 )

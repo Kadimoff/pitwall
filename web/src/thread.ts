@@ -8,13 +8,14 @@ export type ThreadEntry = {
   id: number
   /** Milliseconds since the Unix epoch. */
   at: number
-  /** `reply`: an agent's words to the person (its `reply` tool, T-210). */
-  kind: 'command' | 'report' | 'reply'
+  /** `reply`: an agent's words to the person (its `reply` tool, T-210); `say`: what it is doing (its `say` tool, D-026). */
+  kind: 'command' | 'report' | 'reply' | 'say'
   /** Who said it: «Sən», an orchestrator, or the card a report is about. */
   who: string
   text: string
-  /** For a reply: next steps offered as buttons, and the card they go to. */
+  /** For a reply: next steps offered as buttons. */
   suggestions?: string[]
+  /** For a reply or a say: the card that said it. */
   card?: string
   /** For a report: what happened. */
   tone?: 'done' | 'waiting' | 'exited'
@@ -27,15 +28,21 @@ export type ThreadEntry = {
 const sameReport = (a: ThreadEntry | undefined, b: Pick<ThreadEntry, 'kind' | 'who' | 'text' | 'tone'>) =>
   !!a && a.kind === 'report' && b.kind === 'report' && a.who === b.who && a.text === b.text && a.tone === b.tone
 
+/** The same card saying its next step (D-026): one line, which shows the last. */
+const sameSpeaker = (a: ThreadEntry | undefined, b: Pick<ThreadEntry, 'kind' | 'who' | 'card'>) =>
+  !!a && a.kind === 'say' && b.kind === 'say' && (a.card && b.card ? a.card === b.card : a.who === b.who)
+
+const joins = (a: ThreadEntry | undefined, b: Pick<ThreadEntry, 'kind' | 'who' | 'text' | 'tone' | 'card'>) => sameReport(a, b) || sameSpeaker(a, b)
+
 /**
- * Runs of the same report as one entry, its count summed, its time the
- * last (T-201). For a thread saved before reports were joined as they came.
+ * Runs of the same report, or of one card's `say`s, as one entry, its count
+ * summed, its words and time the last (T-201). For a thread saved before reports were joined as they came.
  */
 export function collapseRepeats(list: readonly ThreadEntry[]): ThreadEntry[] {
   const out: ThreadEntry[] = []
   for (const entry of list) {
     const last = out.at(-1)
-    if (last && sameReport(last, entry)) {
+    if (last && joins(last, entry)) {
       out[out.length - 1] = { ...entry, id: last.id, count: (last.count ?? 1) + (entry.count ?? 1), first: last.first ?? last.at }
     } else out.push(entry)
   }
@@ -82,14 +89,15 @@ export function openThread(project: string): void {
 /**
  * Adds a line; `at` for one said earlier (a message from while the page was
  * closed). The report just said again (an agent that finishes, starts and
- * finishes) counts up on the last line instead of adding one (T-201).
+ * finishes) counts up on the last line instead of adding one (T-201); so does
+ * the next `say` of the card that spoke last, whose words take its place.
  */
 export function addToThread(entry: Omit<ThreadEntry, 'id' | 'at' | 'count' | 'first'> & { at?: number }): void {
   if (!key) return
   const last = entries.at(-1)
   const at = entry.at ?? Date.now()
-  if (last && sameReport(last, entry)) {
-    entries = [...entries.slice(0, -1), { ...last, at, count: (last.count ?? 1) + 1, first: last.first ?? last.at }]
+  if (last && joins(last, entry)) {
+    entries = [...entries.slice(0, -1), { ...last, who: entry.who, text: entry.text, at, count: (last.count ?? 1) + 1, first: last.first ?? last.at }]
     save()
     emit()
     return
@@ -208,11 +216,15 @@ export const isMine = (who: string) => who === 'Sən' || who === 'You'
 /** The talk alone: the person's own words and the agents' replies (T-210). */
 export const isTalk = (entry: ThreadEntry) => entry.kind === 'reply' || (entry.kind === 'command' && isMine(entry.who))
 
+/** The agents among themselves (D-026): their messages to each other and what they say they do. */
+export const isChatter = (entry: ThreadEntry) => entry.kind === 'say' || (entry.kind === 'command' && !isMine(entry.who) && entry.text.startsWith('→ '))
+
 export type ThreadGroup = {
   id: number
   at: number
   command?: ThreadEntry
   reply?: ThreadEntry
+  /** Reports, and the `say`s between them. */
   reports: ThreadEntry[]
 }
 
@@ -222,7 +234,7 @@ export function hourBucket(at: number): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`
 }
 
-/** Groups consecutive reports under the command or reply that preceded them. */
+/** Groups consecutive reports and `say`s under the command or reply that preceded them. */
 export function groupThread(list: readonly ThreadEntry[]): ThreadGroup[] {
   const groups: ThreadGroup[] = []
   for (const entry of list) {

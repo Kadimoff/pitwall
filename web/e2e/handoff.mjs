@@ -8,7 +8,7 @@
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fail, quickAdd, scenario, screenText, until } from './harness.mjs'
+import { fail, intoTerminal, quickAdd, scenario, screenText, until } from './harness.mjs'
 
 const project = mkdtempSync(join(tmpdir(), 'orch-e2e-handoff-project-'))
 
@@ -49,7 +49,7 @@ await scenario(
     step(`Backend is asked to write where it stands to ${path}`)
 
     // The worker writes the file, as an agent would.
-    await card('Backend').locator('.card-shield').click().catch(() => {})
+    await intoTerminal(card('Backend'))
     await page.keyboard.type(`mkdir -p .pitwall/handoff && printf '# Vəziyyət\\nqalan: testlər\\n' > ${path}`)
     await page.keyboard.press('Enter')
     // The page reads the file every 2 s and waits for its size to settle; a loaded machine starts

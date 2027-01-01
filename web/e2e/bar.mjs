@@ -79,10 +79,15 @@ await scenario('bar', Number(process.env.ORCH_E2E_PORT ?? 7783), async ({ page, 
   const thread = page.getByTestId('thread')
   await thread.waitFor()
   const commands = await thread.getByTestId('thread-command').allInnerTexts()
-  const said = commands.map((c) => c.split('\n')[1])
+  const said = (await thread.getByTestId('thread-command').locator('.thread-text').allInnerTexts()).map((c) => c.trim())
   if (said[0] !== 'spawn 1 shell' || said[1] !== '@shell-1 echo tarixce' || said[2] !== '@shell-1 echo yavas') fail(`thread commands: ${JSON.stringify(commands)}`)
   if (!commands[0].startsWith('Sən')) fail('a command does not say who sent it')
-  await until('the report', async () => (await thread.getByTestId('thread-report').allInnerTexts()).some((r) => r.includes('shell 1 bitirdi')), 6000)
+  // The name stands over the report, so its text is «Bitirdi» alone.
+  const reports = () =>
+    thread.getByTestId('thread-report').evaluateAll((all) => all.map((r) => `${r.querySelector('.thread-agent')?.textContent}: ${r.querySelector('.thread-text')?.textContent}`))
+  await until('the report', async () => (await reports()).includes('shell 1: Bitirdi'), 6000).catch(async (e) => {
+    throw new Error(`${e.message}; reports: ${JSON.stringify(await reports())}`)
+  })
   await thread.getByTestId('thread-filter-report').click()
   if (await thread.getByTestId('thread-command').count()) fail('the «Hesabatlar» filter shows commands')
   await thread.getByTestId('thread-filter-all').click()

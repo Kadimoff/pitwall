@@ -138,8 +138,15 @@ pub fn may_talk(board: &Value, from: &Card, to: &Card) -> bool {
     hubs_of(board, to).into_iter().any(|(id, _)| mine.contains(&id))
 }
 
+/// Reminds the main agent to say what it does, and that its results go to the person with `reply`.
+/// The page's `board_status` (`web/src/team.ts`, `SAY_MAIN` and `SAY`) has the same words: change both (T-213, T-216).
+pub const SAY_MAIN: &str = "At each step of your work call say with one short line about what you are doing now, e.g. «App.tsx oxuyuram» or «testlər keçdi». Answers, results and suggestions do not go in say: write them to the person with reply.";
+
+/// The same for every other agent: most have no `reply`, their results go to their lead.
+pub const SAY: &str = "At each step of your work call say with one short line about what you are doing now, e.g. «App.tsx oxuyuram» or «testlər keçdi». Answers, results and suggestions do not go in say: send them to your lead with send_message.";
+
 /// What the page says when it is closed, at the end of `board_status`.
-pub const CLOSED: &str = "The person's board page is closed, so the server answers: board_status, read_terminal, send_message, card_changes and the task tools work, ask_human leaves the question for the person and reply leaves your words in their Thread; spawn_agent, stop_agent and open_web wait until the page is open again.";
+pub const CLOSED: &str = "The person's board page is closed, so the server answers: board_status, read_terminal, send_message, card_changes and the task tools work, ask_human leaves the question for the person and reply leaves your words in their Thread; say is not kept; spawn_agent, stop_agent and open_web wait until the page is open again.";
 
 /// `board_status` without the page: `state` says how a card is (working, ready, ended).
 pub fn describe(board: &Value, me: &Card, state: impl Fn(&Card) -> &'static str) -> String {
@@ -180,6 +187,7 @@ pub fn describe(board: &Value, me: &Card, state: impl Fn(&Card) -> &'static str)
     let talk: Vec<String> = here.iter().filter(|card| may_talk(board, me, card)).map(|card| format!("«{}»", card.name)).collect();
     out.push(String::new());
     out.push(format!("You may message: {}.", if talk.is_empty() { "nobody yet".to_string() } else { talk.join(", ") }));
+    out.push(if me.main { SAY_MAIN } else { SAY }.into());
     out.push(CLOSED.into());
     out.join("\n")
 }
@@ -240,9 +248,20 @@ mod tests {
                  Not wired to an orchestrator:\n\
                  - «Tək»: shell, working\n\
                  \n\
-                 You may message: «İşçi 1», «Test».\n{CLOSED}"
+                 You may message: «İşçi 1», «Test».\n{SAY_MAIN}\n{CLOSED}"
             )
         );
+        let worker = describe(&board, &card_of(&board, "s-w").unwrap(), state);
+        assert!(worker.ends_with(&format!("\n{SAY}\n{CLOSED}")), "{worker}");
+        assert!(!worker.contains(SAY_MAIN), "{worker}");
+    }
+
+    #[test]
+    fn the_page_reminds_of_say_in_the_same_words() {
+        let page = include_str!("../../../web/src/team.ts");
+        for (name, words) in [("SAY_MAIN", SAY_MAIN), ("SAY", SAY)] {
+            assert!(page.contains(&format!("const {name} = '{words}'")), "web/src/team.ts: {name} differs");
+        }
     }
 
     #[test]

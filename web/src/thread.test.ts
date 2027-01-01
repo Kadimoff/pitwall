@@ -2,7 +2,7 @@
 //   node --test web/src/thread.test.ts
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addToThread, collapseRepeats, groupThread, isTalk, openThread, threadNow } from './thread.ts'
+import { addToThread, collapseRepeats, groupThread, isChatter, isTalk, openThread, threadNow } from './thread.ts'
 
 test('the same report again counts up on the last line', () => {
   openThread('repeats')
@@ -50,4 +50,24 @@ test('a reply stands between the reports, and the talk is yours and the replies'
     ['spawn: Backend', 0],
   ])
   assert.deepEqual(list.filter(isTalk).map((e) => e.at), [1, 3, 4])
+})
+
+test('one card saying its steps is one line with the last; «Danışıq» is the agents alone', () => {
+  openThread('says')
+  addToThread({ kind: 'command', who: 'Sən', text: '→ Backend: başla', at: 1 })
+  addToThread({ kind: 'say', who: 'Backend', text: 'faylı oxuyuram', card: 'b', at: 2 })
+  addToThread({ kind: 'say', who: 'Backend', text: 'testlər keçdi', card: 'b', at: 3 })
+  addToThread({ kind: 'say', who: 'Backend', text: 'başqa kart, eyni ad', card: 'c', at: 4 })
+  addToThread({ kind: 'report', who: 'Backend', text: 'Backend finished', tone: 'done', at: 5 })
+  addToThread({ kind: 'say', who: 'Backend', text: 'yenə mən', card: 'c', at: 6 })
+  addToThread({ kind: 'command', who: 'Backend', text: '→ Main: hazırdır', at: 7 })
+  addToThread({ kind: 'command', who: 'Main', text: 'spawn: Test', at: 8 })
+  addToThread({ kind: 'reply', who: 'Main', text: 'Bitdi', card: 'm', at: 9 })
+  const list = threadNow()
+  assert.equal(list.length, 8)
+  assert.deepEqual({ text: list[1].text, count: list[1].count, first: list[1].first, at: list[1].at }, { text: 'testlər keçdi', count: 2, first: 2, at: 3 })
+  assert.equal(groupThread(list)[0].reports.length, 4)
+  const chatter = collapseRepeats(list.filter(isChatter))
+  assert.deepEqual(chatter.map((e) => [e.text, e.count]), [['testlər keçdi', 2], ['yenə mən', 2], ['→ Main: hazırdır', undefined]])
+  assert.deepEqual(list.filter(isTalk).map((e) => e.at), [1, 9])
 })

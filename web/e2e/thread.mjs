@@ -4,7 +4,8 @@
 // row as one line «×5», hour dividers, collapsible report groups, filters,
 // empty state, and both dark & light themes. Then Main's `reply` (T-210): its
 // words as a bubble, its suggestions as buttons that go to it as plain text,
-// and the «Söhbət» filter.
+// and the «Söhbət» filter. The text that opens Main is there once, as written
+// (T-212).
 //
 //   npm --prefix web run build && node web/e2e/thread.mjs
 
@@ -133,6 +134,12 @@ await scenario('thread', Number(process.env.ORCH_E2E_PORT ?? 7789), async ({ pag
   await until('Main', async () => (await main.count()) === 1)
   const flat = async () => (await screenText(main)).replace(/\n/g, '')
   await until('the brief', async () => (await flat()).includes('Tapşırıq: testləri yoxla'), 30_000)
+  // T-212: the text that opened Main is in the Thread once, as you wrote it.
+  if (!(await thread.isVisible())) await page.getByTestId('history-button').click()
+  await thread.waitFor()
+  const firstWords = await thread.locator('.thread-command.is-mine .thread-text').allInnerTexts()
+  if (firstWords.length !== 1 || firstWords[0] !== 'testləri yoxla') fail(`the text that opened Main is in the Thread as ${JSON.stringify(firstWords)}`)
+  step('the text that opened Main is in the Thread once, as written')
   const me = { session: (await main.getAttribute('data-session')) ?? '' }
   if (!(await mcp('board_status', {}, me)).includes('with reply')) fail('board_status does not tell Main to use reply')
   await mcp('reply', { text: ' ' }, { ...me, refused: true })

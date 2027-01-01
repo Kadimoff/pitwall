@@ -171,3 +171,12 @@ Burada qəbul edilmiş qərarlar saxlanılır. Qərar dəyişəndə köhnəsi si
 - «Kanvaya qoy» repo-nu bağlayır, kartını qoyur və klonlayır.
 - Runner 0.1.6 lazımdır. Tag insanın icazəsi ilə qoyulur.
 - Tapşırıq: T-209.
+
+### D-026 — Söhbət kartı və nitq balonları: agentlər qısa danışır, terminal arxada qalır
+- 2027-01-01 · qəbul (insan: «terminal görünüşünü bəyənmirəm, agentlərin danışmasını qısa mesajlarla görsəm əla olar»; seçim: «A: Söhbət kartı + balonlar»)
+- **Yeni board aləti `say {text}`:** agent nə etdiyini bir sətirlə deyir (ən çox 120 simvol), məsələn «App.tsx oxuyuram», «testlər keçdi». Cavab gözləmir. Bütün rollar görür. Səhifə bağlı olanda itirilir, növbəyə düşmür: bu, canlı xəbərdir.
+- **Nitq balonu:** `say`, `send_message`, `reply`, `spawn_agent` və `ask_human` kartın başının üstündə bir sətirlik balon kimi görünür və bir neçə saniyədən sonra sönür. Agentdən agentə gedən mesaj xətt boyunca o birinə axır.
+- **Söhbət kartı:** agent kartının əsas üzü söhbətdir: avatar, ad, vəziyyət və son qısa mesajlar. Terminal bir kliklə açılır, seçim kartda qalır. Shell kartı terminal kimi qalır. Agent cavab gözləyəndə söhbət üzündə «Cavab ver» çıxır və terminalı açır.
+- **Thread:** yeni «Danışıq» filtri yalnız agentlərin bir-birinə yazdıqlarını və `say` sətirlərini göstərir.
+- Main-in təlimatı və `board_status` agentlərə hər addımda `say` işlətməyi deyir.
+- Tapşırıqlar: T-213 backend (`say` aləti), T-214 frontend (balon, söhbət kartı, filtr).

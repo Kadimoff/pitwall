@@ -76,6 +76,8 @@ export type TerminalData = Common & {
   grants?: string[]
   /** Server mode: «Mesaj qəbul etmirəm»: other people's agents may not message it (`orch.quiet`, D-021); only the owner changes it. */
   quiet?: boolean
+  /** An agent card that shows its terminal; none: its chat (`orch.face`, D-026). */
+  face?: 'terminal'
   /** Server mode: the workspace's other repo it works in (`orch.repo`, T-190); none: its project. */
   repo?: string
   /** A GitHub terminal (`orch.github`, D-022): a restart opens it as one again. */
@@ -439,6 +441,7 @@ export function fromCanvas(raw: unknown): Board {
           ...(data.main === true ? { main: true } : {}),
           ...(Array.isArray(data.grants) && data.grants.length ? { grants: data.grants.filter((g): g is string => typeof g === 'string') } : {}),
           ...(data.quiet === true ? { quiet: true } : {}),
+          ...(data.face === 'terminal' ? { face: 'terminal' as const } : {}),
           ...(typeof data.repo === 'string' && data.repo ? { repo: data.repo } : {}),
           ...(data.github === true ? { github: true } : {}),
           ...layerOf(data),
@@ -728,6 +731,7 @@ export function toCanvas(board: Board): Json {
         ...(node.data.main ? { main: true } : {}),
         ...(node.data.grants?.length ? { grants: node.data.grants } : {}),
         ...(node.data.quiet ? { quiet: true } : {}),
+        ...(node.data.face ? { face: node.data.face } : {}),
         ...(node.data.repo ? { repo: node.data.repo } : {}),
         ...(node.data.github ? { github: true } : {}),
         group: node.parentId ?? null,

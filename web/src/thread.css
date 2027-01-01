@@ -781,3 +781,27 @@
     animation: none;
   }
 }
+
+/* ── What an agent says it is doing (D-026): one slim line ── */
+.thread-say {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 1px 2px 1px 40px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.thread-say .thread-agent {
+  flex: none;
+  max-width: 40%;
+}
+
+.thread-say .thread-text {
+  color: var(--muted);
+}
+
+.thread-say .thread-count {
+  background: var(--chip);
+}

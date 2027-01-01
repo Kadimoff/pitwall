@@ -277,11 +277,19 @@ export async function quickAdd(page, what) {
   await button.click()
 }
 
+/** An agent's card opens with its chat (D-026): shows its terminal instead, if it does not already. */
+export async function showTerminal(card) {
+  if ((await card.getAttribute('data-face')) !== 'chat') return
+  await card.getByTestId('card-face').click()
+  await until('the terminal face', async () => (await card.getAttribute('data-face')) === 'terminal')
+}
+
 /**
  * Puts the cursor in a terminal card. An unpicked card's screen is covered
  * (a drag there moves the card); the first click picks it and focuses it.
  */
 export async function intoTerminal(card, options = {}) {
+  await showTerminal(card)
   const shield = card.locator('.card-shield')
   if (await shield.count()) await shield.click(options)
   else await card.locator('.card-body').click(options)

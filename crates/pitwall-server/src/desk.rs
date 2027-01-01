@@ -51,6 +51,15 @@ pub const LEFT: &str = "The person's board page is closed: your question waits f
 /// What an agent hears when its reply is left for a closed page (T-210).
 pub const REPLY_LEFT: &str = "The person's board page is closed: your reply waits and shows in the Thread when they open it.";
 
+/// What an agent hears when it says what it is doing and no page shows it (T-213).
+pub const SAY_UNSEEN: &str = "nobody is watching the board now";
+
+/// How long a `say` waits for the page: the agent should not stand still for it.
+const SAY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What an agent hears when the page took too long.
+const NO_ANSWER: &str = "the board did not answer in time: is its page still open?";
+
 /// What an agent hears when no page of its person is open and the server cannot answer for it.
 const NOT_OPEN: &str = "the board is not open in a browser: ask the person to open Pitwall's page, then try again";
 
@@ -155,7 +164,7 @@ impl Desk {
             Ok(Err(_)) => Err("the board dropped the request".into()),
             Err(_) => {
                 lock(&self.inner).open.retain(|open| open.ask.id != id);
-                Err("the board did not answer in time: is its page still open?".into())
+                Err(NO_ANSWER.into())
             }
         }
     }
@@ -609,6 +618,13 @@ impl Board for DeskBoard {
                 self.desk.line_for(member, &caller, tool, args);
                 return Ok(REPLY_LEFT.into());
             }
+            // What it is doing now is live news: with no page to show it, it is dropped (T-213).
+            if tool == "say" {
+                return match self.desk.ask_for(member, &caller, tool, args, SAY_TIMEOUT).await {
+                    Err(why) if why == NOT_OPEN || why == NO_ANSWER => Ok(SAY_UNSEEN.into()),
+                    said => said,
+                };
+            }
             if tool != "read_terminal" {
                 return self.desk.ask_for(member, &caller, tool, args, ASK_TIMEOUT).await;
             }
@@ -721,6 +737,38 @@ mod tests {
         assert_eq!(replies[0].args["suggestions"], json!(["Davam et"]));
         assert_eq!(replies[0].session.as_deref(), Some("1-1"));
         assert!(replies[0].args["at"].as_u64().unwrap() >= before);
+    }
+
+    #[tokio::test]
+    async fn a_say_goes_to_an_open_page_and_is_dropped_without_one() {
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), overlaps: Arc::default(), audit: None, root: Some("k4".into()), board: None, runners: None };
+        let member = desk.member_of(&caller());
+        let say = |text: &str| desk.call(caller(), "say", json!({ "text": text }));
+
+        // Nobody is there: no error, and nothing waits for the page that opens later.
+        assert_eq!(say("App.tsx oxuyuram").await.as_deref(), Ok(SAY_UNSEEN));
+        assert!(desk.desk.poll_for(member.as_deref(), Duration::from_millis(20)).await.is_empty());
+
+        // The page is open now: it gets the line as an ask, and its answer is the agent's.
+        let page = async {
+            let asks = desk.desk.poll_for(member.as_deref(), Duration::from_secs(2)).await;
+            assert_eq!(asks.len(), 1);
+            assert_eq!((asks[0].tool.as_str(), &asks[0].args), ("say", &json!({ "text": "testlər keçdi" })));
+            assert_eq!(asks[0].session.as_deref(), Some("1-1"));
+            desk.desk.answer_for(member.as_deref(), asks[0].id, Ok("shown on the board".into()));
+        };
+        let (said, ()) = tokio::join!(say("testlər keçdi"), page);
+        assert_eq!(said.as_deref(), Ok("shown on the board"));
+    }
+
+    #[tokio::test]
+    async fn a_say_the_page_never_answers_is_no_error_and_does_not_stay() {
+        let desk = DeskBoard { desk: Arc::new(Desk::default()), sessions: Arc::new(Sessions::default()), typing: Arc::default(), limits: Arc::default(), overlaps: Arc::default(), audit: None, root: Some("k4".into()), board: None, runners: None };
+        let member = desk.member_of(&caller());
+        // A page that closed a moment ago still counts as open.
+        assert!(desk.desk.poll_for(member.as_deref(), Duration::from_millis(20)).await.is_empty());
+        assert_eq!(desk.call(caller(), "say", json!({ "text": "build gedir" })).await.as_deref(), Ok(SAY_UNSEEN));
+        assert!(desk.desk.poll_for(member.as_deref(), Duration::from_millis(20)).await.is_empty());
     }
 
     #[tokio::test]

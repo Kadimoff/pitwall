@@ -60,7 +60,13 @@ use, on your machine.
 - **Orchestrators:** wire cards to an orchestrator card and its own input goes to every agent on
   it. Electric pulses run along the wires to agents that are working.
 - **The Thread** reads like a chat with Main: your words on the right, agents' commands and reports
-  on the left, repeated reports folded into one line (×5). It is kept per project.
+  on the left, repeated reports folded into one line (×5). Its «Agents» filter shows only what the
+  agents say to each other and what they are doing. It is kept per project.
+- **Chat cards and speech bubbles:** an agent's card opens with its chat: its cat, its state and its
+  last short messages. One click shows the terminal, and the card remembers which you chose. Agents
+  say each step in one line (`say`), which pops up as a bubble over the card, and a message between
+  agents travels along the wire to the other card. When an agent waits for you, «Answer» opens its
+  terminal with the cursor in it.
 
 **A task board agents share**
 - Tasks are plain Markdown files with frontmatter in an Obsidian vault. Agents `create`, `claim`,

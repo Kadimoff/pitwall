@@ -108,6 +108,7 @@ import { assign, glide, liveOf, pulse, useLives } from './motion'
 import { allHeld, CLEAR_MS, hold, holdMs, isAnswer, isHeld, START_MS, take, useHeld } from './held'
 import { asksPerson } from './status'
 import { addToThread, openThread, syncThreadLive } from './thread'
+import { addToChat, legsBetween, onFace, openChats, pickFace, sendBubble, showBubble } from './chat'
 import { noteMainCommand, noteMainReadTerminal, noteMainSpawn, noteMainTool, noteWorkerDone, syncMainBoard, useMainMood } from './mainMood'
 import { ThreadWatcher } from './components/ThreadWatcher'
 import { handle, parseCommand } from './commands'
@@ -1602,6 +1603,24 @@ function BoardScreen() {
     [update],
   )
 
+  // Chat or terminal on an agent's card (D-026): chat is not written down.
+  const setFace = useCallback(
+    (nodeId: string, face: 'chat' | 'terminal') =>
+      update((b) => ({
+        ...b,
+        nodes: b.nodes.map((n) => {
+          if (n.id !== nodeId || !isTerminal(n)) return n
+          const { face: _old, ...rest } = n.data
+          return { ...n, data: face === 'terminal' ? { ...rest, face } : rest } as BoardNode
+        }),
+      })),
+    [update],
+  )
+  useEffect(() => {
+    onFace(setFace)
+    return () => onFace(null)
+  }, [setFace])
+
   const styleGroup = useCallback(
     (groupId: string, patch: { tint?: string; role?: string }) =>
       update((b) => ({
@@ -2481,6 +2500,7 @@ function BoardScreen() {
           await api.input(session, text, false)
           await sleep(ENTER_DELAY_MS)
           await api.input(session, '', true)
+          if (card.data.agent !== 'shell') addToChat(card.id, { kind: 'in', who: L('Sən', 'You'), text })
         }),
       )
       const failed = results.filter((r) => r.status === 'rejected').length
@@ -3564,7 +3584,10 @@ function BoardScreen() {
   const review = tasks.kind === 'ready' ? tasks.tasks.filter((t) => t.status === 'review').length : 0
   useEffect(() => window.localStorage.setItem('orch.agentsOpen', agentsOpen ? '1' : '0'), [agentsOpen])
   useEffect(() => window.localStorage.setItem('orch.yolo', yolo ? '1' : '0'), [yolo])
-  useEffect(() => openThread(board.meta.project), [board.meta.project])
+  useEffect(() => {
+    openThread(board.meta.project)
+    openChats(board.meta.project)
+  }, [board.meta.project])
   useEffect(() => window.localStorage.setItem('orch.minimap', minimap ? '1' : '0'), [minimap])
 
 
@@ -3648,7 +3671,11 @@ function BoardScreen() {
           clearSince.delete(session)
           const due = take((item) => item.session !== session || item.why === 'start')
           void (async () => {
-            for (const item of due) await typeInto(session, item.text).catch(() => undefined)
+            for (const item of due) {
+              const sent = await typeInto(session, item.text).then(() => true, () => false)
+              const card = boardRef.current.nodes.filter(isTerminal).find((n) => n.data.session === session)
+              if (sent && card && card.data.agent !== 'shell') addToChat(card.id, { kind: 'in', who: L('Sən', 'You'), text: item.text })
+            }
             const name = due[0]?.name ?? ''
             toast(L(`${name}-ə gözləyən ${due.length > 1 ? `${due.length} əmr` : 'əmr'} göndərildi`, `${due.length > 1 ? `${due.length} waiting commands` : 'The waiting command'} sent to ${name}`), 'info')
           })()
@@ -3685,6 +3712,7 @@ function BoardScreen() {
       }
       setQuestions((all) => all.filter((q) => q.id !== id))
       addToThread({ kind: 'command', who: L('Sən', 'You'), text: `→ ${card.data.name}: ${answer}` })
+      addToChat(card.id, { kind: 'in', who: L('Sən', 'You'), text: answer })
     },
     [isLive, questions, toast, typeInto],
   )
@@ -3710,7 +3738,9 @@ function BoardScreen() {
 
   // The main agent (T-072): the CLI picked in the command bar (T-108, Claude
   // Code at first) without permission prompts, so it and the agents it starts
-  // go on without asking; the person's task goes to it.
+  // go on without asking; the person's task goes to it. It writes nothing to
+  // the Thread: its only way in is `run` (bar → execute → broadcast), which
+  // keeps the task there once, as written, when this returns true (T-212).
   const startMain = useCallback(
     async (task: string): Promise<boolean> => {
       const id = mainAgent()
@@ -3737,11 +3767,11 @@ function BoardScreen() {
       patchData(card.id, { main: true })
       noteMainCommand()
       window.setTimeout(() => reveal(card.id), 80)
-      addToThread({ kind: 'command', who: L('Sən', 'You'), text: `→ ${card.data.name}: ${task.trim()}` })
+      addToChat(card.id, { kind: 'in', who: L('Sən', 'You'), text: task.trim() })
       void typeWhenReady(card.data.session, mainBrief(task, id))
       return true
     },
-    [addToThread, patchData, reveal, spawn, toast, typeWhenReady],
+    [patchData, reveal, spawn, toast, typeWhenReady],
   )
   startMainRef.current = startMain
 
@@ -3913,6 +3943,15 @@ function BoardScreen() {
         const { from, to, text, at } = ask.args as Record<string, unknown>
         if (typeof from === 'string' && typeof to === 'string' && typeof text === 'string' && text.trim()) {
           addToThread({ kind: 'command', who: from, text: `→ ${to}: ${text.slice(0, 4000)}`, at: typeof at === 'number' ? at : undefined })
+          // It names its cards only; a name two cards share is nobody's.
+          const when = typeof at === 'number' ? at : undefined
+          const only = (name: string) => {
+            const named = terminals.filter((n) => n.data.name === name)
+            return named.length === 1 ? named[0] : undefined
+          }
+          const [sender, receiver] = [only(from), only(to)]
+          if (sender) addToChat(sender.id, { kind: 'out', who: to, text: text.slice(0, 4000), at: when })
+          if (receiver) addToChat(receiver.id, { kind: 'in', who: from, text: text.slice(0, 4000), at: when })
         }
         return 'noted'
       }
@@ -3924,6 +3963,10 @@ function BoardScreen() {
         const suggestions = raw.filter((s): s is string => typeof s === 'string' && !!s.trim()).map((s) => s.replace(/\s+/g, ' ').trim().slice(0, 200)).slice(0, 4)
         const who = card?.data.name ?? ask.agent
         addToThread({ kind: 'reply', who, text: words, suggestions: suggestions.length ? suggestions : undefined, card: card?.id, at })
+        if (card) {
+          addToChat(card.id, { kind: 'reply', text: words, at })
+          if (at === undefined) showBubble(card.id, words)
+        }
         toast(`${who}: ${words.length > 160 ? `${words.slice(0, 160)}…` : words}`, 'info', 6000)
         return 'The person sees it in the Thread; a suggestion they pick is typed into your terminal as their command.'
       }
@@ -4029,8 +4072,12 @@ function BoardScreen() {
           if (tab === boardRef.current.meta.active) window.setTimeout(() => reveal(card.id, [hub.id, caller.id]), 80)
           toast(L(`«${caller.data.name}» «${card.data.name}» agentini açdı${yolo ? ' · YOLO' : ''}`, `«${caller.data.name}» opened the agent «${card.data.name}»${yolo ? ' · YOLO' : ''}`), 'info')
           addToThread({ kind: 'command', who: caller.data.name, text: `spawn: ${card.data.name} (${entry.label}${yolo ? ', yolo' : ''})` })
+          showBubble(caller.id, L(`«${card.data.name}» agentini açdım`, `I opened «${card.data.name}»`))
           const prompt = text('prompt')
-          if (prompt && card.data.session) void typeWhenReady(card.data.session, prompt)
+          if (prompt && card.data.session) {
+            if (agent !== 'shell') addToChat(card.id, { kind: 'in', who: caller.data.name, text: prompt })
+            void typeWhenReady(card.data.session, prompt)
+          }
           const notes = [
             prompt ? 'Your prompt is typed in once it is ready.' : 'Give it work with send_message.',
             wantYolo && !yolo ? (allowed ? `${entry.label} has no yolo flag, so it may ask before acting.` : 'YOLO is off at the board, so it asks before acting; its questions come to you.') : '',
@@ -4064,6 +4111,12 @@ function BoardScreen() {
           const queued = await typeInto(card.data.session as string, `[${caller.data.name}]: ${body}`, caller.data.session ?? undefined, true)
           if (card.data.main && caller.data.lead === card.id && tab === b.meta.active) noteWorkerDone(caller.id)
           addToThread({ kind: 'command', who: caller.data.name, text: `→ ${card.data.name}: ${body}` })
+          const words = text('text')
+          addToChat(caller.id, { kind: 'out', who: card.data.name, text: words })
+          addToChat(card.id, { kind: 'in', who: caller.data.name, text: words })
+          const by = (n: TerminalNode) => (n.parentId ? [n.id, n.parentId] : [n.id])
+          showBubble(caller.id, `→ ${card.data.name}: ${words}`)
+          sendBubble(legsBetween(by(caller), by(card), shared.map((h) => h.id), b.edges.filter(isWire)), card.id, words, caller.data.name)
           // Its person is typing there: the server types it once they stop (T-186).
           if (queued) return `Queued for «${card.data.name}»: its person is typing there; it is typed once they stop (${queued} waiting).`
           return `Sent to «${card.data.name}».`
@@ -4091,12 +4144,23 @@ function BoardScreen() {
         case 'reply':
           return reply(caller)
 
+        case 'say': {
+          const words = text('text', 200).replace(/\s+/g, ' ')
+          if (!words) throw new Refused('there is nothing to say: the text is empty')
+          showBubble(caller.id, words)
+          addToChat(caller.id, { kind: 'say', text: words })
+          addToThread({ kind: 'say', who: caller.data.name, text: words, card: caller.id })
+          return 'shown on the board'
+        }
+
         case 'ask_human': {
           const question = text('question', 1000)
           if (!question) throw new Refused('the question is empty')
           const raw: unknown[] = Array.isArray(args.options) ? args.options : []
           const options = raw.filter((o): o is string => typeof o === 'string' && !!o.trim()).map((o) => o.trim().slice(0, 80)).slice(0, 6)
           setQuestions((all) => [...all, { id: newId('q'), card: caller.id, name: caller.data.name, text: question, options, at: Date.now() }])
+          addToChat(caller.id, { kind: 'ask', text: question })
+          showBubble(caller.id, question)
           toast(L(`«${caller.data.name}» soruşur: ${question.slice(0, 120)}`, `«${caller.data.name}» asks: ${question.slice(0, 120)}`), 'info', 6000)
           return 'The person sees your question under the bell; their answer is typed into your terminal as `[insan]: …`. Carry on with what does not depend on it.'
         }
@@ -4229,11 +4293,12 @@ function BoardScreen() {
     if (card.data.tab !== b.meta.active) switchTab(card.data.tab)
     update((x) => ({ ...x, nodes: x.nodes.map((n) => (!!n.selected === (n.id === next) ? n : { ...n, selected: n.id === next })) }))
     reveal(next)
-    // The cursor goes into its terminal, to answer at once.
+    // The cursor goes into its terminal, to answer at once: its chat makes room (D-026).
+    if (isTerminal(card) && card.data.agent !== 'shell' && !card.data.face && !theirsRef.current(card)) pickFace(card.id, 'terminal')
     let tries = 30
     const focus = () => {
       const input = document.querySelector<HTMLTextAreaElement>(`.react-flow__node[data-id="${next}"] .xterm-helper-textarea`)
-      if (input) input.focus()
+      if (input && !input.closest('[inert]')) input.focus()
       else if (tries-- > 0) window.requestAnimationFrame(focus)
     }
     window.requestAnimationFrame(focus)

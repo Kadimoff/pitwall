@@ -177,7 +177,7 @@ impl pitwall_mcp::Board for EchoBoard {
             match (tool, caller.session) {
                 ("workspace", Some(session)) => Ok(format!("ws-{session}")),
                 ("workspace", None) => Err("no card".into()),
-                ("card_changes", _) => Ok(format!("card_changes {args} by {}", caller.agent)),
+                ("card_changes" | "say", _) => Ok(format!("{tool} {args} by {}", caller.agent)),
                 _ => Ok(format!("{tool} by {}", caller.agent)),
             }
         })
@@ -191,6 +191,18 @@ async fn every_role_asks_the_board_what_a_card_changed() {
         let agent = board.connect(token).await;
         let said = agent.ok("card_changes", json!({ "name": "İşçi 1" })).await;
         assert!(said.starts_with(r#"card_changes {"name":"İşçi 1"} by "#), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn every_role_says_what_it_is_doing_in_one_short_line() {
+    let board = Board::start().await;
+    for token in [CLAUDE, AGY, REV, PLAN] {
+        let agent = board.connect(token).await;
+        let said = agent.ok("say", json!({ "text": " testlər\n keçdi\u{1b} " })).await;
+        assert!(said.starts_with(r#"say {"text":"testlər keçdi"} by "#), "{said}");
+        assert!(agent.refused("say", json!({ "text": " \n " })).await.contains("empty"));
+        assert!(agent.refused("say", json!({ "text": "a".repeat(121) })).await.contains("say it shorter"));
     }
 }
 
@@ -247,6 +259,7 @@ async fn agents_see_only_the_tools_of_their_roles() {
         "read_notes",
         "read_terminal",
         "reply",
+        "say",
         "send_message",
         "spawn_agent",
         "stop_agent",
@@ -272,6 +285,7 @@ async fn agents_see_only_the_tools_of_their_roles() {
                 "open_web",
                 "read_note",
                 "read_notes",
+                "say",
                 "send_message",
                 "write_note",
             ],
@@ -290,6 +304,7 @@ async fn agents_see_only_the_tools_of_their_roles() {
                 "read_notes",
                 "read_terminal",
                 "review_task",
+                "say",
                 "send_message",
                 "write_note",
             ],

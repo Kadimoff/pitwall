@@ -56,7 +56,12 @@ kompüterində idarə edir.
 - **Orkestrator:** kartları orkestrator kartına tel ilə bağla, onun öz sətrinə yazılan hər şey
   bağlı agentlərin hamısına gedir. İşləyən agentlərə gedən tellərdə elektrik işığı axır.
 - **Thread** Main ilə söhbət kimi oxunur: sənin sözlərin sağda, agentlərin əmrləri və hesabatları
-  solda. Təkrarlanan hesabat bir sətirdə toplanır (×5). Layihə üzrə saxlanılır.
+  solda. Təkrarlanan hesabat bir sətirdə toplanır (×5). «Danışıq» filtri yalnız agentlərin
+  bir-birinə yazdıqlarını və nə etdiklərini göstərir. Layihə üzrə saxlanılır.
+- **Söhbət kartı və nitq balonları:** agent kartı söhbətlə açılır: pişiyi, vəziyyəti və son qısa
+  mesajları. Bir klik terminalı göstərir, kart seçimini yadda saxlayır. Agent hər addımını bir
+  sətirlə deyir (`say`) və o, kartın üstündə balon kimi çıxır. Agentdən agentə gedən mesaj tel
+  boyunca o biri karta axır. Agent səni gözləyəndə «Cavab ver» terminalı açır və kursoru ora qoyur.
 
 **Agentlərin ortaq tapşırıq lövhəsi**
 - Tapşırıqlar Obsidian vault-dakı frontmatter-li adi Markdown fayllarıdır. Agentlər onları MCP

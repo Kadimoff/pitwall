@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal, type IMarker } from '@xterm/xterm'
-import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, GitBranch, History, KeyRound, Laptop, Lock, Maximize2, MessageSquareOff, Minimize2, MonitorPlay, RotateCcw, Unplug, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, CirclePlus, Clock, Copy, Eye, GitBranch, History, KeyRound, Laptop, Lock, Maximize2, MessageSquare, MessageSquareOff, Minimize2, MonitorPlay, RotateCcw, SquareTerminal, Unplug, X, Zap } from 'lucide-react'
 import { agentOf, useCatalog } from '../agents'
 import { api, sessionSocketUrl } from '../api'
 import { MIN_H, MIN_W, type TerminalNode } from '../board'
@@ -14,6 +14,9 @@ import { cleanOutput, LONG_LINES, LONG_MS, onSent } from '../output'
 import { OutputViewer } from './OutputViewer'
 import { ChangesPanel } from './ChangesPanel'
 import { PixelKitty, phaseToKittyState } from './PixelKitty'
+import { ChatFace } from './ChatFace'
+import { SpeechBubble } from './SpeechBubble'
+import { pickFace, tailLines } from '../chat'
 import '../kitty-agent.css'
 import { cancel, useHeldFor } from '../held'
 import { theme, useTheme } from '../theme'
@@ -356,6 +359,27 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
   // What it names is kept for a web card wired to it later (T-202).
   useEffect(() => publishDevUrls(id, previews), [id, previews])
   const grants = data.grants ?? []
+  // An agent's face is its chat, a shell's its terminal (D-026). The choice is
+  // the card's, in the board file; on another person's card it is only here.
+  const [faceHere, setFaceHere] = useState<'chat' | 'terminal' | null>(null)
+  const face = (data.theirs ? faceHere : null) ?? data.face ?? 'chat'
+  const chat = data.agent !== 'shell' && face === 'chat'
+  const showFace = (next: 'chat' | 'terminal') => (data.theirs ? setFaceHere(next) : pickFace(id, next))
+  // «Cavab ver»: the cursor goes in once the terminal is shown.
+  const [tail, setTail] = useState<string[]>([])
+  const focusNext = useRef(false)
+  const fitRef = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => {
+    if (chat) return
+    fitRef.current?.()
+    if (!focusNext.current) return
+    focusNext.current = false
+    termRef.current?.focus()
+  }, [chat])
+  const openTerminal = () => {
+    focusNext.current = true
+    showFace('terminal')
+  }
   // The computer it runs on, when that says something: someone else's helper, or one of several of the owner's (D-020).
   const [runnerOwner, runnerHost] = (info?.runner ?? '').split('/')
   const ownersRunners = board.members.find((m) => m.name === info?.owner)?.runners.length ?? 0
@@ -456,6 +480,8 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
         if (line.isWrapped && lines.length) lines[lines.length - 1] += text
         else lines.push(text)
       }
+      const last = tailLines(lines)
+      setTail((now) => (now.join('\n') === last.join('\n') ? now : last))
       const found = devUrls(lines.join('\n'), window.location.origin)
       setPreviews((now) => (now.join(' ') === found.join(' ') ? now : found))
       // A new address, just printed: the web card wired to it opens it as a tab (T-202).
@@ -488,7 +514,7 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
     })
 
     let frame = 0
-    const observer = new ResizeObserver(() => {
+    const measure = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         if (body.clientWidth <= 0 || body.clientHeight <= 0) return
@@ -502,7 +528,9 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
         card?.setAttribute('data-head', body.clientWidth / (size / 13) < TIGHT_HEAD ? 'tight' : 'roomy')
         fit.fit()
       })
-    })
+    }
+    fitRef.current = measure
+    const observer = new ResizeObserver(measure)
     observer.observe(body)
 
     return () => {
@@ -516,6 +544,7 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
       resized.dispose()
       term.dispose()
       termRef.current = null
+      fitRef.current = null
     }
   }, [])
 
@@ -698,14 +727,16 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
       <NodeResizer minWidth={MIN_W} minHeight={MIN_H} handleClassName="card-handle" lineClassName="card-line" isVisible={!data.locked} />
       <Handle type="source" position={Position.Left} id="l" className="port" />
       <Handle type="source" position={Position.Right} id="r" className="port" />
+      <SpeechBubble card={id} />
       <div
         className={`card${selected ? ' is-selected' : ''}${born ? ' is-born' : ''}${freshSpawn ? ' is-fresh' : ''}`}
         data-phase={phase}
         data-testid="terminal-card"
         data-agent={data.agent}
         data-session={data.session ?? ''}
+        data-face={chat ? 'chat' : 'terminal'}
         onMouseDown={(event) => {
-          if (!(event.target as HTMLElement).closest('button, input')) termRef.current?.focus()
+          if (!chat && !(event.target as HTMLElement).closest('button, input')) termRef.current?.focus()
         }}
       >
         <header className="card-head card-drag">
@@ -907,6 +938,18 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
                 )}
               </span>
             )}
+            {data.agent !== 'shell' && (
+              <button
+                type="button"
+                className="icon-button"
+                title={chat ? L('Terminalı göstər', 'Show the terminal') : L('Söhbəti göstər', 'Show the chat')}
+                aria-label={chat ? L('Terminalı göstər', 'Show the terminal') : L('Söhbəti göstər', 'Show the chat')}
+                onClick={() => showFace(chat ? 'terminal' : 'chat')}
+                data-testid="card-face"
+              >
+                {chat ? <SquareTerminal size={14} /> : <MessageSquare size={13} />}
+              </button>
+            )}
             <button
               type="button"
               className={`icon-button${board.maximized === id ? ' is-on' : ''}`}
@@ -950,7 +993,20 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
             </button>
           </span>
         </header>
-        <div className="card-body nodrag nowheel nopan" ref={bodyRef} />
+        {/* Under the chat the terminal keeps its size and its text; it only takes no keys or clicks. */}
+        <div className="card-body nodrag nowheel nopan" ref={bodyRef} inert={chat} />
+        {chat && (
+          <ChatFace
+            card={id}
+            name={data.name}
+            agent={agent.label}
+            phase={phase}
+            tail={tail}
+            picked={!!selected}
+            raised={held.length > 0 || (longAnswer && !printing) || phase === 'exited' || phase === 'gone'}
+            onAnswer={canWrite ? openTerminal : undefined}
+          />
+        )}
         {(phase === 'connecting' || booting) && phase !== 'exited' && phase !== 'gone' && (
           <div className="kitty-loading" data-testid="kitty-loading" aria-live="polite">
             <div className="kitty-loading-stage">
@@ -968,7 +1024,7 @@ export function TerminalCard({ id, data, selected, width }: NodeProps<TerminalNo
         )}
         {/* Until the card is picked, its screen moves the card (drag) and the
             board (wheel); a click picks it and puts the cursor in it. */}
-        {!selected && phase !== 'exited' && phase !== 'gone' && (
+        {!chat && !selected && phase !== 'exited' && phase !== 'gone' && (
           <div
             className="card-shield card-drag"
             onClick={() => termRef.current?.focus()}

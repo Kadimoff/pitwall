@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Clock, CornerDownLeft, Info, MessageSquare, Send, SquareTerminal, Trash2, X, XCircle } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Clock, CornerDownLeft, Info, MessageSquare, MessagesSquare, Send, SquareTerminal, Trash2, X, XCircle } from 'lucide-react'
 import {
   answerThreadQuestion,
   clearThread,
@@ -7,6 +7,7 @@ import {
   dismissThreadQuestion,
   groupThread,
   hourBucket,
+  isChatter,
   isMine,
   isTalk,
   useMascot,
@@ -21,11 +22,12 @@ import '../vendor/kitty2d.js'
 import '../kitty.css'
 import '../thread.css'
 
-type Filter = 'all' | 'talk' | 'command' | 'report'
+type Filter = 'all' | 'talk' | 'chatter' | 'command' | 'report'
 
 const FILTERS: { id: Filter; label: string; icon?: ReactNode }[] = [
   { id: 'all', label: L('Hamısı', 'All') },
   { id: 'talk', label: L('Söhbət', 'Chat'), icon: <MessageSquare size={12} aria-hidden="true" /> },
+  { id: 'chatter', label: L('Danışıq', 'Agents'), icon: <MessagesSquare size={12} aria-hidden="true" /> },
   { id: 'command', label: L('Əmrlər', 'Commands'), icon: <SquareTerminal size={12} aria-hidden="true" /> },
   { id: 'report', label: L('Hesabatlar', 'Reports'), icon: <ClipboardList size={12} aria-hidden="true" /> },
 ]
@@ -113,7 +115,7 @@ export function Thread({
   const live = useThreadLive()
   const [filter, setFilter] = useState<Filter>('all')
   const listRef = useRef<HTMLOListElement>(null)
-  const shown = collapseRepeats(filter === 'all' ? entries : entries.filter((e) => (filter === 'talk' ? isTalk(e) : e.kind === filter)))
+  const shown = collapseRepeats(filter === 'all' ? entries : entries.filter((e) => (filter === 'talk' ? isTalk(e) : filter === 'chatter' ? isChatter(e) : e.kind === filter)))
   const groups = filter === 'all' ? groupThread(entries) : null
   const statusText = live.status || fallbackStatus(mood)
   const tone = live.questions.length ? 'busy' : moodTone(mood)
@@ -194,7 +196,7 @@ export function Thread({
                   ) : entry.kind === 'reply' ? (
                     <ReplyBubble entry={entry} onSuggestion={onSuggestion} />
                   ) : (
-                    <ReportRow entry={entry} />
+                    <FollowRow entry={entry} />
                   )}
                 </li>
               ))}
@@ -308,15 +310,19 @@ function ReplyBubble({ entry, onSuggestion }: { entry: ThreadEntry; onSuggestion
 function ReportGroup({ reports: all }: { reports: ThreadEntry[] }) {
   const [open, setOpen] = useState(true)
   const reports = collapseRepeats(all)
-  const label = L(
-    `${reports.length} hesabat`,
-    `${reports.length} ${reports.length === 1 ? 'report' : 'reports'}`,
-  )
+  const says = reports.filter((r) => r.kind === 'say').length
+  const real = reports.length - says
+  const label = [
+    real ? L(`${real} hesabat`, `${real} ${real === 1 ? 'report' : 'reports'}`) : '',
+    says ? L(`${says} addım`, `${says} ${says === 1 ? 'step' : 'steps'}`) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
   // One report needs no folding.
   if (reports.length === 1)
     return (
       <div className="thread-group" data-testid="thread-group">
-        <ReportRow entry={reports[0]} />
+        <FollowRow entry={reports[0]} />
       </div>
     )
   return (
@@ -341,7 +347,7 @@ function ReportGroup({ reports: all }: { reports: ThreadEntry[] }) {
       {open && (
         <div className="thread-group-list">
           {reports.map((r) => (
-            <ReportRow key={r.id} entry={r} />
+            <FollowRow key={r.id} entry={r} />
           ))}
         </div>
       )}
@@ -354,6 +360,28 @@ function ToneIcon({ tone }: { tone?: ThreadEntry['tone'] }) {
   if (tone === 'waiting') return <Clock size={12} className="thread-tone-icon" aria-label={L('Gözləyir', 'Waiting')} />
   if (tone === 'exited') return <XCircle size={12} className="thread-tone-icon" aria-label={L('Dayandı', 'Stopped')} />
   return <Info size={12} className="thread-tone-icon" aria-hidden="true" />
+}
+
+/** What stands under a command: a report, or what an agent says it is doing. */
+function FollowRow({ entry }: { entry: ThreadEntry }) {
+  return entry.kind === 'say' ? <SayRow entry={entry} /> : <ReportRow entry={entry} />
+}
+
+/** One card's `say`s in a row: one slim line, the last of them (D-026). */
+function SayRow({ entry }: { entry: ThreadEntry }) {
+  const count = entry.count ?? 1
+  return (
+    <div className="thread-say" data-testid="thread-say">
+      <span className="thread-agent">{entry.who}</span>
+      <span className="thread-text">{entry.text}</span>
+      {count > 1 && (
+        <span className="thread-count" title={L(`${count} addım, sonuncusu görünür`, `${count} steps, the last one shown`)} data-testid="thread-say-count">
+          {count}
+        </span>
+      )}
+      <time className="thread-time">{time(entry.at)}</time>
+    </div>
+  )
 }
 
 function ReportRow({ entry }: { entry: ThreadEntry }) {

@@ -97,6 +97,13 @@ export function stateOf(card: TerminalNode, sessions: ReadonlyMap<string, Sessio
   return 'ready'
 }
 
+// What `board_status` says of `say`: to the main agent, and to every other one
+// (most have no `reply`). The server has the same words for when the page is
+// closed (`SAY_MAIN` and `SAY` in `crates/pitwall-server/src/pageless.rs`, whose
+// test compares them): change both (T-216).
+const SAY_MAIN = 'At each step of your work call say with one short line about what you are doing now, e.g. «App.tsx oxuyuram» or «testlər keçdi». Answers, results and suggestions do not go in say: write them to the person with reply.'
+const SAY = 'At each step of your work call say with one short line about what you are doing now, e.g. «App.tsx oxuyuram» or «testlər keçdi». Answers, results and suggestions do not go in say: send them to your lead with send_message.'
+
 /** `board_status`: what an agent needs to know of the board, as plain text. */
 export function describeBoard(input: {
   me: TerminalNode
@@ -125,6 +132,7 @@ export function describeBoard(input: {
       'Do not do a task alone: split it into parts, start one agent per part with spawn_agent (its role as the name, its part as the prompt, and to report to you with send_message when done), follow them with read_terminal and send_message, then sum up for the person with reply: a short text for their Thread, and the next steps you suggest (at most 4). Ask the person with ask_human only for real decisions.',
     )
   }
+  out.push(me.data.main ? SAY_MAIN : SAY)
   const hubs = nodes.filter((n): n is OrchestratorNode => isOrchestrator(n) && n.data.tab === tab)
   const seen = new Set<string>()
   for (const hub of hubs) {
@@ -302,6 +310,7 @@ export function mainBrief(task: string, agent: AgentId): string {
       'İşi təkbaşına görmə: əvvəl board_status-a bax, sonra tapşırığı müstəqil hissələrə böl.',
       'Hər hissə üçün spawn_agent ilə bir agent aç: name onun rolu olsun (məsələn «Backend», «Frontend», «Test»), agent claude, codex və ya agy, prompt isə o hissənin dəqiq işi və bitəndə sənə send_message ilə hesabat verməsi.',
       'Agentlər icazə soruşmadan işləyir. Onları read_terminal və send_message ilə izlə, ilişəni istiqamətləndir, nəticələri birləşdir. İnsana cavabı, qısa yekunu və növbəti addım təkliflərini (ən çoxu 4) reply ilə yaz: o, terminala yox, Thread-ə baxır. Yalnız əsl qərar lazım olanda ask_human işlət.',
+      'Hər addımda nə etdiyini say ilə bir qısa sətirdə de, açdığın agentlərə də bunu tapşır.',
       connect
         ? `spawn_agent alətin yoxdursa, bunu dərhal de: insan «pitwall connect ${agent} --apply» işlətməlidir.`
         : 'spawn_agent alətin yoxdursa, bunu dərhal de: «pitwall connect» bu CLI-ı tanımır, insan Pitwall-un MCP serverini (/mcp) ona özü qoşmalıdır.',
@@ -312,6 +321,7 @@ export function mainBrief(task: string, agent: AgentId): string {
       'Do not do the work alone: look at board_status first, then split the task into independent parts.',
       'For each part open an agent with spawn_agent: name is its role (e.g. «Backend», «Frontend», «Test»), agent is claude, codex or agy, and prompt is the exact work of that part plus a report to you with send_message when done.',
       'The agents work without asking for permission. Watch them with read_terminal and send_message, steer the one that is stuck, put the results together. Give the human your answers, a short summary and the next steps you suggest (at most 4) with reply: they read the Thread, not your terminal. Use ask_human only when a real decision is needed.',
+      'At each step say what you are doing with say, in one short line, and tell the agents you open to do the same.',
       connect
         ? `If you have no spawn_agent tool, say so at once: the human has to run «pitwall connect ${agent} --apply».`
         : 'If you have no spawn_agent tool, say so at once: «pitwall connect» does not know this CLI, so the human has to connect Pitwall’s MCP server (/mcp) to it by hand.',
