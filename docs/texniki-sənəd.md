@@ -627,6 +627,19 @@ Sağ alətlər sütunundakı sehrli çubuq «Peşəkar prompt» panelini açır.
 - Qaralama və saxlanılanlar (ən çoxu 50) bu brauzerdə qalır.
 - `PITWALL_PROMPT_CLI` `claude` əvəzinə başqa proqramı göstərir.
 
+### 5.29 Cron: vaxtı gələndə işləyən işlər (T-219)
+Sağ alətlər sütunundakı saatlı təqvim «Cron» panelini açır. Yalnız lokal lövhədə var. İş iki cür olur:
+
+- **Main-ə tapşırıq:** mətn `[cron «ad»]: …` kimi workspace-in Main-inə yazılır. Main işləmirsə, iş buraxılır. Main sual verirsə, cavabı 5 dəqiqə gözləyir, sonra buraxılır: yazılan mətn sualı cavablandırardı.
+- **Shell əmri:** layihə qovluğunda `sh -c` ilə işləyir. Limit 30 dəqiqədir, sonra başlatdığı hər şeylə birlikdə kəsilir. Çıxışın son 4 KiB-i və kodu saxlanılır.
+
+Vaxt beş cron sahəsidir, kompüterin yerli saatı ilə: `dəqiqə saat gün ay həftə-günü`. `*`, siyahı (`1,15`), aralıq (`1-5`) və addım (`*/10`) olur; bazar 0 və ya 7-dir. Gün və həftə günü birlikdə verilibsə, biri uyğun gəlsə kifayətdir. Form növbəti üç vaxtı göstərir.
+
+- Loop-dan ([§8](#8-handoff-yaddaş-və-loop-lar)) fərqi: iş konsola bağlı deyil, `cron.json`-da (lövhə faylının yanında, yalnız sahibi oxuyur) qalır və server yenidən başlayanda itmir. Səhifə bağlı olanda da işləyir.
+- Kompüter yatanda və ya Pitwall bağlı olanda keçən vaxtlar sonradan işlədilmir.
+- Eyni iş öz üstünə düşmür: əvvəlki davam edirsə, növbəti buraxılır. Ən çoxu 50 iş.
+- `cron.json` oxunmursa, panel səbəbini deyir və faylın üstünə heç nə yazılmır.
+
 ---
 
 ## 6. Tapşırıqlar və protokol
@@ -856,6 +869,10 @@ Bütün `/api/*` marşrutları və `/ws/term` yalnız lövhənin öz səhifəsin
 | `GET /api/docs/note?path=` | Qeyd: `{text, version, readonly}` |
 | `PUT /api/docs/note` | `{path, text, version}`. Versiya dəyişibsə `409`, yalnız oxunan qovluq üçün `403`. |
 | `POST /api/prompt` | `{text, kind}` → `{prompt}`: qaralamadan peşəkar prompt ([§5.28](#528-peşəkar-prompt-t-218)). `kind`: `general`, `code`, `bug`, `research`, `design`. `claude` yoxdursa `503`, xəta verirsə `502`, ikisi artıq yazılırsa `429`. Yalnız lokal rejim. |
+| `GET /api/cron` · `POST /api/cron` | Cron işləri ([§5.29](#529-cron-vaxtı-gələndə-işləyən-işlər-t-219)): `{name, schedule, action, text, workspace, enabled}`, `action`: `main` və ya `shell`. Yalnız lokal rejim. |
+| `PUT` · `DELETE /api/cron/{id}` | İşi dəyişir və ya silir (işləyirsə, kəsir) |
+| `POST` · `DELETE /api/cron/{id}/run` | İndi işlədir (`202`) və ya dayandırır |
+| `GET /api/cron/next?schedule=` | Növbəti üç vaxt: `{next_ms}`; səhv cədvəl üçün `400` |
 | `GET /api/loops` | Loop-lar: `{id, session, text, trigger, goal, max_runs, max_secs, runs, state, reason}` |
 | `POST /api/loops` | Yeni loop: `{session, text, trigger, goal?, max_runs?, max_secs?}`. `trigger`: `{kind: "every", secs}`, `{kind: "idle"}` və ya `{kind: "output", text}`. Limit yoxdursa `400`, konsol yoxdursa `404`. |
 | `DELETE /api/loops/{id}` | Loop-u dayandırır (`204`). Artıq yazılmış sətir Enter-ini alır. |

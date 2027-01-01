@@ -223,6 +223,18 @@ export function setBoardProject(path: string | null) {
 /** What a prompt is for (`POST /api/prompt`, T-218). */
 export type PromptKind = 'general' | 'code' | 'bug' | 'research' | 'design'
 
+/** A job by the clock (`/api/cron`, T-219): five cron fields, local time. */
+export type CronSpec = { name: string; schedule: string; action: 'main' | 'shell'; text: string; workspace: string; enabled: boolean }
+export type CronOutcome = 'ok' | 'failed' | 'timeout' | 'stopped' | 'no_main' | 'asking'
+export type CronJob = CronSpec & {
+  id: string
+  /** The project it was made in. */
+  folder: string
+  running: boolean
+  next_ms?: number
+  last?: { at_ms: number; outcome: CronOutcome; code?: number; output?: string }
+}
+
 /** A loop on a console (`/api/loops`, T-054): the server types `text` again and again. */
 export type LoopTrigger = { kind: 'every'; secs: number } | { kind: 'idle' } | { kind: 'output'; text: string }
 export type LoopSpec = { session: string; text: string; trigger: LoopTrigger; goal?: string; max_runs?: number; max_secs?: number }
@@ -383,6 +395,18 @@ export const api = {
   repoStatus: (at: RepoPlace, fresh = false) => call<RepoStatus>('GET', `/api/repo/status?${placeQuery(at).slice(1)}${fresh ? '&fresh=true' : ''}`),
   /** Turns a rough idea into a professional prompt with the person's own `claude` (T-218); aborting ends it. */
   writePrompt: (text: string, kind: PromptKind, signal?: AbortSignal) => call<{ prompt: string }>('POST', '/api/prompt', { text, kind }, false, signal),
+  /** The cron jobs of every project; `broken`: why cron.json cannot be read. */
+  cron: () => call<{ jobs: CronJob[]; broken: string | null; folder: string }>('GET', '/api/cron'),
+  cronNext: (schedule: string) => call<{ next_ms: number[] }>('GET', `/api/cron/next?schedule=${encodeURIComponent(schedule)}`),
+  addCron: (spec: CronSpec) => call<CronJob>('POST', '/api/cron', spec),
+  editCron: (id: string, spec: CronSpec) => call<CronJob>('PUT', `/api/cron/${encodeURIComponent(id)}`, spec),
+  removeCron: (id: string) => call<void>('DELETE', `/api/cron/${encodeURIComponent(id)}`),
+  runCron: async (id: string): Promise<void> => {
+    // 202 without a body: `call` would read it as JSON.
+    const response = await fetch(`/api/cron/${encodeURIComponent(id)}/run`, { method: 'POST' })
+    if (!response.ok) throw new ApiError(response.status, (await response.text()).trim() || `POST /api/cron: ${response.status}`)
+  },
+  stopCron: (id: string) => call<void>('DELETE', `/api/cron/${encodeURIComponent(id)}/run`),
   loops: () => call<{ loops: LoopInfo[] }>('GET', '/api/loops'),
   startLoop: (spec: LoopSpec) => call<LoopInfo>('POST', '/api/loops', spec),
   stopLoop: (id: string) => call<void>('DELETE', `/api/loops/${encodeURIComponent(id)}`),

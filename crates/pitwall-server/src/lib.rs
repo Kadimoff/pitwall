@@ -77,6 +77,7 @@ mod agents;
 mod audit;
 mod auth;
 mod board_view;
+mod cron;
 mod desk;
 mod files;
 mod github;
@@ -182,6 +183,8 @@ struct AppState {
     repo_states: repo::States,
     /// Commands the server types into consoles again and again (T-054).
     loops: Arc<loops::Loops>,
+    /// Jobs that run by the clock (T-219); `None`: in server mode, or when the board is not kept.
+    crons: Option<Arc<cron::Crons>>,
     /// The repos the board works on, and the open one (T-066).
     projects: projects::Projects,
     /// What the CLIs have used, read from their logs (T-067).
@@ -359,6 +362,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         tokens: tokens.clone(),
         hosts: team.origin().split_once("://").map(|(_, host)| host.to_string()).into_iter().collect(),
     });
+    let crons = config.board.as_ref().filter(|_| team.is_none()).map(|board| Arc::new(cron::Crons::load(board.with_file_name("cron.json"))));
     let projects = projects::Projects::load(&config.default_cwd, config.board.clone());
     let mcp_seen = mcp.as_ref().map(|_| pitwall_mcp::Seen::default());
     let mcp_grace_ms = std::env::var("PITWALL_MCP_GRACE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(MCP_GRACE_MS);
@@ -375,6 +379,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         live: Arc::default(),
         repo_states: repo::States::default(),
         loops: Arc::default(),
+        crons,
         projects,
         usage: Arc::default(),
         tasks,
@@ -388,6 +393,10 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         overlaps,
         audit,
     });
+    // `router` may be called outside a runtime; nothing keeps the time there.
+    if let (Some(crons), Ok(runtime)) = (&state.crons, tokio::runtime::Handle::try_current()) {
+        runtime.spawn(cron::keep_time(Arc::clone(&state), Arc::clone(crons)));
+    }
     // Open to all: the login screen needs these.
     let open = Router::new()
         .route("/api/login", post(auth::login))
@@ -432,6 +441,10 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
         .route("/api/projects", get(projects_list).delete(project_close))
         .route("/api/projects/open", post(project_open))
         .route("/api/prompt", post(prompt_write))
+        .route("/api/cron", get(cron_list).post(cron_add))
+        .route("/api/cron/next", get(cron_next))
+        .route("/api/cron/{id}", put(cron_edit).delete(cron_remove))
+        .route("/api/cron/{id}/run", post(cron_run).delete(cron_stop))
         .route("/api/loops", get(loops_list).post(loop_start))
         .route("/api/loops/{id}", delete(loop_stop))
         .route("/api/docs", get(docs_list))
@@ -621,6 +634,82 @@ async fn prompt_write(State(state): State<Arc<AppState>>, Json(ask): Json<prompt
         Err(prompt::Refused::Missing) => reject(StatusCode::SERVICE_UNAVAILABLE, "claude is not installed on this computer"),
         Err(prompt::Refused::Busy) => reject(StatusCode::TOO_MANY_REQUESTS, "two prompts are being written already; wait for one"),
         Err(prompt::Refused::Failed(why)) => reject(StatusCode::BAD_GATEWAY, why),
+    }
+}
+
+fn cron_refused(refused: cron::Refused) -> Response {
+    match refused {
+        cron::Refused::Invalid(why) => reject(StatusCode::BAD_REQUEST, why),
+        cron::Refused::Unknown => reject(StatusCode::NOT_FOUND, "no such cron job"),
+        cron::Refused::TooMany => reject(StatusCode::CONFLICT, format!("at most {} cron jobs", cron::MAX_JOBS)),
+        cron::Refused::Busy => reject(StatusCode::CONFLICT, "this cron job is running"),
+        cron::Refused::File(why) => reject(StatusCode::INTERNAL_SERVER_ERROR, why),
+    }
+}
+
+/// The cron jobs, or the answer that there are none here (T-219).
+fn crons_of(state: &AppState) -> Result<&Arc<cron::Crons>, Response> {
+    state.crons.as_ref().ok_or_else(|| reject(StatusCode::NOT_FOUND, "cron jobs run on a board of your own computer"))
+}
+
+async fn cron_list(State(state): State<Arc<AppState>>) -> Response {
+    match crons_of(&state) {
+        Ok(crons) => {
+            let (jobs, broken) = crons.list();
+            Json(json!({ "jobs": jobs, "broken": broken, "folder": state.projects.folder() })).into_response()
+        }
+        Err(none) => none,
+    }
+}
+
+/// A new job belongs to the open project.
+async fn cron_add(State(state): State<Arc<AppState>>, Json(spec): Json<cron::Spec>) -> Response {
+    match crons_of(&state).and_then(|crons| crons.add(spec, state.projects.folder()).map_err(cron_refused)) {
+        Ok(job) => (StatusCode::CREATED, Json(job)).into_response(),
+        Err(refused) => refused,
+    }
+}
+
+async fn cron_edit(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath<String>, Json(spec): Json<cron::Spec>) -> Response {
+    match crons_of(&state).and_then(|crons| crons.edit(&id, spec).map_err(cron_refused)) {
+        Ok(job) => Json(job).into_response(),
+        Err(refused) => refused,
+    }
+}
+
+async fn cron_remove(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath<String>) -> Response {
+    match crons_of(&state).and_then(|crons| crons.remove(&id).map_err(cron_refused)) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(refused) => refused,
+    }
+}
+
+/// Runs a job now; 202: it started.
+async fn cron_run(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath<String>) -> Response {
+    match crons_of(&state).and_then(|crons| cron::run_now(&state, crons, &id).map_err(cron_refused)) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(refused) => refused,
+    }
+}
+
+async fn cron_stop(State(state): State<Arc<AppState>>, UrlPath(id): UrlPath<String>) -> Response {
+    match crons_of(&state) {
+        Ok(crons) if crons.stop(&id) => StatusCode::NO_CONTENT.into_response(),
+        Ok(_) => reject(StatusCode::NOT_FOUND, "this cron job is not running"),
+        Err(none) => none,
+    }
+}
+
+#[derive(Deserialize)]
+struct ScheduleQuery {
+    schedule: String,
+}
+
+/// When a schedule comes next, for the form: three times, or why it is wrong.
+async fn cron_next(Query(query): Query<ScheduleQuery>) -> Response {
+    match cron::next_times(&query.schedule, 3) {
+        Ok(times) => Json(json!({ "next_ms": times })).into_response(),
+        Err(why) => reject(StatusCode::BAD_REQUEST, why),
     }
 }
 

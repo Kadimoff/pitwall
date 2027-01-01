@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
 getrandom = "0.4.4"
+jiff = "1.1.1"
 pitwall-core = { version = "0.1.0", path = "../pitwall-core" }
 pitwall-mcp = { version = "0.1.0", path = "../pitwall-mcp" }
 pitwall-proto = { version = "0.1.0", path = "../pitwall-proto" }
@@ -22,11 +23,14 @@ pitwall-pty = { version = "0.1.0", path = "../pitwall-pty" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
-tokio = { version = "1.54.2", features = ["fs", "net", "process", "sync", "time", "macros", "rt"] }
+tokio = { version = "1.54.2", features = ["fs", "io-util", "net", "process", "sync", "time", "macros", "rt"] }
 tokio-util = "0.7.20"
 tower-http = { version = "0.7.1", features = ["fs"] }
 tracing = "0.1.44"
 vt100 = "0.18.1"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.28.0", default-features = false, features = ["signal"] }
 
 [dev-dependencies]
 futures-util = "0.3.34"

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useReactFlow, useViewport } from '@xyflow/react'
-import { BookOpen, BrushCleaning, FolderTree, GitBranch, Keyboard, LayoutGrid, Layers as LayersIcon, ListChecks, Map as MapIcon, Maximize, Minus, NotebookPen, Plus, Radar, WandSparkles } from 'lucide-react'
+import { BookOpen, BrushCleaning, CalendarClock, FolderTree, GitBranch, Keyboard, LayoutGrid, Layers as LayersIcon, ListChecks, Map as MapIcon, Maximize, Minus, NotebookPen, Plus, Radar, WandSparkles } from 'lucide-react'
 import { AGENTS, type AgentId } from '../agents'
 import { WaitingBadge } from './MissionMap'
 import { L } from '../i18n'
@@ -48,7 +48,7 @@ const SHORTCUTS: [string, string][] = [
   [L('Oxlar / Shift + oxlar', 'Arrows / Shift + arrows'), L('seçiləni 1 px / 10 px tərpət', 'move the picked 1 px / 10 px')],
 ]
 
-type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'prompt' | 'github'
+type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'prompt' | 'cron' | 'github'
 
 export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMinimap, side, onSide, review, tab, github = false, local = false }: {
   onFit: () => void
@@ -68,7 +68,7 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
   tab: string
   /** The GitHub panel (D-023, D-025): each person's own repos. */
   github?: boolean
-  /** A board of one's own computer: «Prompt» (T-218). */
+  /** A board of one's own computer: «Prompt» (T-218) and «Cron» (T-219). */
   local?: boolean
 }) {
   const [help, setHelp] = useState(false)
@@ -146,6 +146,19 @@ export function RightToolbar({ onFit, onTidy, onAskClear, onClear, minimap, onMi
           data-testid="prompt-toggle"
         >
           <WandSparkles size={16} />
+        </button>
+      )}
+      {local && (
+        <button
+          type="button"
+          className={`icon-button${side === 'cron' ? ' is-on' : ''}`}
+          title={L('Cron: vaxtı gələndə işləyən işlər', 'Cron: jobs that run by the clock')}
+          aria-label="Cron"
+          aria-pressed={side === 'cron'}
+          onClick={() => onSide('cron')}
+          data-testid="cron-toggle"
+        >
+          <CalendarClock size={16} />
         </button>
       )}
       {github && (

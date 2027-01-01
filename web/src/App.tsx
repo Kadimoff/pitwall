@@ -139,6 +139,7 @@ import { TasksPanel, type TasksState } from './components/TasksPanel'
 import { MissionMap } from './components/MissionMap'
 import { DocsPanel } from './components/DocsPanel'
 import { NotesPanel } from './components/NotesPanel'
+import { CronPanel } from './components/CronPanel'
 import { PromptPanel } from './components/PromptPanel'
 import { LoopLayer } from './components/LoopPanel'
 import { HomeScreen } from './components/HomeScreen'
@@ -275,7 +276,7 @@ function fitOptions(): FitViewOptions<BoardNode> {
   }
 }
 
-type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'prompt' | 'github' | null
+type Side = 'tasks' | 'mission' | 'layers' | 'files' | 'docs' | 'notes' | 'prompt' | 'cron' | 'github' | null
 
 /** The arrow being drawn: from the start node's centre to the pointer. */
 function ArrowDraft({ from, to }: { from: string; to: { x: number; y: number } }) {
@@ -2791,7 +2792,7 @@ function BoardScreen() {
   // The right side holds one panel at a time: the task board, the mission map or the layers.
   const [side, setSide] = useState<Side>(() => {
     const saved = window.localStorage.getItem('orch.side')
-    if (saved === 'tasks' || saved === 'mission' || saved === 'layers' || saved === 'files' || saved === 'docs' || saved === 'notes' || saved === 'prompt' || saved === 'github') return saved
+    if (saved === 'tasks' || saved === 'mission' || saved === 'layers' || saved === 'files' || saved === 'docs' || saved === 'notes' || saved === 'prompt' || saved === 'cron' || saved === 'github') return saved
     // Before the side panels shared one key, only the task board was remembered.
     return saved === null && stored('orch.tasksOpen', false) ? 'tasks' : null
   })
@@ -4692,6 +4693,7 @@ function BoardScreen() {
           {side === 'docs' && <DocsPanel onClose={closeSide} onPush={pushFacts} />}
           {side === 'notes' && <NotesPanel workspace={active} name={activeTab?.name ?? active} onClose={closeSide} />}
           {side === 'prompt' && me.mode !== 'server' && <PromptPanel onMain={giveMain} onClose={closeSide} />}
+          {side === 'cron' && me.mode !== 'server' && <CronPanel workspace={active} tabs={board.meta.tabs} onClose={closeSide} />}
           {side === 'github' && (
             <GithubPanel onClose={closeSide} onLink={me.mode === 'server' ? (name) => void linkRepo(name) : null} onPlace={me.mode === 'server' ? placeRepo : null} workspace={activeTab?.name ?? active} />
           )}
