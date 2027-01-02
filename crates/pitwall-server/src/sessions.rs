@@ -7,7 +7,8 @@
 //! name that agent configs from before the rename read), for the board tools.
 //!
 //! A session runs in one of two places, behind the same [`Live`]:
-//! - **local**: on a PTY of this server (local mode);
+//! - **local**: on a PTY of this server (local mode), or, where the person
+//!   wants terminals to outlive the server, in a tmux of its own (`tmux.rs`);
 //! - **remote**: on a member's runner (server mode, `runners.rs`). Input,
 //!   resizes, signals and stops go to the runner through whichever socket
 //!   it has now ([`Wire`]); its output and exit come back to [`Live::feed`]
@@ -25,6 +26,8 @@ use pitwall_proto::ToRunner;
 use pitwall_pty::{Output, Session, Signal, Size, Spec};
 use serde::Serialize;
 use tokio::sync::broadcast;
+
+use crate::tmux::{self, Kept, Tmux};
 
 /// Output kept per session for pages that attach later.
 pub const HISTORY_BYTES: usize = 512 * 1024;
@@ -110,6 +113,10 @@ pub struct Info {
     pub quiet_ms: u64,
     /// Whether it has the board tools; `/api/sessions` fills it in.
     pub tools: Tools,
+    /// From an earlier run of the server (`tmux.rs`): whether its CLI has the
+    /// board tools was known to that run only.
+    #[serde(skip)]
+    pub adopted: bool,
     /// Server mode: the member who started it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
@@ -185,6 +192,7 @@ impl Remote {
 enum Backend {
     /// `None` once stopped: dropping the session ends the process.
     Local(Mutex<Option<Session>>),
+    Kept(Kept),
     Remote(Remote),
 }
 
@@ -194,6 +202,7 @@ pub struct Live {
     pub flags: Flags,
     started_ms: u64,
     pid: Option<u32>,
+    adopted: bool,
     backend: Backend,
     state: Mutex<State>,
     events: broadcast::Sender<Event>,
@@ -235,6 +244,7 @@ impl Live {
             flags,
             started_ms,
             pid,
+            adopted: false,
             backend,
             state: Mutex::new(State {
                 history: VecDeque::new(),
@@ -258,6 +268,7 @@ impl Live {
         Info {
             id: self.id.clone(),
             agent: self.agent.clone(),
+            adopted: self.adopted,
             pid: self.pid,
             status,
             exit_code: state.exit.flatten(),
@@ -278,7 +289,7 @@ impl Live {
     pub fn remote(&self) -> Option<&Remote> {
         match &self.backend {
             Backend::Remote(remote) => Some(remote),
-            Backend::Local(_) => None,
+            Backend::Local(_) | Backend::Kept(_) => None,
         }
     }
 
@@ -290,7 +301,7 @@ impl Live {
     /// Whether its process can be reached now: always for a local session.
     pub fn online(&self) -> bool {
         match &self.backend {
-            Backend::Local(_) => true,
+            Backend::Local(_) | Backend::Kept(_) => true,
             Backend::Remote(remote) => remote.wire.upgrade().is_some_and(|wire| wire.online(&remote.runner)),
         }
     }
@@ -311,6 +322,11 @@ impl Live {
                 Some(session) => session.write(bytes).map_err(|err| err.to_string()),
                 None => Err("the session has ended".into()),
             },
+            Backend::Kept(_) if self.exited() => Err("the session has ended".into()),
+            Backend::Kept(kept) => {
+                let bytes = bytes.into();
+                if tmux::is_reply(&bytes) { Ok(()) } else { kept.write(&bytes) }
+            }
             Backend::Remote(remote) => {
                 if self.exited() {
                     return Err("the session has ended".into());
@@ -344,6 +360,8 @@ impl Live {
                 Some(session) => session.resize(size).map_err(|err| err.to_string()),
                 None => Ok(()),
             },
+            Backend::Kept(_) if self.exited() => Ok(()),
+            Backend::Kept(kept) => kept.resize(size),
             Backend::Remote(remote) => remote.send(ToRunner::Resize { sid: self.id.clone(), cols: size.cols, rows: size.rows }),
         };
         if let Err(err) = result {
@@ -357,6 +375,8 @@ impl Live {
                 Some(session) => session.signal(signal).map_err(|err| err.to_string()),
                 None => Err("the session has ended".into()),
             },
+            Backend::Kept(_) if self.exited() => Err("the session has ended".into()),
+            Backend::Kept(kept) => kept.signal(signal),
             Backend::Remote(remote) => {
                 if !self.online() {
                     return Err(AWAY.into());
@@ -371,7 +391,7 @@ impl Live {
     }
 
     /// Output that came: into the history and out to watchers.
-    fn push(&self, bytes: Bytes) {
+    pub(crate) fn push(&self, bytes: Bytes) {
         let mut state = lock(&self.state);
         state.history.extend(bytes.iter());
         let excess = state.history.len().saturating_sub(HISTORY_BYTES);
@@ -382,7 +402,7 @@ impl Live {
     }
 
     /// The whole history, in place of the one kept.
-    fn replace(&self, bytes: &[u8]) {
+    pub(crate) fn replace(&self, bytes: &[u8]) {
         let mut state = lock(&self.state);
         let start = bytes.len().saturating_sub(HISTORY_BYTES);
         state.history = bytes[start..].iter().copied().collect();
@@ -448,6 +468,11 @@ impl Live {
                 let session = lock(session).take();
                 drop(session);
             }
+            Backend::Kept(_) if self.exited() => {}
+            Backend::Kept(kept) => {
+                kept.end();
+                self.finish(None);
+            }
             Backend::Remote(remote) => {
                 if let Err(err) = remote.send(ToRunner::Stop { sid: self.id.clone() }) {
                     tracing::warn!(id = %self.id, %err, "stop not sent");
@@ -494,6 +519,8 @@ pub struct Sessions {
     /// reattaches to an unrelated session.
     run: u64,
     next: AtomicU64,
+    /// Where local terminals run when they are to outlive the server.
+    tmux: Option<Tmux>,
 }
 
 impl Default for Sessions {
@@ -502,6 +529,7 @@ impl Default for Sessions {
             live: Mutex::new(BTreeMap::new()),
             run: now_ms(),
             next: AtomicU64::new(1),
+            tmux: None,
         }
     }
 }
@@ -512,16 +540,54 @@ impl Sessions {
         format!("{:x}-{}", self.run, self.next.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Starts `spec` as a new session on this server. Needs a Tokio runtime.
-    pub fn start(&self, agent: &str, flags: Flags, spec: &Spec) -> Result<Arc<Live>, String> {
-        let mut live = lock(&self.live);
-        if live.len() >= MAX_SESSIONS {
-            return Err(format!("too many sessions (at most {MAX_SESSIONS}); close some first"));
+    /// With terminals in `tmux`, and those an earlier run left there back in
+    /// place, each with its screen.
+    pub async fn kept_in(tmux: Tmux) -> Self {
+        let mut sessions = Self::default();
+        sessions.tmux = Some(tmux.clone());
+        for found in tmux.left().await {
+            match tmux.attach(&found.id).await {
+                Ok(opened) => {
+                    tracing::info!(id = %found.id, agent = %found.agent, pid = opened.pid, "session found again");
+                    sessions.insert_kept(&tmux, found, opened, true);
+                }
+                Err(err) => tracing::warn!(id = %found.id, %err, "cannot attach to a terminal left in tmux"),
+            }
         }
+        sessions
+    }
+
+    fn insert_kept(&self, tmux: &Tmux, found: tmux::Found, opened: tmux::Opened, adopted: bool) -> Arc<Live> {
+        let tmux::Found { id, agent, flags, started_ms } = found;
+        let (kept, commands) = Kept::new(tmux.clone(), id.clone(), opened.pid);
+        let mut live = Live::new(id.clone(), agent, flags, started_ms, Some(opened.pid), opened.size, Backend::Kept(kept));
+        live.adopted = adopted;
+        live.push(Bytes::copy_from_slice(&opened.screen));
+        let live = Arc::new(live);
+        lock(&self.live).insert(id, Arc::clone(&live));
+        tokio::spawn(tmux::keep(Arc::clone(&live), tmux.clone(), opened, commands));
+        live
+    }
+
+    /// Starts `spec` as a new session on this server. Needs a Tokio runtime.
+    pub async fn start(&self, agent: &str, flags: Flags, spec: &Spec) -> Result<Arc<Live>, String> {
         let id = self.new_id();
         let mut spec = spec.clone();
         spec.env.push(("PITWALL_SESSION".into(), id.clone().into()));
         spec.env.push(("ORCH_SESSION".into(), id.clone().into()));
+        if let Some(tmux) = &self.tmux {
+            if lock(&self.live).len() >= MAX_SESSIONS {
+                return Err(format!("too many sessions (at most {MAX_SESSIONS}); close some first"));
+            }
+            let started_ms = now_ms();
+            let opened = tmux.open(&id, agent, flags, started_ms, &spec).await?;
+            tracing::info!(%id, %agent, yolo = flags.yolo, resumed = flags.resumed, pid = opened.pid, "session started in tmux");
+            return Ok(self.insert_kept(tmux, tmux::Found { id, agent: agent.into(), flags, started_ms }, opened, false));
+        }
+        let mut live = lock(&self.live);
+        if live.len() >= MAX_SESSIONS {
+            return Err(format!("too many sessions (at most {MAX_SESSIONS}); close some first"));
+        }
         let (session, output) = Session::spawn(&spec).map_err(|err| err.to_string())?;
         let pid = session.pid();
         let session = Arc::new(Live::new(
@@ -600,11 +666,11 @@ impl Sessions {
 }
 
 impl Drop for Sessions {
-    /// Local processes end with the server; remote ones stay on their runner
-    /// for the next run to find (`Hello.sessions`).
+    /// Local processes end with the server; those in tmux go on there, and
+    /// remote ones on their runner, for the next run to find.
     fn drop(&mut self) {
         for session in lock(&self.live).values() {
-            if session.remote().is_none() {
+            if matches!(session.backend, Backend::Local(_)) {
                 session.stop();
             }
         }

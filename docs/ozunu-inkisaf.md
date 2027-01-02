@@ -19,10 +19,10 @@ Sabit lövhə öz səhifəsini binarın içindən verir. Bunun üçün servis `-
    - **server də (`crates/`):** `scripts/dev-board.sh`, sonra `http://127.0.0.1:7778`. Orada açılan agentlər də yalnız sınaq lövhəsinin tapşırıqlarını görür.
 3. Hazır olanda `scripts/install-local.sh`:
    - səhifəni qurur, node və Rust testlərini işlədir, release binarını yığır;
-   - ekranda pəncərə açır: nə quraşdırılır, neçə terminal bağlanacaq;
+   - ekranda pəncərə açır: nə quraşdırılır, açıq terminallar bağlanacaq, yoxsa davam edəcək;
    - «Quraşdır» basılsa, binarı dəyişir və servisi yenidən başladır;
    - yeni versiya qalxmasa, köhnəsini geri qoyur.
-4. Yenidən başlama lövhənin terminallarını bağlayır. Kartda «Söhbəti davam et» Main-i qaldığı yerdən açır.
+4. Terminallar tmux-dadırsa (aşağıda), Main və agentlər yenidən başlamadan sonra da işləyir və kartlar onlara yenidən qoşulur. tmux-suz yenidən başlama onları bağlayır: kartda «Söhbəti davam et» Main-i qaldığı yerdən açır.
 
 Quraşdırmanın jurnalı: `~/.local/state/pitwall/install/install.log`. Əvvəlki binar həmin qovluqda `pitwall.prev`-dir.
 
@@ -40,8 +40,11 @@ Quraşdırmanın jurnalı: `~/.local/state/pitwall/install/install.log`. Əvvəl
 ```ini
 [Service]
 WorkingDirectory=%h/Desktop/Orch
+Environment=PITWALL_TMUX=1
 ExecStart=%h/.local/bin/pitwall serve --local --web-dir %h/.local/share/pitwall/built-in
 Restart=on-failure
 ```
 
 `built-in` qovluğu yoxdur və yaradılmamalıdır: o olmayanda server binarın içindəki səhifəni verir.
+
+`PITWALL_TMUX=1` terminalları Pitwall-dan uzun yaşadır (T-220, `docs/texniki-sənəd.md` §5.30). tmux 3.8 və ya yeni lazımdır. Onu yandırandan əvvəl açılmış terminallar tmux-da deyil: ilk yenidən başlama onları bağlayır.

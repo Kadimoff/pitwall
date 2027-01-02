@@ -418,17 +418,39 @@ async fn serve_local(args: ServeArgs) -> ExitCode {
         web_dir,
         default_cwd,
         mcp,
-        board: Some(args.board),
+        board: Some(args.board.clone()),
     };
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
         tracing::info!("shutting down");
     };
-    match pitwall_server::serve(listener, config, shutdown).await {
+    let served = match kept_terminals(addr.port(), &args.board) {
+        Some(tmux) => pitwall_server::serve_kept(listener, config, tmux, shutdown).await,
+        None => pitwall_server::serve(listener, config, shutdown).await,
+    };
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("pitwall: server error: {err}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// With `PITWALL_TMUX=1`, the tmux that terminals run in so they outlive the
+/// server (T-220). Without a tmux that will do they end with it, as ever.
+fn kept_terminals(port: u16, board: &Path) -> Option<pitwall_server::tmux::Tmux> {
+    if !std::env::var("PITWALL_TMUX").is_ok_and(|v| v == "1") {
+        return None;
+    }
+    match pitwall_server::tmux::Tmux::find(port, board) {
+        Ok(tmux) => {
+            tracing::info!("terminals outlive the server: tmux -L {} attach", tmux.socket());
+            Some(tmux)
+        }
+        Err(why) => {
+            tracing::warn!("PITWALL_TMUX: terminals will end with the server: {why}");
+            None
         }
     }
 }

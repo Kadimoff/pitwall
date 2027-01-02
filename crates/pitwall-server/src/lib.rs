@@ -94,6 +94,7 @@ mod sessions;
 mod speech;
 mod team;
 mod usage;
+pub mod tmux;
 mod tree;
 mod typing;
 mod vault_zip;
@@ -243,14 +244,16 @@ fn tools_of(info: &sessions::Info, seen: Option<&pitwall_mcp::Seen>, grace_ms: u
     let heard = seen.session(&info.id).is_some() || by_name;
     if heard {
         sessions::Tools::Yes
-    } else if now_ms.saturating_sub(info.started_ms) < grace_ms {
+    } else if info.adopted || now_ms.saturating_sub(info.started_ms) < grace_ms {
         sessions::Tools::Waiting
     } else {
         sessions::Tools::No
     }
 }
 
-/// Variables that Claude Code sets in its own children. When `pitwall serve` is
+/// Variables that Claude Code sets in its own children, and `PITWALL_TMUX`,
+/// which is for this server: a trial board started from a terminal is not to
+/// leave its terminals behind. When `pitwall serve` is
 /// started from inside Claude Code they would reach every terminal: a
 /// `claude` started there would take itself for a nested session, and the
 /// session's messaging token would leak to every program on the board.
@@ -259,7 +262,7 @@ fn inherited_noise() -> Vec<OsString> {
         .map(|(name, _)| name)
         .filter(|name| {
             name.to_str().is_some_and(|n| {
-                n == "CLAUDECODE" || n == "CLAUDE_PID" || n == "CLAUDE_EFFORT" || n.starts_with("CLAUDE_CODE_")
+                n == "CLAUDECODE" || n == "PITWALL_TMUX" || n == "CLAUDE_PID" || n == "CLAUDE_EFFORT" || n.starts_with("CLAUDE_CODE_")
             })
         })
         .collect()
@@ -292,10 +295,32 @@ pub async fn serve_timed(
     timing: Timing,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    serve_in(listener, config, mode, timing, Sessions::default(), shutdown).await
+}
+
+/// [`serve`], with terminals that outlive the server in `tmux` (T-220). Those
+/// an earlier run left are back before the first page asks.
+pub async fn serve_kept(
+    listener: TcpListener,
+    config: Config,
+    tmux: tmux::Tmux,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    serve_in(listener, config, Mode::Local, Timing::default(), Sessions::kept_in(tmux).await, shutdown).await
+}
+
+async fn serve_in(
+    listener: TcpListener,
+    config: Config,
+    mode: Mode,
+    timing: Timing,
+    sessions: Sessions,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
     let port = listener.local_addr()?.port();
     // MCP streams and runner sockets stay open; they must end for the graceful shutdown to finish.
     let streams = CancellationToken::new();
-    let app = router_with(config, port, streams.clone(), mode, timing);
+    let app = router_with(config, port, streams.clone(), mode, timing, sessions);
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown.await;
@@ -307,10 +332,10 @@ pub async fn serve_timed(
 /// The app. `port` is the one the server listens on; pages from it, and from
 /// the Vite dev server, may open terminals.
 pub fn router(config: Config, port: u16) -> Router {
-    router_with(config, port, CancellationToken::new(), Mode::Local, Timing::default())
+    router_with(config, port, CancellationToken::new(), Mode::Local, Timing::default(), Sessions::default())
 }
 
-fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: Mode, timing: Timing) -> Router {
+fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: Mode, timing: Timing, sessions: Sessions) -> Router {
     let team = match mode {
         Mode::Local => None,
         Mode::Team(team) => Some(team),
@@ -329,7 +354,7 @@ fn router_with(mut config: Config, port: u16, streams: CancellationToken, mode: 
     if let Some(vault) = &tasks {
         vault.require_person_to_approve(team.is_some());
     }
-    let sessions = Arc::new(Sessions::default());
+    let sessions = Arc::new(sessions);
     let desk = Arc::new(desk::Desk::default());
     let tokens = SessionTokens::default();
     let typing = Arc::new(typing::Typing::default());
@@ -1473,7 +1498,7 @@ async fn start_session(State(state): State<Arc<AppState>>, me: Member, Json(new)
         // From agent.env; `start` adds PITWALL_SESSION (and ORCH_SESSION), which it cannot set.
         env,
     };
-    match state.sessions.start(&new.agent, Flags { yolo: new.yolo, resumed: new.resume, github: new.github }, &spec) {
+    match state.sessions.start(&new.agent, Flags { yolo: new.yolo, resumed: new.resume, github: new.github }, &spec).await {
         Ok(live) => (StatusCode::CREATED, Json(live.info())).into_response(),
         Err(err) => reject(StatusCode::SERVICE_UNAVAILABLE, err),
     }
@@ -2748,6 +2773,7 @@ mod tests {
 
     fn terminal(id: &str, agent: &str, started_ms: u64) -> sessions::Info {
         sessions::Info {
+            adopted: false,
             id: id.into(),
             agent: agent.into(),
             pid: None,

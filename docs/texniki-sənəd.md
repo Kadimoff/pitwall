@@ -640,6 +640,17 @@ Vaxt beş cron sahəsidir, kompüterin yerli saatı ilə: `dəqiqə saat gün ay
 - Eyni iş öz üstünə düşmür: əvvəlki davam edirsə, növbəti buraxılır. Ən çoxu 50 iş.
 - `cron.json` oxunmursa, panel səbəbini deyir və faylın üstünə heç nə yazılmır.
 
+### 5.30 Terminallar Pitwall-dan uzun yaşayır: tmux (T-220)
+`PITWALL_TMUX=1` ilə `pitwall serve --local` hər terminalı Pitwall-un öz tmux serverində açır (`tmux -L pitwall-<port>`). Pitwall yenidən başlayanda, yenilənəndə və ya çökəndə Main və agentlər işləməyə davam edir. Növbəti server onları eyni id ilə, ekranı ilə birlikdə qaytarır.
+
+- **Lazımdır:** tmux 3.8 və ya yeni. Yoxdursa, server jurnalda xəbərdarlıq edir və terminallar əvvəlki kimi serverlə bitir.
+- **Adi terminaldan baxmaq:** `tmux -L pitwall-7777 ls`, sonra `tmux -L pitwall-7777 attach -t <id>`. Çıxmaq: `Ctrl+B`, sonra `D`.
+- Kartı bağlamaq programı bitirir. Kompüter sönəndə və ya sistemdən çıxanda terminallar da bitir.
+- Pitwall tmux ilə control mode-da (`tmux -C`) danışır: çıxış bayt-bayt olduğu kimi gəlir, ona görə kart, scrollback, loop və çıxış görüntüləyicisi dəyişmir. Yenidən başlayandan sonra tarixçədən son 5000 sətir qayıdır.
+- systemd servisində tmux serveri `systemd-run --scope` ilə ayrıca başlayır: servis dayananda onunla birlikdə ölmür.
+- `~/.tmux.conf` oxunmur. Terminalların içində `TMUX` və `PITWALL_TMUX` yoxdur: agentin başlatdığı sınaq lövhəsi arxasında terminal qoymur.
+- **Yoxlama:** `cargo test -p pitwall-server --test tmux`. `PATH`-da uyğun tmux yoxdursa (və ya `PITWALL_TEST_TMUX` verilməyibsə), test bunu deyib keçir.
+
 ---
 
 ## 6. Tapşırıqlar və protokol

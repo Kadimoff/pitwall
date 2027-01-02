@@ -7,8 +7,9 @@
 # Usage: scripts/install-local.sh
 #
 # The restart ends the board's terminals, the one this was started from
-# included, so the second half runs as a systemd unit of its own
-# (pitwall-install). There is no flag that skips the window: an agent may
+# included, unless they run in tmux (T-220, PITWALL_TMUX=1). Either way the
+# second half runs as a systemd unit of its own (pitwall-install). There is no
+# flag that skips the window: an agent may
 # start this, only the person at the screen lets it through.
 
 set -euo pipefail
@@ -58,17 +59,35 @@ restart() {
   systemctl --user restart "$service" || true
 }
 
+# What the restart does to the open terminals, in a sentence for the person.
+# Those in the board's tmux go on; one opened before it was turned on does not.
+terminals() {
+  local open kept=0
+  open="$(curl -s -m 5 "http://127.0.0.1:$port/api/sessions" | grep -o '"status":"[a-z]*"' | grep -vc exited || true)"
+  if command -v tmux >/dev/null && systemctl --user show -p Environment --value "$service" | grep -qw PITWALL_TMUX=1; then
+    kept="$(tmux -L "pitwall-$port" list-panes -a -F '#{pane_dead}' 2>/dev/null | grep -c '^0' || true)"
+  fi
+  local ends=$((${open:-0} - ${kept:-0}))
+  if [ "${open:-0}" = 0 ]; then
+    echo "Açıq terminal yoxdur."
+  elif [ "$ends" -le 0 ]; then
+    echo "$open açıq terminal tmux-dadır: işləməyə davam edəcək."
+  elif [ "${kept:-0}" = 0 ]; then
+    echo "Lövhədəki $open açıq terminal bağlanacaq."
+  else
+    echo "$open açıq terminaldan $ends-i bağlanacaq, $kept-i tmux-dadır və davam edəcək."
+  fi
+}
+
 # The second half, in its own unit: $1 is the staged binary's hash, $2 what it is.
 apply() {
   exec >>"$log" 2>&1
   say "waiting for the person: $2"
-  local open
-  open="$(curl -s -m 5 "http://127.0.0.1:$port/api/sessions" | grep -o '"status":"[a-z]*"' | grep -vc exited || true)"
   if ! ask "Pitwall-un yeni versiyası hazırdır, testlər keçib.
 
 $2
 
-Quraşdırılsın? Lövhədəki ${open:-0} açıq terminal bağlanacaq." "Quraşdır"; then
+Quraşdırılsın? $(terminals)" "Quraşdır"; then
     say "not installed: the person did not agree"
     return 0
   fi
