@@ -180,3 +180,10 @@ Burada qəbul edilmiş qərarlar saxlanılır. Qərar dəyişəndə köhnəsi si
 - **Thread:** yeni «Danışıq» filtri yalnız agentlərin bir-birinə yazdıqlarını və `say` sətirlərini göstərir.
 - Main-in təlimatı və `board_status` agentlərə hər addımda `say` işlətməyi deyir.
 - Tapşırıqlar: T-213 backend (`say` aləti), T-214 frontend (balon, söhbət kartı, filtr).
+
+### D-027 — Terminallar tmux-da yaşayır; «Cron» və «Prompt» panelləri
+- 2027-01-02 · qəbul (insan: «tmux alətini də gətir, cron job qurma və generate professional prompt bölməsi də olsun»; seçim: «Terminallar ölməsin»)
+- **tmux:** lokal terminallar Pitwall-un öz tmux serverində açılır, Pitwall yenidən başlayanda eyni id ilə qayıdır. `PITWALL_TMUX=1` ilə yanır, tmux 3.8+ istəyir; yoxdursa, əvvəlki davranış qalır.
+- **Cron:** vaxtı gələndə Main-ə tapşırıq yazır və ya shell əmri işlədir. Yalnız lokal rejimdə.
+- **Prompt:** qısa fikirdən peşəkar prompt düzəldir, Main-ə düz mətn kimi verir.
+- Tapşırıqlar: T-218, T-219, T-220.
